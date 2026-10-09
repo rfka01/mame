@@ -1844,6 +1844,8 @@ if BUSES["CENTRONICS"] then
 		MAME_DIR .. "src/devices/bus/centronics/hasp_savquest.h",
 		MAME_DIR .. "src/devices/bus/centronics/neomania_adapter.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/neomania_adapter.h",
+		MAME_DIR .. "src/devices/bus/centronics/nixdorf_md16.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/nixdorf_md16.h",
 		MAME_DIR .. "src/devices/bus/centronics/mz1p16.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/mz1p16.h",
 		MAME_DIR .. "src/devices/bus/centronics/nec_p72.cpp",
@@ -1890,6 +1892,7 @@ if BUSES["CENTRONICS"] then
 		{ MAME_DIR .. "src/devices/bus/centronics/star_nl10.cpp",    GEN_DIR .. "emu/layout/star_nl10.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/citizen_200gx.cpp", GEN_DIR .. "emu/layout/citizen_200gx.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/bmc_bx80.cpp",     GEN_DIR .. "emu/layout/bmc_bx80.lh" },
+		{ MAME_DIR .. "src/devices/bus/centronics/nixdorf_md16.cpp", GEN_DIR .. "emu/layout/nixdorf_md16.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/smartboard.cpp",   GEN_DIR .. "emu/layout/smartboard.lh" },
 	}
 
@@ -1913,6 +1916,7 @@ if BUSES["CENTRONICS"] then
 		layoutbuildtask("emu/layout", "star_nl10"),
 		layoutbuildtask("emu/layout", "citizen_200gx"),
 		layoutbuildtask("emu/layout", "bmc_bx80"),
+		layoutbuildtask("emu/layout", "nixdorf_md16"),
 		layoutbuildtask("emu/layout", "smartboard"),
 	}
 end

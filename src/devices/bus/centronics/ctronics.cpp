@@ -141,6 +141,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "neomania_adapter.h"
 #include "mz1p16.h"
 #include "nec_p72.h"
+#include "nixdorf_md16.h"
 #include "nlq401.h"
 #include "pb642.h"
 #include "pc6022.h"
@@ -182,6 +183,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("nl10i", STAR_NL10I);
 	device.option_add("c200gx", CITIZEN_200GX);
 	device.option_add("bx80", BMC_BX80);
+	device.option_add("md16", NIXDORF_MD16);
 	device.option_add("pb642", CENTRONICS_PB642);
 	device.option_add("etibuffer", ETIPRINTBUFFER);
 	device.option_add("sk203", HEATHKIT_SK203);
