@@ -159,6 +159,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("ex800", EPSON_EX800);
 	device.option_add("fx80", EPSON_FX80);
 	device.option_add("jx80", EPSON_JX80);
+	device.option_add("fx85", EPSON_FX85);
 	device.option_add("lx800", EPSON_LX800);
 	device.option_add("lx810l", EPSON_LX810L);
 	device.option_add("ap2000", EPSON_AP2000);
