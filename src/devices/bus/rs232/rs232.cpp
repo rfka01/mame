@@ -161,6 +161,7 @@ device_rs232_port_interface::~device_rs232_port_interface()
 #include "ie15.h"
 #include "heath_h19.h"
 #include "hlemouse.h"
+#include "iwriter2.h"
 #include "keyboard.h"
 #include "la50.h"
 #include "loopback.h"
@@ -190,6 +191,7 @@ void default_rs232_devices(device_slot_interface &device)
 	device.option_add("ex800",         EPSON_EX800);
 	device.option_add("h19",           SERIAL_TERMINAL_H19);
 	device.option_add("ie15",          SERIAL_TERMINAL_IE15);
+	device.option_add("iwriter2",      APPLE_IMAGEWRITER2);
 	device.option_add("keyboard",      SERIAL_KEYBOARD);
 	device.option_add("la50",          DEC_LA50);
 	device.option_add("loopback",      RS232_LOOPBACK);
