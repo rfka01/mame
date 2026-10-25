@@ -138,6 +138,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "etibuffer.h"
 #include "hardlock.h"
 #include "hasp_savquest.h"
+#include "mcs820.h"
 #include "neomania_adapter.h"
 #include "mz1p16.h"
 #include "nec_p72.h"
@@ -182,6 +183,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("printer", CENTRONICS_PRINTER);
 	device.option_add("gem10x", STAR_GEMINI10X);
 	device.option_add("nl10i", STAR_NL10I);
+	device.option_add("mcs820", MCS820);
 	device.option_add("c200gx", CITIZEN_200GX);
 	device.option_add("bx80", BMC_BX80);
 	device.option_add("md16", NIXDORF_MD16);
