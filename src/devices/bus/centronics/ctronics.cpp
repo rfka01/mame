@@ -120,6 +120,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "adaptator.h"
 #include "cgp220.h"
 #include "chessmec.h"
+#include "citizen_200gx.h"
 #include "comxpl80.h"
 #include "covox.h"
 #include "digiblst.h"
@@ -178,6 +179,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("printer", CENTRONICS_PRINTER);
 	device.option_add("gem10x", STAR_GEMINI10X);
 	device.option_add("nl10i", STAR_NL10I);
+	device.option_add("c200gx", CITIZEN_200GX);
 	device.option_add("pb642", CENTRONICS_PB642);
 	device.option_add("etibuffer", ETIPRINTBUFFER);
 	device.option_add("sk203", HEATHKIT_SK203);
