@@ -126,6 +126,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "eeprom_dongle.h"
 #include "epson_ex800.h"
 #include "epson_fx80.h"
+#include "epson_fx880.h"
 #include "epson_lx800.h"
 #include "epson_lx86.h"
 #include "epson_lx810l.h"
@@ -161,6 +162,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("fx80", EPSON_FX80);
 	device.option_add("jx80", EPSON_JX80);
 	device.option_add("fx85", EPSON_FX85);
+	device.option_add("fx880", EPSON_FX880);
 	device.option_add("lx800", EPSON_LX800);
 	device.option_add("lx86", EPSON_LX86);
 	device.option_add("lx810l", EPSON_LX810L);
