@@ -1798,6 +1798,8 @@ if BUSES["CENTRONICS"] then
 	files {
 		MAME_DIR .. "src/devices/bus/centronics/adaptator.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/adaptator.h",
+		MAME_DIR .. "src/devices/bus/centronics/bmc_bx80.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/bmc_bx80.h",
 		MAME_DIR .. "src/devices/bus/centronics/ctronics.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/ctronics.h",
 		MAME_DIR .. "src/devices/bus/centronics/cgp220.cpp",
@@ -1887,6 +1889,7 @@ if BUSES["CENTRONICS"] then
 		{ MAME_DIR .. "src/devices/bus/centronics/star_gem10x.cpp",  GEN_DIR .. "emu/layout/star_gem10x.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/star_nl10.cpp",    GEN_DIR .. "emu/layout/star_nl10.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/citizen_200gx.cpp", GEN_DIR .. "emu/layout/citizen_200gx.lh" },
+		{ MAME_DIR .. "src/devices/bus/centronics/bmc_bx80.cpp",     GEN_DIR .. "emu/layout/bmc_bx80.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/smartboard.cpp",   GEN_DIR .. "emu/layout/smartboard.lh" },
 	}
 
@@ -1909,6 +1912,7 @@ if BUSES["CENTRONICS"] then
 		layoutbuildtask("emu/layout", "star_gem10x"),
 		layoutbuildtask("emu/layout", "star_nl10"),
 		layoutbuildtask("emu/layout", "citizen_200gx"),
+		layoutbuildtask("emu/layout", "bmc_bx80"),
 		layoutbuildtask("emu/layout", "smartboard"),
 	}
 end
