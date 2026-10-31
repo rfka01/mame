@@ -124,6 +124,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "covox.h"
 #include "digiblst.h"
 #include "eeprom_dongle.h"
+#include "epson_ap3250.h"
 #include "epson_ex800.h"
 #include "epson_fx80.h"
 #include "epson_fx880.h"
@@ -167,6 +168,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("lx86", EPSON_LX86);
 	device.option_add("lx810l", EPSON_LX810L);
 	device.option_add("ap2000", EPSON_AP2000);
+	device.option_add("ap3250", EPSON_AP3250);
 	device.option_add("mx80", EPSON_MX80);
 	device.option_add("mx80dp", EPSON_MX80DP);
 	device.option_add("rx80", EPSON_RX80);
