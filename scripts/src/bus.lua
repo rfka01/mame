@@ -1846,6 +1846,8 @@ if BUSES["CENTRONICS"] then
 		MAME_DIR .. "src/devices/bus/centronics/printer.h",
 		MAME_DIR .. "src/devices/bus/centronics/samdac.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/samdac.h",
+		MAME_DIR .. "src/devices/bus/centronics/sk203.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/sk203.h",
 		MAME_DIR .. "src/devices/bus/centronics/smartboard.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/smartboard.h",
 		MAME_DIR .. "src/devices/bus/centronics/spjoy.cpp",
@@ -1858,6 +1860,7 @@ if BUSES["CENTRONICS"] then
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_lx810l.cpp", GEN_DIR .. "emu/layout/lx800.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/pb642.cpp",        GEN_DIR .. "emu/layout/pb642.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/etibuffer.cpp",    GEN_DIR .. "emu/layout/etibuffer.lh" },
+		{ MAME_DIR .. "src/devices/bus/centronics/sk203.cpp",        GEN_DIR .. "emu/layout/sk203.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/smartboard.cpp",   GEN_DIR .. "emu/layout/smartboard.lh" },
 	}
 
@@ -1866,6 +1869,7 @@ if BUSES["CENTRONICS"] then
 		layoutbuildtask("emu/layout", "lx800"),
 		layoutbuildtask("emu/layout", "pb642"),
 		layoutbuildtask("emu/layout", "etibuffer"),
+		layoutbuildtask("emu/layout", "sk203"),
 		layoutbuildtask("emu/layout", "smartboard"),
 	}
 end

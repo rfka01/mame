@@ -140,6 +140,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "pc6022.h"
 #include "printer.h"
 #include "samdac.h"
+#include "sk203.h"
 #include "smartboard.h"
 #include "bus/cbmiec/mps1000.h"
 #include "bus/cbmiec/mps1200.h"
@@ -165,6 +166,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("printer", CENTRONICS_PRINTER);
 	device.option_add("pb642", CENTRONICS_PB642);
 	device.option_add("etibuffer", ETIPRINTBUFFER);
+	device.option_add("sk203", HEATHKIT_SK203);
 	device.option_add("digiblst", CENTRONICS_DIGIBLASTER);
 	device.option_add("covox", CENTRONICS_COVOX);
 	device.option_add("covox_stereo", CENTRONICS_COVOX_STEREO);
