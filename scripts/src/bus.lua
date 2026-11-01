@@ -1860,6 +1860,8 @@ if BUSES["CENTRONICS"] then
 		MAME_DIR .. "src/devices/bus/centronics/smartboard.h",
 		MAME_DIR .. "src/devices/bus/centronics/spjoy.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/spjoy.h",
+		MAME_DIR .. "src/devices/bus/centronics/star_gem10x.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/star_gem10x.h",
 	}
 
 	dependency {
@@ -1878,6 +1880,7 @@ if BUSES["CENTRONICS"] then
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_lx810l.cpp", GEN_DIR .. "emu/layout/epson_ap2000.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_fx880.cpp",  GEN_DIR .. "emu/layout/epson_fx880.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_ap3250.cpp", GEN_DIR .. "emu/layout/epson_ap3250.lh" },
+		{ MAME_DIR .. "src/devices/bus/centronics/star_gem10x.cpp",  GEN_DIR .. "emu/layout/star_gem10x.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/smartboard.cpp",   GEN_DIR .. "emu/layout/smartboard.lh" },
 	}
 
@@ -1897,6 +1900,7 @@ if BUSES["CENTRONICS"] then
 		layoutbuildtask("emu/layout", "epson_ap2000"),
 		layoutbuildtask("emu/layout", "epson_fx880"),
 		layoutbuildtask("emu/layout", "epson_ap3250"),
+		layoutbuildtask("emu/layout", "star_gem10x"),
 		layoutbuildtask("emu/layout", "smartboard"),
 	}
 end

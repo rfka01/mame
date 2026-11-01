@@ -146,6 +146,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "samdac.h"
 #include "sk203.h"
 #include "smartboard.h"
+#include "star_gem10x.h"
 #include "bus/cbmiec/mps1000.h"
 #include "bus/cbmiec/mps1200.h"
 #include "bus/cbmiec/mps1224.h"
@@ -174,6 +175,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("rx80", EPSON_RX80);
 	device.option_add("p72", NEC_P72);
 	device.option_add("printer", CENTRONICS_PRINTER);
+	device.option_add("gem10x", STAR_GEMINI10X);
 	device.option_add("pb642", CENTRONICS_PB642);
 	device.option_add("etibuffer", ETIPRINTBUFFER);
 	device.option_add("sk203", HEATHKIT_SK203);
