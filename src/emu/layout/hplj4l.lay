@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<!--
+license:CC0-1.0
+copyright-holders:rfka01
+HP LaserJet 4L: paper and control panel
+-->
+<mamelayout version="2">
+	<element name="case"><rect><color red="0.89" green="0.88" blue="0.83" /></rect></element>
+	<element name="label"><rect><color red="0.84" green="0.85" blue="0.88" /></rect></element>
+	<element name="led_green" defstate="0">
+		<rect state="0"><color red="0.18" green="0.24" blue="0.18" /></rect>
+		<rect state="1"><color red="0.30" green="1.00" blue="0.30" /></rect>
+	</element>
+	<element name="led_amber" defstate="0">
+		<rect state="0"><color red="0.30" green="0.24" blue="0.16" /></rect>
+		<rect state="1"><color red="1.00" green="0.42" blue="0.16" /></rect>
+	</element>
+	<element name="button" defstate="0">
+		<rect state="0"><color red="0.55" green="0.55" blue="0.85" /></rect>
+		<rect state="1"><color red="0.40" green="0.40" blue="0.70" /></rect>
+	</element>
+	<element name="t_error"><text string="Error" align="1"><color red="0.30" green="0.30" blue="0.40" /></text></element>
+	<element name="t_paper"><text string="Paper" align="1"><color red="0.30" green="0.30" blue="0.40" /></text></element>
+	<element name="t_data"><text string="Data" align="1"><color red="0.30" green="0.30" blue="0.40" /></text></element>
+	<element name="t_ready"><text string="Ready" align="1"><color red="0.30" green="0.30" blue="0.40" /></text></element>
+	<element name="t_model1"><text string="HP LaserJet" align="1"><color red="0.30" green="0.30" blue="0.40" /></text></element>
+	<element name="t_model2"><text string="4L" align="1"><color red="0.30" green="0.30" blue="0.40" /></text></element>
+
+	<!-- the panel as on the printer (about 25 mm wide), without the symbols left of the LEDs -->
+	<group name="panel">
+		<element ref="case"><bounds x="0" y="0" width="88" height="360" /></element>
+		<element ref="label"><bounds x="26" y="8" width="56" height="186" /></element>
+		<element name="hplj4l_error_led" ref="led_amber"><bounds x="8" y="27" width="13" height="6" /></element>
+		<element ref="t_error"><bounds x="30" y="21" width="50" height="18" /></element>
+		<element name="hplj4l_paper_led" ref="led_amber"><bounds x="8" y="75" width="13" height="6" /></element>
+		<element ref="t_paper"><bounds x="30" y="69" width="50" height="18" /></element>
+		<element name="hplj4l_data_led" ref="led_green"><bounds x="8" y="123" width="13" height="6" /></element>
+		<element ref="t_data"><bounds x="30" y="117" width="50" height="18" /></element>
+		<element name="hplj4l_ready_led" ref="led_green"><bounds x="8" y="171" width="13" height="6" /></element>
+		<element ref="t_ready"><bounds x="30" y="165" width="50" height="18" /></element>
+		<element ref="button" inputtag="BUTTON" inputmask="0x01"><bounds x="8" y="210" width="13" height="136" /></element>
+	</group>
+
+	<view name="Paper and Control Panel">
+		<screen tag="paper"><bounds x="0" y="0" width="637" height="877" /></screen>
+		<group ref="panel"><bounds x="647" y="0" width="76" height="311" /></group>
+		<element ref="t_model1"><bounds x="647" y="320" width="76" height="14" /></element>
+		<element ref="t_model2"><bounds x="647" y="336" width="76" height="14" /></element>
+	</view>
+
+	<!-- the computer's first screen (4:3 assumed; the index is filled in by the driver) beside the printer -->
+	<view name="Computer, Paper and Control Panel">
+		<screen index="0"><bounds x="0" y="0" width="1169" height="877" /></screen>
+		<screen tag="paper"><bounds x="1179" y="0" width="637" height="877" /></screen>
+		<group ref="panel"><bounds x="1826" y="0" width="76" height="311" /></group>
+		<element ref="t_model1"><bounds x="1826" y="320" width="76" height="14" /></element>
+		<element ref="t_model2"><bounds x="1826" y="336" width="76" height="14" /></element>
+	</view>
+
+	<!-- seen from the front: the page turned by 180 degrees -->
+	<view name="Paper and Control Panel, Upside Down">
+		<screen tag="paper"><bounds x="0" y="0" width="637" height="877" /><orientation rotate="180" /></screen>
+		<group ref="panel"><bounds x="647" y="0" width="76" height="311" /></group>
+		<element ref="t_model1"><bounds x="647" y="320" width="76" height="14" /></element>
+		<element ref="t_model2"><bounds x="647" y="336" width="76" height="14" /></element>
+	</view>
+
+	<view name="Computer, Paper and Control Panel, Upside Down">
+		<screen index="0"><bounds x="0" y="0" width="1169" height="877" /></screen>
+		<screen tag="paper"><bounds x="1179" y="0" width="637" height="877" /><orientation rotate="180" /></screen>
+		<group ref="panel"><bounds x="1826" y="0" width="76" height="311" /></group>
+		<element ref="t_model1"><bounds x="1826" y="320" width="76" height="14" /></element>
+		<element ref="t_model2"><bounds x="1826" y="336" width="76" height="14" /></element>
+	</view>
+
+	<view name="Control Panel">
+		<group ref="panel"><bounds x="0" y="0" width="88" height="360" /></group>
+	</view>
+</mamelayout>

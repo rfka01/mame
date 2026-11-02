@@ -142,6 +142,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "hp_dj540.h"
 #include "hp_dj550c.h"
 #include "hp_lj3p.h"
+#include "hp_lj4l.h"
 #include "mcs820.h"
 #include "neomania_adapter.h"
 #include "mz1p16.h"
@@ -196,6 +197,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("hpdj540", CENTRONICS_HP_DJ540);
 	device.option_add("hpdj550c", CENTRONICS_HP_DJ550C);
 	device.option_add("hplj3p", CENTRONICS_HP_LJ3P);
+	device.option_add("hplj4l", HP_LJ4L);
 	device.option_add("pb642", CENTRONICS_PB642);
 	device.option_add("etibuffer", ETIPRINTBUFFER);
 	device.option_add("sk203", HEATHKIT_SK203);

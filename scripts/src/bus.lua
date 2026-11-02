@@ -1849,6 +1849,8 @@ if BUSES["CENTRONICS"] then
 		MAME_DIR .. "src/devices/bus/centronics/hp_dj550c.h",
 		MAME_DIR .. "src/devices/bus/centronics/hp_lj3p.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/hp_lj3p.h",
+		MAME_DIR .. "src/devices/bus/centronics/hp_lj4l.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/hp_lj4l.h",
 		MAME_DIR .. "src/devices/bus/centronics/neomania_adapter.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/neomania_adapter.h",
 		MAME_DIR .. "src/devices/bus/centronics/nixdorf_md16.cpp",
@@ -1891,6 +1893,7 @@ if BUSES["CENTRONICS"] then
 		{ MAME_DIR .. "src/devices/bus/centronics/sk203.cpp",        GEN_DIR .. "emu/layout/sk203.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_mx80.cpp",   GEN_DIR .. "emu/layout/epson_mx80.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_rx80.cpp",   GEN_DIR .. "emu/layout/epson_rx80.lh" },
+		{ MAME_DIR .. "src/devices/bus/centronics/hp_lj4l.cpp",      GEN_DIR .. "emu/layout/hplj4l.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_fx80.cpp",   GEN_DIR .. "emu/layout/epson_fx80.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_fx80.cpp",   GEN_DIR .. "emu/layout/epson_jx80.lh" },
 		{ MAME_DIR .. "src/devices/bus/centronics/epson_fx80.cpp",   GEN_DIR .. "emu/layout/epson_fx85.lh" },
@@ -1909,6 +1912,7 @@ if BUSES["CENTRONICS"] then
 
 	custombuildtask {
 		layoutbuildtask("emu/layout", "ex800"),
+		layoutbuildtask("emu/layout", "hplj4l"),
 		layoutbuildtask("emu/layout", "lx800"),
 		layoutbuildtask("emu/layout", "pb642"),
 		layoutbuildtask("emu/layout", "etibuffer"),
