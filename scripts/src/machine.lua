@@ -1721,6 +1721,26 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/hp_lj3p.h,MACHINES["HP_LJ3P"] = true
+---------------------------------------------------
+
+if MACHINES["HP_LJ3P"] then
+	files {
+		MAME_DIR .. "src/devices/machine/hp_lj3p.cpp",
+		MAME_DIR .. "src/devices/machine/hp_lj3p.h",
+	}
+
+	dependency {
+		{ MAME_DIR .. "src/devices/machine/hp_lj3p.cpp", GEN_DIR .. "emu/layout/hplj3p.lh" },
+	}
+
+	custombuildtask {
+		layoutbuildtask("emu/layout", "hplj3p"),
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/hp_taco.h,MACHINES["HP_TACO"] = true
 ---------------------------------------------------
 
