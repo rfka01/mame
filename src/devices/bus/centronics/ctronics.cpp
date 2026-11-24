@@ -138,6 +138,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "etibuffer.h"
 #include "hardlock.h"
 #include "hasp_savquest.h"
+#include "hp_dj550c.h"
 #include "mcs820.h"
 #include "neomania_adapter.h"
 #include "mz1p16.h"
@@ -188,6 +189,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("bx80", BMC_BX80);
 	device.option_add("md16", NIXDORF_MD16);
 	device.option_add("pt88s", SIEMENS_PT88S);
+	device.option_add("hpdj550c", CENTRONICS_HP_DJ550C);
 	device.option_add("pb642", CENTRONICS_PB642);
 	device.option_add("etibuffer", ETIPRINTBUFFER);
 	device.option_add("sk203", HEATHKIT_SK203);

@@ -1841,6 +1841,8 @@ if BUSES["CENTRONICS"] then
 		MAME_DIR .. "src/devices/bus/centronics/hardlock.h",
 		MAME_DIR .. "src/devices/bus/centronics/hasp_savquest.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/hasp_savquest.h",
+		MAME_DIR .. "src/devices/bus/centronics/hp_dj550c.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/hp_dj550c.h",
 		MAME_DIR .. "src/devices/bus/centronics/neomania_adapter.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/neomania_adapter.h",
 		MAME_DIR .. "src/devices/bus/centronics/nixdorf_md16.cpp",
@@ -2980,6 +2982,20 @@ if BUSES["HP_HIL"] then
 		MAME_DIR .. "src/devices/bus/hp_hil/hlemouse.h",
 		MAME_DIR .. "src/devices/bus/hp_hil/hlekbd.cpp",
 		MAME_DIR .. "src/devices/bus/hp_hil/hlekbd.h",
+	}
+end
+
+---------------------------------------------------
+--
+--@src/devices/bus/hp_dj_cart/slot.h,BUSES["HP_DJ_CART"] = true
+---------------------------------------------------
+
+if BUSES["HP_DJ_CART"] then
+	files {
+		MAME_DIR .. "src/devices/bus/hp_dj_cart/slot.cpp",
+		MAME_DIR .. "src/devices/bus/hp_dj_cart/slot.h",
+		MAME_DIR .. "src/devices/bus/hp_dj_cart/cards.cpp",
+		MAME_DIR .. "src/devices/bus/hp_dj_cart/cards.h",
 	}
 end
 
@@ -5463,6 +5479,8 @@ if BUSES["RS232"] then
 		MAME_DIR .. "src/devices/bus/rs232/heath_h19.h",
 		MAME_DIR .. "src/devices/bus/rs232/hlemouse.cpp",
 		MAME_DIR .. "src/devices/bus/rs232/hlemouse.h",
+		MAME_DIR .. "src/devices/bus/rs232/hp_dj550c.cpp",
+		MAME_DIR .. "src/devices/bus/rs232/hp_dj550c.h",
 		MAME_DIR .. "src/devices/bus/rs232/ie15.cpp",
 		MAME_DIR .. "src/devices/bus/rs232/ie15.h",
 		MAME_DIR .. "src/devices/bus/rs232/iwriter2.cpp",
