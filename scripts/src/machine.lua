@@ -6171,3 +6171,15 @@ if MACHINES["ZXPRINTER"] then
 		layoutbuildtask("emu/layout", "zxprinter"),
 	}
 end
+
+---------------------------------------------------
+--
+--@src/devices/machine/printer_host_layout.h,MACHINES["PRINTER_HOST_LAYOUT"] = true
+---------------------------------------------------
+
+if MACHINES["PRINTER_HOST_LAYOUT"] then
+	files {
+		MAME_DIR .. "src/devices/machine/printer_host_layout.cpp",
+		MAME_DIR .. "src/devices/machine/printer_host_layout.h",
+	}
+end
