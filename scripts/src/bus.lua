@@ -1841,6 +1841,8 @@ if BUSES["CENTRONICS"] then
 		MAME_DIR .. "src/devices/bus/centronics/hardlock.h",
 		MAME_DIR .. "src/devices/bus/centronics/hasp_savquest.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/hasp_savquest.h",
+		MAME_DIR .. "src/devices/bus/centronics/hp_dj540.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/hp_dj540.h",
 		MAME_DIR .. "src/devices/bus/centronics/hp_dj550c.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/hp_dj550c.h",
 		MAME_DIR .. "src/devices/bus/centronics/neomania_adapter.cpp",
