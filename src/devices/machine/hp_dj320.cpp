@@ -204,12 +204,12 @@ static INPUT_PORTS_START( hpdj320 )
 	// the four bit ID the cartridge returns (firmware table at 0xF320: name, type);
 	// after a change of the type the firmware wants the change cartridge procedure
 	PORT_CONFNAME( 0xf0, 0x10, "Cartridge ID" )
-	PORT_CONFSETTING(    0x10, "1 (BE, type 0)" )
-	PORT_CONFSETTING(    0x20, "2 (BD, type 1)" )
-	PORT_CONFSETTING(    0x00, "0 (0A, type 3)" )
-	PORT_CONFSETTING(    0x90, "9 (0H, type 0)" )
-	PORT_CONFSETTING(    0xc0, "12 (0F, type 0)" )
-	PORT_CONFSETTING(    0xf0, "15 (not in the table)" )
+	PORT_CONFSETTING(    0x10, "Black cartridge (ID 1)" )
+	PORT_CONFSETTING(    0x20, "Colour cartridge 51625A (ID 2)" )
+	PORT_CONFSETTING(    0x90, "Black cartridge (ID 9)" )
+	PORT_CONFSETTING(    0xc0, "Black cartridge (ID 12)" )
+	PORT_CONFSETTING(    0x00, "Black cartridge, special handling (ID 0)" )
+	PORT_CONFSETTING(    0xf0, "No / unknown cartridge (ID 15)" )
 INPUT_PORTS_END
 
 ioport_constructor hp_dj320_device::device_input_ports() const
@@ -258,7 +258,7 @@ void hp_dj320_device::device_add_mconfig(machine_config &config)
 	printer_dot_style dots = printer_dot_style::inkjet(0.0050);
 	dots.view_diameter = 0.9 / VDPI;
 	m_bitmap_printer->set_dot_style(dots);
-	m_bitmap_printer->set_paper_view(3.0);
+	m_bitmap_printer->set_paper_view(5.0);
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
 }
@@ -420,26 +420,33 @@ void hp_dj320_device::paper_step(int dir)
 
 	m_sheet_lead += dir;
 	if (m_sheet_inked)
-	{
-		// the paper view follows the lowest nozzle row; the page is filed when its
-		// trailing edge has passed the nozzles
-		m_bitmap_printer->m_ypos = std::max(sheet_row() + 50, 0);
-		if (m_bitmap_printer->check_new_page())
-			m_sheet_inked = false;
-	}
+		follow_view();
 	if (m_sheet_lead - m_sheet_len > PAPER_OUT)
 	{
 		LOG("sheet out\n");
 		if (m_sheet_inked)
 		{
-			// file the page now
-			m_bitmap_printer->m_ypos = m_sheet_len + 1000;
+			// the sheet has left the printer: file the page now
+			m_bitmap_printer->page_started();
+			m_bitmap_printer->m_ypos = m_bitmap_printer->sheet_rows() + 1000;
 			m_bitmap_printer->check_new_page();
 		}
 		m_sheet = false;
 		m_sheet_inked = false;
 		m_sheet_time = machine().time();
 	}
+}
+
+// the paper view follows the lowest nozzle row.  The page is filed only when
+// the sheet leaves the printer (paper_step), so the view position stays short
+// of the point where the bitmap printer would end the page by itself
+void hp_dj320_device::follow_view()
+{
+	int const last = m_bitmap_printer->sheet_rows() - 2 - m_bitmap_printer->get_bottom_margin();
+	if (m_sheet_inked)
+		m_bitmap_printer->page_started();
+	m_bitmap_printer->m_ypos = std::clamp(sheet_row() + 50, 0, std::max(last, 0));
+	m_bitmap_printer->check_new_page();
 }
 
 bool hp_dj320_device::paper_sensor() const
@@ -467,11 +474,14 @@ bool hp_dj320_device::paper_sensor() const
 //   1100bbbb, 1101bbbb                    font memory block, low and high nibble
 //   100mmmmm                              glyph mode: 2 prints only the columns
 //                                         whose header bit 7 is set (compressed
-//                                         pitch), w then counts those columns
+//                                         pitch), w then counts those columns;
+//                                         1 comes with Courier 20 cpi (see
+//                                         print_pass)
 //   111xxvvr                              vv + 1 = nozzles per raster row (1 at
 //                                         300 dpi, 2, 3, 4 at 75 dpi), r = 0 for
 //                                         600 dpi raster (one column per pixel)
-//   101xxxxx                              not known (no visible effect yet)
+//   101xxxxx                              A1h: glyph rows at half height
+//                                         (landscape 20 cpi), A0h normal
 // Every list sets the block first; the glyph mode starts at 0 in each list.
 //   011xxxxx                              end of list
 // Each column has a header byte: bits 0-6 tell which of seven bytes (8 rows each,
@@ -558,13 +568,23 @@ void hp_dj320_device::print_pass()
 	if (!m_sheet_inked)
 	{
 		// the first ink on a sheet: the paper view follows it from now on
-		m_bitmap_printer->m_ypos = std::max(sheet_row() + 50, 0);
-		m_bitmap_printer->check_new_page();
-		m_bitmap_printer->m_ypos = std::max(sheet_row() + 50, 0);
+		follow_view();
 	}
 	int const y0 = sheet_row();
 	int end[2] = { -1, -1 };
 	m_engine_mode = 0;   // every list starts in the normal glyph mode
+	// Courier 20 cpi: every glyph comes twice, 81h <glyph from the second header>
+	// 80h <the same glyph from the first header, one column wider, gap one less>;
+	// both halves land on the same place and fire every second header column, so
+	// together they print the 10 cpi glyph squeezed to half its width.  Which
+	// command makes the engine skip every second column is not verified; here a
+	// list that has used mode 1 skips them until its end (assumed)
+	bool half = false;
+	// 101xxxxx: A1h comes in the lists of landscape Courier 20 cpi (the paper
+	// moves 15 rows between the passes, half the pitch); with it two dot rows of
+	// a glyph land on one paper row, A0h ends that (assumed; A2h is seen in
+	// landscape 16.67 cpi without a visible effect)
+	bool vhalf = false;
 	m_engine_rows = 1;
 	m_engine_600 = false;
 	// port 00h bit 2 is set on every pass towards lower counts (F0h/F1h up, F4h
@@ -594,7 +614,7 @@ void hp_dj320_device::print_pass()
 				for (int c = 0, n = 0; (c < w) && (n < 0x400); n++)
 				{
 					u8 const h = engine_byte(m_engine_block, down ? (hdr - n) : (hdr + n));
-					bool const fire = !compressed || BIT(h, 7);
+					bool const fire = half ? !BIT(n, 0) : (!compressed || BIT(h, 7));
 					int const px = down ? (x0 - x - c) : (x0 + x + c);
 					bool const skip = draft && (((x + c) % 4) >= 2);
 					for (int i = 0; i < 7; i++)
@@ -608,7 +628,7 @@ void hp_dj320_device::print_pass()
 								for (int bit = 0; bit < 8; bit++)
 									if (BIT(v, 7 - bit))
 									{
-										plot(px, y0 + lane * 8 + bit);
+										plot(px, y0 + (vhalf ? ((lane * 8 + bit) >> 1) : (lane * 8 + bit)));
 										m_sheet_inked = true;
 									}
 						}
@@ -687,7 +707,13 @@ void hp_dj320_device::print_pass()
 			else if ((b & 0xf0) == 0xd0)
 				m_engine_block = (m_engine_block & 0x0f) | ((b & 0x0f) << 4);
 			else if ((b & 0xe0) == 0x80)
+			{
 				m_engine_mode = b & 0x1f;
+				if (m_engine_mode == 1)
+					half = true;
+			}
+			else if ((b & 0xe0) == 0xa0)
+				vhalf = ((b & 0x1f) == 1);
 			else if ((b & 0xe0) == 0xe0)
 			{
 				m_engine_rows = ((b >> 1) & 3) + 1;
@@ -697,7 +723,7 @@ void hp_dj320_device::print_pass()
 		}
 	}
 	if (m_sheet_inked)
-		m_bitmap_printer->m_ypos = std::max(sheet_row() + 50, 0);
+		follow_view();
 }
 
 TIMER_CALLBACK_MEMBER(hp_dj320_device::cr_tick)
@@ -788,9 +814,10 @@ u8 hp_dj320_device::port_r(offs_t offset)
 			if (!m_sheet && m_bitmap_printer->sheet_in() && ((machine().time() - m_sheet_time) > attotime::from_seconds(2)))
 			{
 				// a sheet pushed into the slot up to the rollers (placeholder: two seconds after the last one left)
+				LOG("sheet in\n");
 				m_sheet = true;
 				m_sheet_lead = PAPER_INSERT;
-				m_sheet_len = ((m_bitmap_printer->ioport("PAPER")->read() & 0x07) == 3) ? 3508 : 3300;
+				m_sheet_len = m_bitmap_printer->sheet_rows();     // the selected sheet (A4 or Letter)
 				m_sheet_inked = false;
 			}
 			data = (data & ~0x08) | (paper_sensor() ? 0x08 : 0x00);

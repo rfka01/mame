@@ -112,7 +112,6 @@ private:
 	bool m_pen_sense;
 	int m_pf_phase;
 	bool m_sheet;
-	bool m_sheet_done;
 	int m_sheet_lead;
 	int m_sheet_len;
 	bool m_sheet_inked;
@@ -124,6 +123,7 @@ private:
 	void paper_step(int dir);
 	bool paper_sensor() const;
 	int sheet_row() const { return m_sheet_lead - HEAD_OFFSET; }
+	void follow_view();
 	u8 engine_byte(unsigned block, u32 offset) const;
 	void sense_pen(u16 ptr);
 	void print_pass();

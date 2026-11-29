@@ -104,6 +104,13 @@ public:
 	// top edge, where the printer's own loading puts it (configuration time only)
 	void set_sheet_top(double inches) { m_sheet_top = inches; }
 
+	// printing on the new page has started: the head is no longer held at the top
+	// of the page (printers that don't move it with the carriage stepper)
+	void page_started() { m_newpage_flag = 0; }
+
+	// rows of the selected sheet (of the bitmap when no paper is selectable)
+	int sheet_rows() const { return page_rows(); }
+
 	// lowest print position: a sheet being loaded is still below the print line
 	int min_ypos() const { return m_paper_mask ? -m_paper_height : 0; }
 	pdf_printer_device &pdf() { return *m_pdf; }

@@ -2,7 +2,7 @@
 <!--
 license:CC0-1.0
 copyright-holders:rfka01
-HP DeskJet 320: paper and control panel, after photos of the printer (a row of six round
+HP DeskJet 320: paper and control panel (optionally beside the computer's screen), after photos of the printer (a row of six round
 keys at the right of the dark grey top, with the lights above them; all lights are green,
 Online and Power are lit in their keys, Draft is assumed to be lit the same way)
 -->
@@ -75,15 +75,29 @@ Online and Power are lit in their keys, Draft is assumed to be lit the same way)
 	</group>
 
 	<view name="Paper and Control Panel">
-		<!-- the paper view is 9 inches wide; a sheet runs from 0.25 inch to 8.75 inch -->
-		<screen tag="bitmap_printer:screen"><bounds x="0" y="0" width="1140" height="380" /></screen>
-		<element ref="case"><bounds x="-40" y="380" width="1220" height="170" /></element>
-		<element ref="case_edge"><bounds x="-40" y="380" width="1220" height="4" /></element>
-		<element ref="hp_logo"><bounds x="0" y="410" width="34" height="24" /></element>
-		<element ref="t_hp1"><bounds x="42" y="406" width="100" height="16" /></element>
-		<element ref="t_hp2"><bounds x="42" y="422" width="100" height="16" /></element>
-		<element ref="t_model"><bounds x="150" y="404" width="160" height="36" /></element>
-		<group ref="panel"><bounds x="860" y="400" width="280" height="130" /></group>
+		<!-- the paper view is 9 inches wide and 5 inches high; a sheet runs from 0.25 inch to 8.75 inch -->
+		<screen tag="bitmap_printer:screen"><bounds x="0" y="0" width="1140" height="633" /></screen>
+		<element ref="case"><bounds x="-40" y="633" width="1220" height="170" /></element>
+		<element ref="case_edge"><bounds x="-40" y="633" width="1220" height="4" /></element>
+		<element ref="hp_logo"><bounds x="0" y="663" width="34" height="24" /></element>
+		<element ref="t_hp1"><bounds x="42" y="659" width="100" height="16" /></element>
+		<element ref="t_hp2"><bounds x="42" y="675" width="100" height="16" /></element>
+		<element ref="t_model"><bounds x="150" y="657" width="160" height="36" /></element>
+		<group ref="panel"><bounds x="860" y="653" width="280" height="130" /></group>
+	</view>
+
+	<!-- the computer's first screen (4:3 assumed) beside the printer -->
+	<view name="Computer, Paper and Control Panel">
+		<screen index="0"><bounds x="0" y="0" width="1040" height="780" /></screen>
+		<!-- the paper view is 9 inches wide and 5 inches high; a sheet runs from 0.25 inch to 8.75 inch -->
+		<screen tag="bitmap_printer:screen"><bounds x="1120" y="-12" width="1140" height="633" /></screen>
+		<element ref="case"><bounds x="1080" y="621" width="1220" height="170" /></element>
+		<element ref="case_edge"><bounds x="1080" y="621" width="1220" height="4" /></element>
+		<element ref="hp_logo"><bounds x="1120" y="651" width="34" height="24" /></element>
+		<element ref="t_hp1"><bounds x="1162" y="647" width="100" height="16" /></element>
+		<element ref="t_hp2"><bounds x="1162" y="663" width="100" height="16" /></element>
+		<element ref="t_model"><bounds x="1270" y="645" width="160" height="36" /></element>
+		<group ref="panel"><bounds x="1980" y="641" width="280" height="130" /></group>
 	</view>
 
 	<view name="Control Panel">
