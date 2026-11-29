@@ -2301,6 +2301,8 @@ if BUSES["DMV"] then
 		MAME_DIR .. "src/devices/bus/dmv/k801.h",
 		MAME_DIR .. "src/devices/bus/dmv/k803.cpp",
 		MAME_DIR .. "src/devices/bus/dmv/k803.h",
+		MAME_DIR .. "src/devices/bus/dmv/k804.cpp",
+		MAME_DIR .. "src/devices/bus/dmv/k804.h",
 		MAME_DIR .. "src/devices/bus/dmv/k806.cpp",
 		MAME_DIR .. "src/devices/bus/dmv/k806.h",
 		MAME_DIR .. "src/devices/bus/dmv/ram.cpp",

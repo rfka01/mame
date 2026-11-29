@@ -35,8 +35,10 @@
 #include "bus/dmv/k238.h"
 #include "bus/dmv/k801.h"
 #include "bus/dmv/k803.h"
+#include "bus/dmv/k804.h"
 #include "bus/dmv/k806.h"
 #include "bus/dmv/ram.h"
+#include "bus/ieee488/ieee488.h"
 
 #include "screen.h"
 #include "softlist.h"
@@ -93,6 +95,9 @@ private:
 	void dma_hrq_changed(int state);
 	void dmac_eop(int state);
 	void dmac_dack3(int state);
+	template <int Slot, int Channel> void slot_drq_w(int state);
+	uint8_t slot_dack_r(int channel);
+	void slot_dack_w(int channel, uint8_t data);
 	void fdc_irq(int state);
 	void pit_out0(int state);
 	void timint_w(int state);
@@ -218,6 +223,7 @@ private:
 	bool        m_color_mode;
 	int         m_eop_line;
 	int         m_dack3_line;
+	uint8_t     m_slot_drq[2];      // DRQ0/DRQ1 of the slots, one bit each
 	int         m_sd_poll_state;
 	int         m_floppy_motor;
 	int         m_floppy_sel;
@@ -880,7 +886,10 @@ void dmv_state::machine_start()
 	save_item(NAME(m_ram_bank));
 	save_item(NAME(m_color_mode));
 	save_item(NAME(m_eop_line));
+	m_slot_drq[0] = m_slot_drq[1] = 0;
+
 	save_item(NAME(m_dack3_line));
+	save_item(NAME(m_slot_drq));
 	save_item(NAME(m_sd_poll_state));
 	save_item(NAME(m_floppy_motor));
 	save_item(NAME(m_floppy_sel));
@@ -962,6 +971,41 @@ void dmv_state::dmac_eop(int state)
 		m_fdc->tc_w(true);
 
 	m_eop_line = state;
+}
+
+// DMA channels 0 and 1 are free for the peripheral slots: DRQ0/DRQ1 (c29/a29)
+// of J102-J107 are wired together and pulled low by R7/R8 (3.3k), DACK0/ and
+// DACK1/ (c30/a30) go to every slot (controller board schematic, DMA sheet).
+// EOP/ (a11) only has a pull-up; besides the 8237 nothing on the board
+// drives it.
+template <int Slot, int Channel>
+void dmv_state::slot_drq_w(int state)
+{
+	if (state)
+		m_slot_drq[Channel] |= 1 << Slot;
+	else
+		m_slot_drq[Channel] &= ~(1 << Slot);
+
+	if (Channel == 0)
+		m_dmac->dreq0_w(m_slot_drq[0] ? ASSERT_LINE : CLEAR_LINE);
+	else
+		m_dmac->dreq1_w(m_slot_drq[1] ? ASSERT_LINE : CLEAR_LINE);
+}
+
+uint8_t dmv_state::slot_dack_r(int channel)
+{
+	uint8_t data = 0xff;
+	dmvcart_slot_device *const slots[] = { m_slot2, m_slot2a, m_slot3, m_slot4, m_slot5, m_slot6, m_slot7, m_slot7a };
+	for (dmvcart_slot_device *slot : slots)
+		slot->dack_read(channel, data);
+	return data;
+}
+
+void dmv_state::slot_dack_w(int channel, uint8_t data)
+{
+	dmvcart_slot_device *const slots[] = { m_slot2, m_slot2a, m_slot3, m_slot4, m_slot5, m_slot6, m_slot7, m_slot7a };
+	for (dmvcart_slot_device *slot : slots)
+		slot->dack_write(channel, data);
 }
 
 void dmv_state::dmac_dack3(int state)
@@ -1079,10 +1123,6 @@ void dmv_state::floppy_formats(format_registration &fr)
           (U4).  The isolator board couples TXD/RXD to the network line.
         - Emulation needs the 6801 ROM and a description of array U8.
 
-    K804 - IEEE-488 (IEC-625) adapter
-        No documentation or ROM dump yet (photos only).  NCR's interface
-        configuration table places it on IFSEL 2B (38-3F).
-
 ***************************************************************************/
 
 static void dmv_slot1(device_slot_interface &device)
@@ -1102,12 +1142,21 @@ static void dmv_slot2_6(device_slot_interface &device)
 	device.option_add("k233", DMV_K233);        // K233 16K Shared RAM
 	device.option_add("k801", DMV_K801);        // K801 RS-232 Switchable Interface
 	device.option_add("k803", DMV_K803);        // K803 RTC module
+	device.option_add("k804", DMV_K804);        // K804 IEEE-488 Interface
 	device.option_add("k806", DMV_K806);        // K806 Mouse module
 	device.option_add("c3282", DMV_C3282);      // C3282 External HD Interface
 	device.option_add("k0815", DMV_K0815);      // K0815 1MB SRAM (homebrew, VzEkC)
 	// not emulated yet, see notes above:
 	// K216 SCC 2 x RS-232C, K219 Integrated modem (USA),
-	// K223 DLC inhouse interface, K600 Omninet transporter (Decision Net), K804 IEEE-488
+	// K223 DLC inhouse interface, K600 Omninet transporter (Decision Net)
+}
+
+// devices on the GPIB cable of a K804
+static void dmv_ieee488_devices(device_slot_interface &device)
+{
+	hp_ieee488_devices(device);
+	cbm_ieee488_devices(device);
+	remote488_devices(device);
 }
 
 static void dmv_slot7(device_slot_interface &device)
@@ -1232,10 +1281,10 @@ void dmv_state::dmv(machine_config &config)
 	m_dmac->out_eop_callback().set(FUNC(dmv_state::dmac_eop));
 	m_dmac->in_memr_callback().set(FUNC(dmv_state::program_r));
 	m_dmac->out_memw_callback().set(FUNC(dmv_state::program_w));
-	m_dmac->in_ior_callback<0>().set([this] () { logerror("Read DMA CH1"); return u8(0); });
-	m_dmac->out_iow_callback<0>().set([this] (u8 data) { logerror("Write DMA CH1 %02X", data); });
-	m_dmac->in_ior_callback<1>().set([this] () { logerror("Read DMA CH2"); return u8(0); });
-	m_dmac->out_iow_callback<1>().set([this] (u8 data) { logerror("Write DMA CH2 %02X", data); });
+	m_dmac->in_ior_callback<0>().set([this] () { return slot_dack_r(0); });
+	m_dmac->out_iow_callback<0>().set([this] (u8 data) { slot_dack_w(0, data); });
+	m_dmac->in_ior_callback<1>().set([this] () { return slot_dack_r(1); });
+	m_dmac->out_iow_callback<1>().set([this] (u8 data) { slot_dack_w(1, data); });
 	m_dmac->in_ior_callback<2>().set(m_hgdc, FUNC(upd7220_device::dack_r));
 	m_dmac->out_iow_callback<2>().set(m_hgdc, FUNC(upd7220_device::dack_w));
 	m_dmac->in_ior_callback<3>().set(m_fdc, FUNC(i8272a_device::dma_r));
@@ -1266,6 +1315,14 @@ void dmv_state::dmv(machine_config &config)
 	SPEAKER(config, "mono").front_center();
 	SPEAKER_SOUND(config, m_speaker).add_route(ALL_OUTPUTS, "mono", 0.50);
 
+	// GPIB of the K804: every K804 in the machine hangs on the same bus,
+	// together with the devices in these slots
+	IEEE488(config, IEEE488_TAG);
+	IEEE488_SLOT(config, "ieee1", 1, dmv_ieee488_devices, nullptr);
+	IEEE488_SLOT(config, "ieee2", 2, dmv_ieee488_devices, nullptr);
+	IEEE488_SLOT(config, "ieee3", 3, dmv_ieee488_devices, nullptr);
+	IEEE488_SLOT(config, "ieee4", 4, dmv_ieee488_devices, nullptr);
+
 	DMVCART_SLOT(config, m_slot1, dmv_slot1, nullptr);
 	m_slot1->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot1->set_iospace(m_maincpu, AS_IO);
@@ -1275,36 +1332,48 @@ void dmv_state::dmv(machine_config &config)
 	m_slot2->out_irq().set(FUNC(dmv_state::irq2_w));
 	m_slot2->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot2->set_iospace(m_maincpu, AS_IO);
+	m_slot2->out_drq0().set(&dmv_state::slot_drq_w<0, 0>, "slot_drq_w<0, 0>");
+	m_slot2->out_drq1().set(&dmv_state::slot_drq_w<0, 1>, "slot_drq_w<0, 1>");
 
 	DMVCART_SLOT(config, m_slot2a, dmv_slot2a, nullptr);
 	m_slot2a->out_int().set(FUNC(dmv_state::busint2a_w));
 	m_slot2a->out_irq().set(FUNC(dmv_state::irq2a_w));
 	m_slot2a->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot2a->set_iospace(m_maincpu, AS_IO);
+	m_slot2a->out_drq0().set(&dmv_state::slot_drq_w<1, 0>, "slot_drq_w<1, 0>");
+	m_slot2a->out_drq1().set(&dmv_state::slot_drq_w<1, 1>, "slot_drq_w<1, 1>");
 
 	DMVCART_SLOT(config, m_slot3, dmv_slot2_6, nullptr);
 	m_slot3->out_int().set(FUNC(dmv_state::busint3_w));
 	m_slot3->out_irq().set(FUNC(dmv_state::irq3_w));
 	m_slot3->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot3->set_iospace(m_maincpu, AS_IO);
+	m_slot3->out_drq0().set(&dmv_state::slot_drq_w<2, 0>, "slot_drq_w<2, 0>");
+	m_slot3->out_drq1().set(&dmv_state::slot_drq_w<2, 1>, "slot_drq_w<2, 1>");
 
 	DMVCART_SLOT(config, m_slot4, dmv_slot2_6, nullptr);
 	m_slot4->out_int().set(FUNC(dmv_state::busint4_w));
 	m_slot4->out_irq().set(FUNC(dmv_state::irq4_w));
 	m_slot4->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot4->set_iospace(m_maincpu, AS_IO);
+	m_slot4->out_drq0().set(&dmv_state::slot_drq_w<3, 0>, "slot_drq_w<3, 0>");
+	m_slot4->out_drq1().set(&dmv_state::slot_drq_w<3, 1>, "slot_drq_w<3, 1>");
 
 	DMVCART_SLOT(config, m_slot5, dmv_slot2_6, nullptr);
 	m_slot5->out_int().set(FUNC(dmv_state::busint5_w));
 	m_slot5->out_irq().set(FUNC(dmv_state::irq5_w));
 	m_slot5->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot5->set_iospace(m_maincpu, AS_IO);
+	m_slot5->out_drq0().set(&dmv_state::slot_drq_w<4, 0>, "slot_drq_w<4, 0>");
+	m_slot5->out_drq1().set(&dmv_state::slot_drq_w<4, 1>, "slot_drq_w<4, 1>");
 
 	DMVCART_SLOT(config, m_slot6, dmv_slot2_6, nullptr);
 	m_slot6->out_int().set(FUNC(dmv_state::busint6_w));
 	m_slot6->out_irq().set(FUNC(dmv_state::irq6_w));
 	m_slot6->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot6->set_iospace(m_maincpu, AS_IO);
+	m_slot6->out_drq0().set(&dmv_state::slot_drq_w<5, 0>, "slot_drq_w<5, 0>");
+	m_slot6->out_drq1().set(&dmv_state::slot_drq_w<5, 1>, "slot_drq_w<5, 1>");
 
 	DMVCART_SLOT(config, m_slot7, dmv_slot7, nullptr);
 	m_slot7->prog_read().set(FUNC(dmv_state::exp_program_r));
@@ -1314,6 +1383,8 @@ void dmv_state::dmv(machine_config &config)
 	m_slot7->out_irq().set(FUNC(dmv_state::irq7_w));
 	m_slot7->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot7->set_iospace(m_maincpu, AS_IO);
+	m_slot7->out_drq0().set(&dmv_state::slot_drq_w<6, 0>, "slot_drq_w<6, 0>");
+	m_slot7->out_drq1().set(&dmv_state::slot_drq_w<6, 1>, "slot_drq_w<6, 1>");
 
 	DMVCART_SLOT(config, m_slot7a, dmv_slot7a, "k230");
 	m_slot7a->prog_read().set(FUNC(dmv_state::exp_program_r));
@@ -1323,6 +1394,8 @@ void dmv_state::dmv(machine_config &config)
 	m_slot7a->out_irq().set(FUNC(dmv_state::irq7a_w));
 	m_slot7a->set_memspace(m_maincpu, AS_PROGRAM);
 	m_slot7a->set_iospace(m_maincpu, AS_IO);
+	m_slot7a->out_drq0().set(&dmv_state::slot_drq_w<7, 0>, "slot_drq_w<7, 0>");
+	m_slot7a->out_drq1().set(&dmv_state::slot_drq_w<7, 1>, "slot_drq_w<7, 1>");
 
 	SOFTWARE_LIST(config, "flop_list").set_original("dmv");
 

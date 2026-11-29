@@ -40,6 +40,8 @@ public:
 	auto out_int() { return m_out_int_cb.bind(); }
 	auto out_irq() { return m_out_irq_cb.bind(); }
 	auto out_thold() { return m_out_thold_cb.bind(); }
+	auto out_drq0() { return m_out_drq_cb[0].bind(); }
+	auto out_drq1() { return m_out_drq_cb[1].bind(); }
 	template <typename T> void set_memspace(T &&tag, int spacenum) { m_memspace.set_tag(std::forward<T>(tag), spacenum); }
 	template <typename T> void set_iospace(T &&tag, int spacenum) { m_iospace.set_tag(std::forward<T>(tag), spacenum); }
 
@@ -53,6 +55,9 @@ public:
 	void ram_write(uint8_t cas, offs_t offset, uint8_t data);
 	void io_read(int ifsel, offs_t offset, uint8_t &data);
 	void io_write(int ifsel, offs_t offset, uint8_t data);
+	// DMA channels 0 and 1: I/O cycle under DACK0/ or DACK1/
+	void dack_read(int channel, uint8_t &data);
+	void dack_write(int channel, uint8_t data);
 	void hold_w(int state);
 	void switch16_w(int state);
 	void timint_w(int state);
@@ -77,6 +82,7 @@ protected:
 	devcb_write_line                m_out_int_cb;
 	devcb_write_line                m_out_irq_cb;
 	devcb_write_line                m_out_thold_cb;
+	devcb_write_line::array<2>      m_out_drq_cb;
 
 	required_address_space          m_memspace;
 	required_address_space          m_iospace;
@@ -102,6 +108,11 @@ public:
 	virtual bool mem_write(offs_t offset, offs_t ba, uint8_t data) { return write(offset, data); }
 	virtual void io_read(int ifsel, offs_t offset, uint8_t &data) { }
 	virtual void io_write(int ifsel, offs_t offset, uint8_t data) { }
+
+	// DMA channels 0 and 1 (DRQ0/DACK0/ on c29/c30, DRQ1/DACK1/ on a29/a30):
+	// the 8237 reads or writes the card under DACK, without IFSEL
+	virtual void dack_read(int channel, uint8_t &data) { }
+	virtual void dack_write(int channel, uint8_t data) { }
 
 	// slot 1
 	virtual void ram_read(uint8_t cas, offs_t offset, uint8_t &data) { }
@@ -137,6 +148,7 @@ protected:
 	void out_int(int state) { m_bus->m_out_int_cb(state); }
 	void out_irq(int state) { m_bus->m_out_irq_cb(state); }
 	void out_thold(int state) { m_bus->m_out_thold_cb(state); }
+	void out_drq(int channel, int state) { m_bus->m_out_drq_cb[channel](state); }
 
 private:
 	dmvcart_slot_device *m_bus;
