@@ -16,6 +16,8 @@
 #include "machine/bitmap_printer.h"
 #include "machine/eepromser.h"
 
+#include <vector>
+
 
 class hp_dj320_device : public device_t
 {
@@ -37,6 +39,7 @@ protected:
 	virtual void device_reset() override ATTR_COLD;
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
+	virtual void device_config_complete() override ATTR_COLD;
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
 private:
@@ -111,6 +114,8 @@ private:
 	int m_ss_pos;
 	bool m_pen_sense;
 	int m_pf_phase;
+	internal_layout m_layout;            // the layout with the host's screen filled in
+	std::vector<u8> m_layout_data;
 	bool m_sheet;
 	int m_sheet_lead;
 	int m_sheet_len;
