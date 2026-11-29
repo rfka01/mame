@@ -19,8 +19,9 @@
 
     - the 74LS373 latch C2 puts SA16-SA19 on BA16-BA19, so all of the
       1 MB address space goes to the bus (the K235 maps the upper 512 KB
-      to its EPROM).  Without a card that decodes BA19 (K0815), the
-      mainboard RAM ignores BA19 and the upper 512 KB mirror the lower.
+      to its EPROM).  A bus cycle with BA19 = 1 hangs while the 8203 is
+      fitted (PCS/ = BA19, no XACK/, see dmv.cpp); with the 8203 removed
+      and XACK/ bridged only a K0815 answers there.
     - the EPROM only answers in a window at the top of the address space.
       RCSEL = BA19 & BA18 & BA17 & BA16 & the address lines A15-A12 whose
       switch in S3 is ON (74LS30, pull-ups RN):
@@ -61,7 +62,16 @@
     banks with a K0815 and 7 with 512 KB; 0:FE06 cannot express the 4 KB
     hole, so software has to stop at FF000h itself.
 
-    ---- Firmware 2.4 (homebrew, K235 and K235+) ----------------------
+    ---- Firmware 2.5 (homebrew, K235 and K235+) ----------------------
+
+    Two builds from one source (K235FW.ASM, FW512 defined or not):
+    - "fw25_512": K235 and K235+, 64 KB to 512 KB (K2xx, or K0815 with the
+      GAL K0815-2.K235-512), 8203 fitted or not.  Never runs a bus cycle
+      with BA19 = 1 (memory test and monitor stop at 512 KB), no "L".
+    - "fw25_1m": K235+ with K0815 (GAL K0815-2.K235+4, S3 all ON) and the
+      8203 removed: 1020 KB, "L" limits to 512 KB for software that cannot
+      handle more.  With the 8203 fitted it hangs at 512 KB.
+    Otherwise as 2.4:
 
     New memory test and monitor on top of 33473; kept from 33473 are the
     entries FF00:0000 (far display) and FF00:0003, the command table at
@@ -126,24 +136,26 @@ ROM_START( dmv_k235 )
 	ROM_DEFAULT_BIOS("33473")
 	ROM_SYSTEM_BIOS(0, "33473", "33473, NCR original")
 	ROMX_LOAD( "dmv_int_8088_pic_33473.bin", 0x0000, 0x1000, CRC(104195dc) SHA1(08d48ca3b84ab26c1a764792e04ec4def7dad2ad), ROM_BIOS(0) )
-	ROM_SYSTEM_BIOS(1, "fw24", "firmware 2.4 (homebrew)")
-	ROMX_LOAD( "k235_fw24.bin", 0x0000, 0x1000, CRC(2e07bc87) SHA1(8f95c09a43b150b482058588e09553f426a7fece), ROM_BIOS(1) )
-	ROM_SYSTEM_BIOS(2, "33473f", "33473, 1 MB patch, EPROM window and mirror safe")
-	ROMX_LOAD( "k235p_33473f.bin", 0x0000, 0x1000, CRC(eade560f) SHA1(1b56ad4a205bda83e1c95b8dd21c8ae6c9d0b0c4), ROM_BIOS(2) )
+	ROM_SYSTEM_BIOS(1, "fw25_512", "firmware 2.5/512 (homebrew)")
+	ROMX_LOAD( "k235_fw25_512.bin", 0x0000, 0x1000, CRC(2affa4b7) SHA1(126e2f1afa900c2a49b726043a7d33a5d18c6a48), ROM_BIOS(1) )
 ROM_END
 
 ROM_START( dmv_k235p )
 	ROM_REGION(0x10000, "rom", ROMREGION_ERASEFF)
-	ROM_DEFAULT_BIOS("fw24")
-	ROM_SYSTEM_BIOS(0, "fw24", "firmware 2.4 (homebrew)")
-	ROMX_LOAD( "k235_fw24.bin", 0x0000, 0x1000, CRC(2e07bc87) SHA1(8f95c09a43b150b482058588e09553f426a7fece), ROM_BIOS(0) )
+	ROM_DEFAULT_BIOS("fw25_512")
+	// up to 512 KB, any memory card, 8203 fitted or not
+	ROM_SYSTEM_BIOS(0, "fw25_512", "firmware 2.5/512 (homebrew)")
+	ROMX_LOAD( "k235_fw25_512.bin", 0x0000, 0x1000, CRC(2affa4b7) SHA1(126e2f1afa900c2a49b726043a7d33a5d18c6a48), ROM_BIOS(0) )
+	// 1020 KB with K0815 (+4 GAL), needs the 8203 removed (dmv CONFIG)
+	ROM_SYSTEM_BIOS(1, "fw25_1m", "firmware 2.5/1M (homebrew)")
+	ROMX_LOAD( "k235_fw25_1m.bin", 0x0000, 0x1000, CRC(bebd156a) SHA1(324638579c11f49c26eb074606d4e58c7f464d5b), ROM_BIOS(1) )
 	// VzEkC patch amended: bank F000h tested only up to FEFFDh (4 KB window), presence test
-	// rejects banks that mirror the bank 512 KB below (no BA19 decode), 10 character bank names
-	ROM_SYSTEM_BIOS(1, "33473f", "33473, 1 MB patch, EPROM window and mirror safe")
-	ROMX_LOAD( "k235p_33473f.bin", 0x0000, 0x1000, CRC(eade560f) SHA1(1b56ad4a205bda83e1c95b8dd21c8ae6c9d0b0c4), ROM_BIOS(1) )
+	// rejects banks that mirror the bank 512 KB below, 10 character bank names; 1 MB, needs the 8203 removed
+	ROM_SYSTEM_BIOS(2, "33473f", "33473, 1 MB patch, EPROM window and mirror safe")
+	ROMX_LOAD( "k235p_33473f.bin", 0x0000, 0x1000, CRC(eade560f) SHA1(1b56ad4a205bda83e1c95b8dd21c8ae6c9d0b0c4), ROM_BIOS(2) )
 	// original NCR K235 firmware, tests 7 banks (512 KB)
-	ROM_SYSTEM_BIOS(2, "33473", "33473, NCR original")
-	ROMX_LOAD( "dmv_int_8088_pic_33473.bin", 0x0000, 0x1000, CRC(104195dc) SHA1(08d48ca3b84ab26c1a764792e04ec4def7dad2ad), ROM_BIOS(2) )
+	ROM_SYSTEM_BIOS(3, "33473", "33473, NCR original")
+	ROMX_LOAD( "dmv_int_8088_pic_33473.bin", 0x0000, 0x1000, CRC(104195dc) SHA1(08d48ca3b84ab26c1a764792e04ec4def7dad2ad), ROM_BIOS(3) )
 ROM_END
 
 void dmv_k230_device::k230_mem(address_map &map)
