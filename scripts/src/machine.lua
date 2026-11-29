@@ -4340,6 +4340,18 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/upd7210.h,MACHINES["UPD7210"] = true
+---------------------------------------------------
+
+if MACHINES["UPD7210"] then
+	files {
+		MAME_DIR .. "src/devices/machine/upd7210.cpp",
+		MAME_DIR .. "src/devices/machine/upd7210.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/upd72070.h,MACHINES["UPD72070"] = true
 ---------------------------------------------------
 
