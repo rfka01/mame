@@ -26,6 +26,7 @@
 // expansion slots
 #include "bus/dmv/dmvbus.h"
 #include "bus/dmv/k012.h"
+#include "bus/dmv/k0815.h"
 #include "bus/dmv/k210.h"
 #include "bus/dmv/k215.h"
 #include "bus/dmv/k220.h"
@@ -143,6 +144,7 @@ private:
 	DECLARE_QUICKLOAD_LOAD_MEMBER(quickload_cb);
 
 	uint8_t program_read(int cas, offs_t offset);
+	void no_xack(offs_t ba);
 	void program_write(int cas, offs_t offset, uint8_t data);
 
 	void ifsel_r(int ifsel, offs_t offset, uint8_t &data);
@@ -217,6 +219,8 @@ private:
 	int         m_dma_hrq;
 	int         m_ram_bank;
 	bool        m_color_mode;
+	bool        m_dram_ctrl;        // 8203 fitted (CONFIG)
+	bool        m_no_xack_seen;
 	int         m_eop_line;
 	int         m_dack3_line;
 	uint8_t     m_slot_drq[2];      // DRQ0/DRQ1 of the slots, one bit each
@@ -681,14 +685,51 @@ void dmv_state::send_irq(int slot)
 	}
 }
 
+// Full bus address BA0-BA19 for cards that decode it (K0815): the 16-bit
+// processors drive BA16-BA19 themselves, Z80 and DMA cycles carry the bank
+// latch (E0-E7) on BA16-BA18 and BA19 = 0.
+static constexpr offs_t bus_address(int cas, offs_t offset)
+{
+	return (offset & 0xfffff) | (offs_t(cas & 7) << 16);
+}
+
+// The 8203 DRAM controller (E3) has PCS/ wired to BA19: a bus cycle with
+// BA19 = 1 never gets XACK/, so READY (READYP on the 16-bit slot) stays
+// inactive and the processor waits forever - with or without a memory card
+// answering.  The K0815 1 MB card therefore needs the 8203 removed and XACK/
+// (pin 29) bridged to GND (pin 20).  Without the 8203 the mainboard DRAM and
+// the K2xx cards in J1 (plain DRAM driven by the 8203) do not work at all;
+// only a card that takes over the memory (K0815) can stand in.  With BA19 = 1
+// the mainboard also pulls TRAMD/ low itself (B6, 7406), so nothing of the
+// DRAM shows up there.
+void dmv_state::no_xack(offs_t ba)
+{
+	if (machine().side_effects_disabled())
+		return;
+	if (!m_no_xack_seen)
+	{
+		m_no_xack_seen = true;
+		logerror("8203: no XACK/ for bus address %05X (BA19 = 1), processor waits forever\n", ba);
+		popmessage("8203 fitted: no XACK/ for %05X (above 512 KB) - the processor hangs.\nRemove the 8203 (XACK/ to GND) for more than 512 KB.", ba);
+	}
+	if (device_execute_interface *exec = machine().scheduler().currently_executing())
+		exec->suspend(SUSPEND_REASON_HALT, true);
+}
+
 void dmv_state::program_write(int cas, offs_t offset, uint8_t data)
 {
 	bool tramd = false;
+	offs_t const ba = bus_address(cas, offset);
+	if ((ba & 0x80000) && m_dram_ctrl)
+	{
+		no_xack(ba);
+		return;
+	}
 	dmvcart_slot_device *slots[] = { m_slot2, m_slot2a, m_slot3, m_slot4, m_slot5, m_slot6, m_slot7, m_slot7a };
 	for(int i=0; i<8 && !tramd; i++)
-		tramd = slots[i]->write(offset, data);
+		tramd = slots[i]->write(offset, ba, data);
 
-	if (!tramd)
+	if (!tramd && m_dram_ctrl)
 	{
 		if (cas == 0)
 			m_ram->base()[offset & 0xffff] = data;
@@ -707,11 +748,17 @@ uint8_t dmv_state::program_read(int cas, offs_t offset)
 	else
 	{
 		bool tramd = false;
+		offs_t const ba = bus_address(cas, offset);
+		if ((ba & 0x80000) && m_dram_ctrl)
+		{
+			no_xack(ba);
+			return data;
+		}
 		dmvcart_slot_device *slots[] = { m_slot2, m_slot2a, m_slot3, m_slot4, m_slot5, m_slot6, m_slot7, m_slot7a };
 		for(int i=0; i<8 && !tramd; i++)
-			tramd = slots[i]->read(offset, data);
+			tramd = slots[i]->read(offset, ba, data);
 
-		if (!tramd)
+		if (!tramd && m_dram_ctrl)
 		{
 			if (cas == 0)
 				data = m_ram->base()[offset & 0xffff];
@@ -835,6 +882,9 @@ INPUT_PORTS_START( dmv )
 	PORT_CONFNAME( 0x02, 0x02, "Slot IRQ lines without a driving card" )
 	PORT_CONFSETTING( 0x00, "Inactive" )
 	PORT_CONFSETTING( 0x02, "Active (K235 pull-ups, as hardware)" )
+	PORT_CONFNAME( 0x04, 0x04, "DRAM controller 8203" )
+	PORT_CONFSETTING( 0x04, "Fitted" )
+	PORT_CONFSETTING( 0x00, "Removed, XACK/ bridged (only with K0815)" )
 INPUT_PORTS_END
 
 void dmv_state::machine_start()
@@ -872,6 +922,8 @@ void dmv_state::machine_start()
 void dmv_state::machine_reset()
 {
 	m_color_mode = ioport("CONFIG")->read() & 0x01;
+	m_dram_ctrl = (ioport("CONFIG")->read() & 0x04) != 0;
+	m_no_xack_seen = false;
 
 	m_ramoutdis = true;
 	m_ram_bank = 0;
@@ -1113,6 +1165,7 @@ static void dmv_slot2_6(device_slot_interface &device)
 	device.option_add("k804", DMV_K804);        // K804 IEEE-488 Interface
 	device.option_add("k806", DMV_K806);        // K806 Mouse module
 	device.option_add("c3282", DMV_C3282);      // C3282 External HD Interface
+	device.option_add("k0815", DMV_K0815);      // K0815 1MB SRAM (homebrew, VzEkC)
 	// not emulated yet, see notes above:
 	// K216 SCC 2 x RS-232C, K219 Integrated modem (USA),
 	// K223 DLC inhouse interface, K600 Omninet transporter (Decision Net)
@@ -1135,6 +1188,7 @@ static void dmv_slot7a(device_slot_interface &device)
 {
 	device.option_add("k230", DMV_K230);        // K230 Internal 8088 module without interrupt controller
 	device.option_add("k235", DMV_K235);        // K235 Internal 8088 module with interrupt controller
+	device.option_add("k235p", DMV_K235P);      // K235+ Internal 8088 module with interrupt controller and 1MB (homebrew, VzEkC)
 }
 
 void dmv_state::dmv(machine_config &config)
