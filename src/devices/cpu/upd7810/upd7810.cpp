@@ -639,10 +639,28 @@ void upd7810_device::pf_w(uint8_t data, uint8_t mem_mask)
 	COMBINE_DATA(&m_pf_in);
 }
 
+// PC5/CI input, physical level; also reached through UPD7810_CI_LINE
 void upd7810_device::ci_w(int state)
 {
-	if (m_ci && !state && (ETMM & 0x0c) && ((ETMM & 0x03) == 0x02 || ((ETMM & 0x03) == 0x03 && TO)))
-		etimer_count();
+	state = state ? 1 : 0;
+
+	if (m_ci && !state)
+	{
+		// ETMM counts falling edges of CI (or of CI while TO is high)
+		if ((ETMM & 0x0c) && ((ETMM & 0x03) == 0x02 || ((ETMM & 0x03) == 0x03 && TO)))
+			etimer_count();
+
+		// ETMM can latch ECNT into ECPT and clear it at the falling edge
+		if ((ETMM & 0x0c) == 0x08)
+		{
+			ECPT = ECNT;
+			ECNT = 0;
+		}
+
+		// INTEIN is requested at the falling edge of CI (the TO source of
+		// INTEIN is not emulated)
+		IRR |= INTFEIN;
+	}
 
 	m_ci = state;
 }
@@ -2359,19 +2377,7 @@ void upd7810_device::execute_set_input(int irqline, int state)
 		m_int2 = !state;
 		break;
 	case UPD7810_CI_LINE:
-		/* CI is the physical level of PC5; ETMM can clear ECNT at its falling edge */
-		if (CI && !state)
-		{
-			if ((ETMM & 0x0c) == 0x08)
-			{
-				ECPT = ECNT;
-				ECNT = 0;
-			}
-			// INTEIN is requested at the falling edge of CI (the TO source
-			// of INTEIN is not emulated)
-			IRR |= INTFEIN;
-		}
-		CI = state ? 1 : 0;
+		ci_w(state != CLEAR_LINE);
 		break;
 	default:
 		logerror("upd7810_set_irq_line invalid irq line #%d\n", irqline);
