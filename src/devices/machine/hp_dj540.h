@@ -97,6 +97,7 @@ private:
 	int m_strobe;
 	u8 m_host_status;
 	bool m_byte_waiting;
+	bool m_host_ready;                   // the firmware has started the host DMA once
 
 	// pen identification
 	bool m_pen_sense;

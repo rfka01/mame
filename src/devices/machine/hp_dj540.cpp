@@ -193,6 +193,7 @@ void hp_dj540_device::device_start()
 	m_host_irq = false;
 	m_host_status = 0;
 	m_byte_waiting = false;
+	m_host_ready = false;
 	m_pen_sense = false;
 	m_phase[0] = m_phase[1] = -1;
 	m_cr_pos = CR_PARK;
@@ -216,6 +217,7 @@ void hp_dj540_device::device_start()
 	save_item(NAME(m_strobe));
 	save_item(NAME(m_host_status));
 	save_item(NAME(m_byte_waiting));
+	save_item(NAME(m_host_ready));
 	save_item(NAME(m_pen_sense));
 	save_item(NAME(m_phase));
 	save_item(NAME(m_cr_pos));
@@ -712,7 +714,7 @@ void hp_dj540_device::reg_w(offs_t offset, u8 data)
 	case 0xffffef: update_irq(); break;
 	case 0xfffff1: m_irq_pending &= data; update_irq(); break;
 	case 0xffffdf: update_host(); break;
-	case 0xffffe9: dma_waiting(); update_host(); break;
+	case 0xffffe9: if (BIT(data, 1)) m_host_ready = true; dma_waiting(); update_host(); break;
 	case 0xfffe0d: update_step_timer(); break;
 	case 0xfffe09: update_servo_timer(); break;
 	case 0xfffd06: case 0xfffd07: case 0xfffe0f: update_tick(); break;
@@ -861,10 +863,13 @@ void hp_dj540_device::update_host()
 	update_busy();
 }
 
-// BUSY: a byte waiting, or the firmware's busy line (port D bit 1)
+// BUSY: a byte waiting, or the firmware's busy line (port D bit 1).  BUSY also
+// stays high from reset until the firmware first starts the host DMA: a byte
+// waiting while the printer starts up hangs the firmware (assumed: the host
+// interface holds BUSY during the power on reset)
 void hp_dj540_device::update_busy()
 {
-	m_busy_cb((m_byte_waiting || BIT(m_reg[0x517], 1)) ? 1 : 0);
+	m_busy_cb((!m_host_ready || m_byte_waiting || BIT(m_reg[0x517], 1)) ? 1 : 0);
 }
 
 void hp_dj540_device::init_w(int state)
