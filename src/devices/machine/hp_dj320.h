@@ -108,6 +108,8 @@ private:
 	s32 m_cr_offset;
 	attotime m_cr_time;
 	emu_timer *m_cr_timer;
+	emu_timer *m_led_timer;
+	u8 m_led_latch;
 	emu_timer *m_nmi_timer;
 	bool m_nmi_flag;
 	int m_ss_phase;
@@ -153,6 +155,7 @@ private:
 	TIMER_CALLBACK_MEMBER(timer_match);
 	TIMER_CALLBACK_MEMBER(tick);
 	TIMER_CALLBACK_MEMBER(cr_tick);
+	TIMER_CALLBACK_MEMBER(led_update);
 	TIMER_CALLBACK_MEMBER(servo_tick);
 	void update_carriage();
 	u16 encoder() { update_carriage(); return u16(s32(m_cr_pos) - m_cr_offset); }

@@ -268,6 +268,10 @@ void hp_dj320_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_paper_view(5.0);
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
+	// the cartridge in the paper view: about 1/6 inch wide, moves with the carriage
+	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
+	m_bitmap_printer->set_printhead_size(100, 24, 4);
+	m_bitmap_printer->set_led_state(0, 1);
 }
 
 
@@ -341,8 +345,10 @@ void hp_dj320_device::device_start()
 	m_tick_timer = timer_alloc(FUNC(hp_dj320_device::tick), this);
 	m_host_timer = timer_alloc(FUNC(hp_dj320_device::host_idle), this);
 	m_cr_timer = timer_alloc(FUNC(hp_dj320_device::cr_tick), this);
+	m_led_timer = timer_alloc(FUNC(hp_dj320_device::led_update), this);
 	m_nmi_timer = timer_alloc(FUNC(hp_dj320_device::servo_tick), this);
 	m_cr_pos = CR_PARK;
+	m_led_latch = 0xff;
 	m_cr_vel = 0.0;
 	m_cr_offset = 0;
 	m_cr_time = attotime::zero;
@@ -381,6 +387,7 @@ void hp_dj320_device::device_start()
 	save_item(NAME(m_counter_base));
 	save_item(NAME(m_data));
 	save_item(NAME(m_strobe));
+	save_item(NAME(m_led_latch));
 	save_item(NAME(m_pending));
 }
 
@@ -782,6 +789,12 @@ TIMER_CALLBACK_MEMBER(hp_dj320_device::cr_tick)
 	update_carriage();
 }
 
+TIMER_CALLBACK_MEMBER(hp_dj320_device::led_update)
+{
+	for (int i = 0; i < 8; i++)
+		m_leds[i] = BIT(~m_led_latch, i);
+}
+
 TIMER_CALLBACK_MEMBER(hp_dj320_device::servo_tick)
 {
 	// runs while the carriage servo is enabled (port 00h bit 6, placeholder)
@@ -821,6 +834,8 @@ void hp_dj320_device::update_carriage()
 			m_cr_vel = 0.0;
 		}
 	}
+	// the head in the paper view (600 dpi columns, as in print_pass)
+	m_bitmap_printer->m_xpos = (s32(m_cr_pos) - m_cr_offset - PAPER_LEFT) / 2 + SHEET_LEFT;
 }
 
 TIMER_CALLBACK_MEMBER(hp_dj320_device::tick)
@@ -995,10 +1010,12 @@ void hp_dj320_device::port_w(offs_t offset, u8 data)
 		break;
 
 	case 0x60:
-		// panel lights, active low (the key scan briefly writes the column
-		// strobes 01h-10h in between, see port_r)
-		for (int i = 0; i < 8; i++)
-			m_leds[i] = BIT(~data, i);
+		// panel lights, active low.  The key scan writes the column strobes
+		// 01h-10h in between, each for a few microseconds (see port_r); the
+		// lights only show what stays for a while, so the strobes don't flash
+		// all of them
+		m_led_latch = data;
+		m_led_timer->adjust(attotime::from_usec(50));
 		break;
 
 	case 0x61:
