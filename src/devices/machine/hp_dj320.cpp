@@ -243,6 +243,7 @@ hp_dj320_device::hp_dj320_device(const machine_config &mconfig, const char *tag,
 	m_irq_status(0),
 	m_compare(0),
 	m_data(0),
+	m_latch(0),
 	m_strobe(1)
 {
 }
@@ -388,6 +389,7 @@ void hp_dj320_device::device_start()
 	save_item(NAME(m_compare));
 	save_item(NAME(m_counter_base));
 	save_item(NAME(m_data));
+	save_item(NAME(m_latch));
 	save_item(NAME(m_strobe));
 	save_item(NAME(m_led_latch));
 	save_item(NAME(m_pending));
@@ -854,7 +856,7 @@ void hp_dj320_device::update_carriage()
 		}
 	}
 	// the head in the paper view (600 dpi columns, as in print_pass)
-	m_bitmap_printer->m_xpos = (s32(m_cr_pos) - m_cr_offset - PAPER_LEFT) / 2 + SHEET_LEFT;
+	m_bitmap_printer->follow_head((s32(m_cr_pos) - m_cr_offset - PAPER_LEFT) / 2 + SHEET_LEFT, 2);
 }
 
 TIMER_CALLBACK_MEMBER(hp_dj320_device::tick)
@@ -1080,6 +1082,9 @@ void hp_dj320_device::strobe_w(int state)
 	// up until the DMA has stored it
 	if (!m_strobe && state)
 	{
+		// latched here: a PC BIOS puts the next byte on the data lines before it
+		// waits for BUSY to drop, while this one may still be waiting for the DMA
+		m_latch = m_data;
 		m_pending = true;
 		take_byte();
 	}
@@ -1093,7 +1098,7 @@ void hp_dj320_device::take_byte()
 	{
 		m_pending = false;
 		u16 ptr = (m_port[0x5f] << 8) | m_port[0x5e];
-		m_maincpu->space(AS_PROGRAM).write_byte(ptr, m_data);
+		m_maincpu->space(AS_PROGRAM).write_byte(ptr, m_latch);
 		ptr++;
 		m_port[0x5e] = ptr & 0xff;
 		m_port[0x5f] = ptr >> 8;

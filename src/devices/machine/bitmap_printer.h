@@ -31,6 +31,7 @@
 #include "imagedev/pdfprinter.h"
 #include "machine/steppers.h"
 
+#include <cstdlib>
 #include <vector>
 
 #ifndef MAME_MACHINE_BITMAP_PRINTER_H
@@ -117,6 +118,10 @@ public:
 
 	// draw the head just above the print line instead of below it (a tall head marking stays in view)
 	void set_printhead_above(bool above) { m_head_above = above; }
+
+	// moves the head in the paper view, ignoring steps of up to deadband columns (a
+	// servo holding the carriage dithers by a count, which makes the head flicker)
+	void follow_head(int x, int deadband) { if (std::abs(x - m_xpos) > deadband) m_xpos = x; }
 
 	// printing on the new page has started: the head is no longer held at the top
 	// of the page (printers that don't move it with the carriage stepper)

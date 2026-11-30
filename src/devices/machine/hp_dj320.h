@@ -139,6 +139,7 @@ private:
 	void plot(int x, int y, u32 ink = 0x000000);
 
 	u8 m_data;
+	u8 m_latch;                          // the byte taken with the last strobe
 	int m_strobe;
 
 	void mem_map(address_map &map) ATTR_COLD;

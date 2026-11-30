@@ -406,7 +406,7 @@ void hp_dj540_device::update_carriage()
 		}
 	}
 	// the head in the paper view (columns as in plot)
-	m_bitmap_printer->m_xpos = s32(m_cr_pos) - m_cr_offset - PAPER_LEFT + SHEET_LEFT;
+	m_bitmap_printer->follow_head(s32(m_cr_pos) - m_cr_offset - PAPER_LEFT + SHEET_LEFT, 4);
 }
 
 // the cartridge on the head in the paper view: black, or the three inks of the colour one

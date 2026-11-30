@@ -598,7 +598,10 @@ TIMER_CALLBACK_MEMBER(hp_dj550c_device::servo)
 	m_cvel += (target - m_cvel) * 0.3;
 	m_cpos += m_cvel;
 
-	m_bitmap_printer->setheadpos((int(m_cpos) - PAPER_LEFT) / 2 + SHEET_LEFT, m_bitmap_printer->m_ypos);
+	// (steps of a column are ignored: the servo holding the carriage dithers by a count)
+	int const headx = (int(m_cpos) - PAPER_LEFT) / 2 + SHEET_LEFT;
+	if (std::abs(headx - m_bitmap_printer->m_xpos) > 2)
+		m_bitmap_printer->setheadpos(headx, m_bitmap_printer->m_ypos);
 
 	if (BIT(m_io[0x08], 0))
 	{
