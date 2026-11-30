@@ -63,17 +63,18 @@ with its lamp at the upper right)
 	</group>
 
 	<view name="Paper and Control Panel">
-		<!-- the paper view is 9 inches wide; a sheet runs from 0.25 inch to 8.75 inch.  The
+		<!-- the paper view is 9 inches wide and 6 inches high; a sheet runs from 0.25 inch to 8.75 inch.
+		     The print line lies 40 mm inside the printer: the case covers the paper up to there.  The
 		     printer front reaches about 20 mm (100 units) past the sheet on both sides -->
-		<screen tag="bitmap_printer:screen"><bounds x="0" y="0" width="1140" height="380" /></screen>
-		<element ref="case"><bounds x="-68" y="380" width="1276" height="224" /></element>
-		<element ref="case_edge"><bounds x="-68" y="380" width="1276" height="4" /></element>
-		<element ref="badge"><bounds x="-30" y="410" width="330" height="60" /></element>
-		<element ref="hp_logo"><bounds x="-20" y="426" width="34" height="28" /></element>
-		<element ref="t_hp1"><bounds x="22" y="422" width="100" height="18" /></element>
-		<element ref="t_hp2"><bounds x="22" y="440" width="100" height="18" /></element>
-		<element ref="t_model"><bounds x="130" y="418" width="160" height="40" /></element>
-		<group ref="panel"><bounds x="1050" y="390" width="136" height="204" /></group>
+		<screen tag="bitmap_printer:screen"><bounds x="0" y="0" width="1140" height="760" /></screen>
+		<element ref="case"><bounds x="-68" y="539" width="1276" height="224" /></element>
+		<element ref="case_edge"><bounds x="-68" y="539" width="1276" height="4" /></element>
+		<element ref="badge"><bounds x="-30" y="569" width="330" height="60" /></element>
+		<element ref="hp_logo"><bounds x="-20" y="585" width="34" height="28" /></element>
+		<element ref="t_hp1"><bounds x="22" y="581" width="100" height="18" /></element>
+		<element ref="t_hp2"><bounds x="22" y="599" width="100" height="18" /></element>
+		<element ref="t_model"><bounds x="130" y="577" width="160" height="40" /></element>
+		<group ref="panel"><bounds x="1050" y="549" width="136" height="204" /></group>
 	</view>
 
 	<view name="Control Panel">

@@ -104,6 +104,10 @@ public:
 	// top edge, where the printer's own loading puts it (configuration time only)
 	void set_sheet_top(double inches) { m_sheet_top = inches; }
 
+	// the print line lies this far inside the printer (inkjets): the layout covers the
+	// paper up to there, and the head is drawn just above that edge so it stays visible
+	void set_print_depth(double inches) { m_print_depth = inches; }
+
 	// printing on the new page has started: the head is no longer held at the top
 	// of the page (printers that don't move it with the carriage stepper)
 	void page_started() { m_newpage_flag = 0; }
@@ -211,6 +215,7 @@ private:
 	u8 m_paper_mask;         // formats the mechanism takes, 0 = fixed paper (old behaviour)
 	int m_paper_default;
 	int m_sheet_height;      // rows of the selected sheet
+	double m_print_depth = 0.0;  // print line inside the printer (inches)
 	int m_sheet_left;        // columns of the selected sheet in the mechanism
 	int m_sheet_right;
 	bool m_sheet_fanfold;

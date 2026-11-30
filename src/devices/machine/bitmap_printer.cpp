@@ -720,7 +720,10 @@ uint32_t bitmap_printer_device::screen_update_bitmap(screen_device &screen,
 		bitmap.plot_box(0, bitmap.height() - m_distfrombottom - m_ypos + m_paper_height + 2, m_paper_width, m_distfrombottom, coverup_color);
 	}
 
-	draw_printhead(bitmap, std::max(m_xpos, 0) , bitmap.height() - m_distfrombottom);
+	int heady = bitmap.height() - m_distfrombottom;
+	if (m_print_depth > 0.0)
+		heady -= int(std::lround(m_print_depth * m_vdpi)) + 9 + m_printhead_ysize + 2 * m_printhead_bordersize;
+	draw_printhead(bitmap, std::max(m_xpos, 0), heady);
 
 	draw_inch_marks(bitmap);
 

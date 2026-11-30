@@ -265,7 +265,8 @@ void hp_dj320_device::device_add_mconfig(machine_config &config)
 	printer_dot_style dots = printer_dot_style::inkjet(0.0050);
 	dots.view_diameter = 0.9 / VDPI;
 	m_bitmap_printer->set_dot_style(dots);
-	m_bitmap_printer->set_paper_view(5.0);
+	m_bitmap_printer->set_paper_view(6.0);
+	m_bitmap_printer->set_print_depth(40.0 / 25.4);   // the print line is about 40 mm inside the printer
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
 	// the cartridge in the paper view: about 1/6 inch wide, moves with the carriage
