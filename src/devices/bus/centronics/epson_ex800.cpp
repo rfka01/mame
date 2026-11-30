@@ -218,6 +218,7 @@ public:
 	DECLARE_INPUT_CHANGED_MEMBER(online_key);
 	DECLARE_INPUT_CHANGED_MEMBER(power_switch);
 	DECLARE_INPUT_CHANGED_MEMBER(nmi_switch);
+	DECLARE_INPUT_CHANGED_MEMBER(ribbon_changed);
 
 protected:
 	epson_ex800_base(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
@@ -275,6 +276,7 @@ private:
 	void fire();
 	u8 colour_sensor_r();
 	u32 ink_color() const;
+	void update_head_marking();
 	u8 keys_held() const;
 
 	required_device<upd7810_device> m_maincpu;
@@ -422,7 +424,7 @@ const tiny_rom_entry *epson_ex800_base::device_rom_region() const
 	PORT_CONFSETTING(   0x02, "LINE FEED (self test, draft)") \
 	PORT_CONFSETTING(   0x04, "FORM FEED (self test, NLQ)") \
 	PORT_CONFSETTING(   0x06, "LINE FEED + FORM FEED (data dump)") \
-	PORT_CONFNAME(0x08, 0x00, "Colour option") \
+	PORT_CONFNAME(0x08, 0x00, "Colour option") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(epson_ex800_base::ribbon_changed), 0) \
 	PORT_CONFSETTING(   0x00, DEF_STR(No)) \
 	PORT_CONFSETTING(   0x08, DEF_STR(Yes))
 
@@ -517,6 +519,12 @@ void epson_ex800_base::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::impact_9pin());
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x0f, bitmap_printer_device::PAPER_FANFOLD_11);
+	// the head in the paper view, marked with the ribbon: black, or the four bands of the
+	// colour option (update_head_marking)
+	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
+	m_bitmap_printer->set_printhead_size(48, 80, 4);
+	m_bitmap_printer->set_printhead_above(true);
+	m_bitmap_printer->set_led_state(0, 1);
 
 	config.set_default_layout(layout_ex800);
 
@@ -553,8 +561,22 @@ void epson_ex800_base::device_start()
 	save_item(NAME(m_rib_phase));
 }
 
+void epson_ex800_base::update_head_marking()
+{
+	if (BIT(m_config->read(), 3))
+		m_bitmap_printer->set_head_marking({ ribbon_color[0] | 0x202020, ribbon_color[1], ribbon_color[2], ribbon_color[3] });
+	else
+		m_bitmap_printer->set_head_marking({ 0x202020 });
+}
+
+INPUT_CHANGED_MEMBER(epson_ex800_base::ribbon_changed)
+{
+	update_head_marking();
+}
+
 void epson_ex800_base::device_reset()
 {
+	update_head_marking();
 	m_strobe_flag = false;
 	m_cr_period = attotime::never;
 	m_cr_last_step = machine().time();

@@ -18,6 +18,9 @@
 
 class okimate20_base_device : public device_t
 {
+public:
+	DECLARE_INPUT_CHANGED_MEMBER(ribbon_changed);
+
 protected:
 	// io_base: address of the M60307 printer gate array, decoded on the module
 	okimate20_base_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, offs_t io_base);
@@ -44,6 +47,7 @@ protected:
 	required_ioport m_conf;
 
 private:
+	void update_head_marking();
 	void prog_map(address_map &map) ATTR_COLD;
 	void data_map(address_map &map) ATTR_COLD;
 

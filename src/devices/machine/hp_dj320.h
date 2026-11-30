@@ -34,6 +34,8 @@ public:
 	auto fault_cb() { return m_fault_cb.bind(); }
 	auto select_cb() { return m_select_cb.bind(); }
 
+	DECLARE_INPUT_CHANGED_MEMBER(cartridge_changed);
+
 protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
@@ -156,6 +158,7 @@ private:
 	TIMER_CALLBACK_MEMBER(tick);
 	TIMER_CALLBACK_MEMBER(cr_tick);
 	TIMER_CALLBACK_MEMBER(led_update);
+	void update_head_marking();
 	TIMER_CALLBACK_MEMBER(servo_tick);
 	void update_carriage();
 	u16 encoder() { update_carriage(); return u16(s32(m_cr_pos) - m_cr_offset); }

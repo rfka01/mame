@@ -31,6 +31,8 @@ public:
 	auto fault_cb() { return m_fault_cb.bind(); }
 	auto select_cb() { return m_select_cb.bind(); }
 
+	DECLARE_INPUT_CHANGED_MEMBER(cartridge_changed);
+
 protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
@@ -156,6 +158,7 @@ private:
 	void encoder_count(u16 count);
 	void print_column(u16 count);
 	void plot(int x, int row, int ink);
+	void update_head_marking();
 
 	void paper_step(int dir);
 	bool paper_sensor() const;

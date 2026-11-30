@@ -51,6 +51,7 @@ public:
 	auto dtr_cb() { return m_dtr_cb.bind(); }
 
 	DECLARE_INPUT_CHANGED_MEMBER(power_changed);
+	DECLARE_INPUT_CHANGED_MEMBER(cartridge_changed);
 
 protected:
 	// device_t implementation
@@ -194,6 +195,7 @@ private:
 	u8 panel_r();
 	void run_list();
 	void plot(int x, int row, int ink);
+	void update_head_marking();
 };
 
 DECLARE_DEVICE_TYPE(HP_DJ550C, hp_dj550c_device)

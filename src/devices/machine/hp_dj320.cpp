@@ -209,7 +209,7 @@ static INPUT_PORTS_START( hpdj320 )
 	PORT_CONFSETTING(    0x01, "Battery" )
 	// the four bit ID the cartridge returns (firmware table at 0xF320: name, type);
 	// after a change of the type the firmware wants the change cartridge procedure
-	PORT_CONFNAME( 0xf0, 0x10, "Cartridge ID" )
+	PORT_CONFNAME( 0xf0, 0x10, "Cartridge ID" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_dj320_device::cartridge_changed), 0)
 	PORT_CONFSETTING(    0x10, "Black cartridge (ID 1)" )
 	PORT_CONFSETTING(    0x20, "Colour cartridge 51625A (ID 2)" )
 	PORT_CONFSETTING(    0x90, "Black cartridge (ID 9)" )
@@ -269,9 +269,10 @@ void hp_dj320_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_print_depth(40.0 / 25.4);   // the print line is about 40 mm inside the printer
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
-	// the cartridge in the paper view: about 1/6 inch wide, moves with the carriage
+	// the cartridge in the paper view: 1/3 inch wide, moves with the carriage, marked
+	// with its inks (update_head_marking)
 	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
-	m_bitmap_printer->set_printhead_size(100, 24, 4);
+	m_bitmap_printer->set_printhead_size(200, 48, 4);
 	m_bitmap_printer->set_led_state(0, 1);
 }
 
@@ -392,8 +393,25 @@ void hp_dj320_device::device_start()
 	save_item(NAME(m_pending));
 }
 
+// the cartridge on the head in the paper view: black, or the three inks of the colour one
+void hp_dj320_device::update_head_marking()
+{
+	switch ((m_config->read() >> 4) & 0x0f)
+	{
+	case 2:  m_bitmap_printer->set_head_marking({ 0x00a0e0, 0xe0007f, 0xf0d000 }); break;   // cyan, magenta, yellow
+	case 15: m_bitmap_printer->set_head_marking({ }); break;
+	default: m_bitmap_printer->set_head_marking({ 0x202020 }); break;
+	}
+}
+
+INPUT_CHANGED_MEMBER(hp_dj320_device::cartridge_changed)
+{
+	update_head_marking();
+}
+
 void hp_dj320_device::device_reset()
 {
+	update_head_marking();
 	std::fill_n(m_port, std::size(m_port), 0);
 	m_irq_status = 0;
 	m_engine_block = 0;

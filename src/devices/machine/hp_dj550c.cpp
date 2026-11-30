@@ -259,10 +259,10 @@ INPUT_PORTS_START( hpdj550c )
 	PORT_CONFNAME(0x01, 0x01, "Paper in the IN tray")
 	PORT_CONFSETTING(   0x00, DEF_STR(No))
 	PORT_CONFSETTING(   0x01, DEF_STR(Yes))
-	PORT_CONFNAME(0x02, 0x02, "Black print cartridge")
+	PORT_CONFNAME(0x02, 0x02, "Black print cartridge") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_dj550c_device::cartridge_changed), 0)
 	PORT_CONFSETTING(   0x00, "Not installed")
 	PORT_CONFSETTING(   0x02, "Installed")
-	PORT_CONFNAME(0x04, 0x04, "Colour print cartridge")
+	PORT_CONFNAME(0x04, 0x04, "Colour print cartridge") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_dj550c_device::cartridge_changed), 0)
 	PORT_CONFSETTING(   0x00, "Not installed")
 	PORT_CONFSETTING(   0x04, "Installed")
 	PORT_BIT(0x08, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("Power switch") PORT_TOGGLE PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_dj550c_device::power_changed), 0)
@@ -334,6 +334,11 @@ void hp_dj550c_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_print_depth(40.0 / 25.4);   // the print line is about 40 mm inside the printer
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
+	// the cartridges in the paper view: 1/3 inch wide, move with the carriage, marked
+	// with their inks (update_head_marking)
+	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
+	m_bitmap_printer->set_printhead_size(100, 48, 4);
+	m_bitmap_printer->set_led_state(0, 1);
 
 	// cartridge slots: font ROMs or RAM
 	HP_DJ_CART_SLOT(config, m_slot[0], hp_dj_cartridges, nullptr);
@@ -420,8 +425,26 @@ void hp_dj550c_device::device_start()
 	save_item(NAME(m_lines));
 }
 
+// the cartridges on the carriage in the paper view: black, the three inks of the colour one
+void hp_dj550c_device::update_head_marking()
+{
+	u8 const pens = m_config->read();
+	std::vector<u32> marking;
+	if (BIT(pens, 1))
+		marking.push_back(0x202020);
+	if (BIT(pens, 2))
+		marking.insert(marking.end(), { 0x00a0e0, 0xe0007f, 0xf0d000 });   // cyan, magenta, yellow
+	m_bitmap_printer->set_head_marking(std::move(marking));
+}
+
+INPUT_CHANGED_MEMBER(hp_dj550c_device::cartridge_changed)
+{
+	update_head_marking();
+}
+
 void hp_dj550c_device::device_reset()
 {
+	update_head_marking();
 	// cartridge slots: 256 KiB windows at banks 40-4F and 50-5F
 	for (int slot = 0; slot < 2; slot++)
 		for (int i = 0; i < 0x10; i++)

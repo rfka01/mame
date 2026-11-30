@@ -31,6 +31,8 @@
 #include "imagedev/pdfprinter.h"
 #include "machine/steppers.h"
 
+#include <vector>
+
 #ifndef MAME_MACHINE_BITMAP_PRINTER_H
 #define MAME_MACHINE_BITMAP_PRINTER_H
 
@@ -52,6 +54,11 @@ public:
 	void set_led_state(int led, int value);
 	void set_printhead_color(int headcolor, int bordcolor);
 	void set_printhead_size(int xsize, int ysize, int bordersize);
+
+	// marks the head in the paper view with what is fitted: one stripe per colour, left
+	// to right (a black cartridge or ribbon: one black stripe, a colour one: its inks);
+	// empty shows the border only.  May be called at any time
+	void set_head_marking(std::vector<u32> colors);
 	void setheadpos(int x, int y);
 
 	void write_snapshot_to_file();
@@ -106,7 +113,10 @@ public:
 
 	// the print line lies this far inside the printer (inkjets): the layout covers the
 	// paper up to there, and the head is drawn just above that edge so it stays visible
-	void set_print_depth(double inches) { m_print_depth = inches; }
+	void set_print_depth(double inches) { m_print_depth = inches; m_head_above = true; }
+
+	// draw the head just above the print line instead of below it (a tall head marking stays in view)
+	void set_printhead_above(bool above) { m_head_above = above; }
 
 	// printing on the new page has started: the head is no longer held at the top
 	// of the page (printers that don't move it with the carriage stepper)
@@ -176,6 +186,7 @@ private:
 	static constexpr u32 paper_color = 0xffffff;
 
 	int m_printhead_color;
+	std::vector<u32> m_head_marking;
 	int m_printhead_bordercolor;
 	int m_printhead_bordersize;
 	int m_printhead_xsize;
@@ -216,6 +227,7 @@ private:
 	int m_paper_default;
 	int m_sheet_height;      // rows of the selected sheet
 	double m_print_depth = 0.0;  // print line inside the printer (inches)
+	bool m_head_above = false;   // head drawn above the print line
 	int m_sheet_left;        // columns of the selected sheet in the mechanism
 	int m_sheet_right;
 	bool m_sheet_fanfold;

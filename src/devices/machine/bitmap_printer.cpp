@@ -721,7 +721,7 @@ uint32_t bitmap_printer_device::screen_update_bitmap(screen_device &screen,
 	}
 
 	int heady = bitmap.height() - m_distfrombottom;
-	if (m_print_depth > 0.0)
+	if (m_head_above)
 		heady -= int(std::lround(m_print_depth * m_vdpi)) + 9 + m_printhead_ysize + 2 * m_printhead_bordersize;
 	draw_printhead(bitmap, std::max(m_xpos, 0), heady);
 
@@ -852,10 +852,29 @@ void bitmap_printer_device::draw_printhead(bitmap_rgb32 &bitmap, int x, int y)
 	bitmap.plot_box(x - sizex / 2- bordx, y + offy - bordy, sizex + 2 * bordx, sizey + bordy * 2,
 		m_led_state[0] ? m_printhead_bordercolor : dimcolor(m_printhead_bordercolor, 4));
 
+	if (!m_head_marking.empty())
+	{
+		// one stripe per colour, side by side
+		int const n = int(m_head_marking.size());
+		for (int i = 0; i < n; i++)
+			bitmap.plot_box(x - sizex / 2 + (i * sizex / n), y + offy, ((i + 1) * sizex / n) - (i * sizex / n),
+				sizey, m_head_marking[i]);
+		return;
+	}
+
 	for (int i = 1; i <= m_num_leds; i++)
 	bitmap.plot_box(x - sizex / 2, y + offy + ((i -1) * sizey / m_num_leds), sizex,
 		((i+1) * sizey / m_num_leds) - (i * sizey / m_num_leds),
 		m_led_state[i] ? m_printhead_color : dimcolor(m_printhead_color, 4));
+}
+
+void bitmap_printer_device::set_head_marking(std::vector<u32> colors)
+{
+	if (colors != m_head_marking)
+	{
+		m_head_marking = std::move(colors);
+		touch();
+	}
 }
 
 //-------------------------------------------------

@@ -109,7 +109,7 @@ INPUT_PORTS_START( okimate20 )
 	PORT_CONFSETTING(    0x00, "Out" )
 
 	PORT_START("CONF")
-	PORT_CONFNAME( 0x03, 0x00, "Ribbon" )
+	PORT_CONFNAME( 0x03, 0x00, "Ribbon" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(okimate20_base_device::ribbon_changed), 0)
 	PORT_CONFSETTING(    0x00, "Black" )
 	PORT_CONFSETTING(    0x01, "Colour" )
 	PORT_CONFSETTING(    0x02, "None (thermal paper)" )
@@ -162,6 +162,12 @@ void okimate20_base_device::device_add_mconfig(machine_config &config)
 	BITMAP_PRINTER(config, m_bitmap_printer, int(PAPER_WIDTH * HDPI), int(PAPER_HEIGHT * VDPI), HDPI, VDPI);
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_dot_style(printer_dot_style::thermal(1.0 / HDPI, 1.0 / VDPI));
+	// the head in the paper view, marked with the ribbon: black, or the yellow, magenta and
+	// cyan panels of the colour one; nothing for thermal paper (update_head_marking)
+	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
+	m_bitmap_printer->set_printhead_size(48, 36, 3);
+	m_bitmap_printer->set_printhead_above(true);
+	m_bitmap_printer->set_led_state(0, 1);
 
 	config.set_default_layout(layout_okimat20);
 }
@@ -187,8 +193,24 @@ void okimate20_base_device::device_start()
 	save_item(NAME(m_q4_ctrl));
 }
 
+void okimate20_base_device::update_head_marking()
+{
+	switch (m_conf->read() & 0x03)
+	{
+	case 0:  m_bitmap_printer->set_head_marking({ 0x202020 }); break;
+	case 1:  m_bitmap_printer->set_head_marking({ 0xf0d000, 0xe0007f, 0x00a0e0 }); break;   // yellow, magenta, cyan
+	default: m_bitmap_printer->set_head_marking({ }); break;
+	}
+}
+
+INPUT_CHANGED_MEMBER(okimate20_base_device::ribbon_changed)
+{
+	update_head_marking();
+}
+
 void okimate20_base_device::device_reset()
 {
+	update_head_marking();
 }
 
 void okimate20_base_device::fire()

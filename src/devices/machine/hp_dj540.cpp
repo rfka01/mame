@@ -155,6 +155,11 @@ void hp_dj540_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_print_depth(40.0 / 25.4);   // the print line is about 40 mm inside the printer
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
+	// the cartridge in the paper view: 1/3 inch wide, moves with the carriage, marked
+	// with its inks (update_head_marking)
+	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
+	m_bitmap_printer->set_printhead_size(200, 48, 4);
+	m_bitmap_printer->set_led_state(0, 1);
 }
 
 INPUT_PORTS_START( hpdj540 )
@@ -163,7 +168,7 @@ INPUT_PORTS_START( hpdj540 )
 	PORT_BIT(0x02, IP_ACTIVE_HIGH, IPT_KEYPAD) PORT_NAME("Resume")
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME(0x03, 0x01, "Print cartridge")
+	PORT_CONFNAME(0x03, 0x01, "Print cartridge") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_dj540_device::cartridge_changed), 0)
 	PORT_CONFSETTING(0x00, DEF_STR(None))
 	PORT_CONFSETTING(0x01, "Black (HP 51626A)")
 	PORT_CONFSETTING(0x02, "Colour (HP 51625A)")
@@ -241,6 +246,7 @@ void hp_dj540_device::device_start()
 
 void hp_dj540_device::device_reset()
 {
+	update_head_marking();
 	m_irq_pending = 0;
 	m_tick_timer->adjust(attotime::never);
 	m_step_timer->adjust(attotime::never);
@@ -399,6 +405,24 @@ void hp_dj540_device::update_carriage()
 			encoder_count(u16(m_cr_last - m_cr_offset));
 		}
 	}
+	// the head in the paper view (columns as in plot)
+	m_bitmap_printer->m_xpos = s32(m_cr_pos) - m_cr_offset - PAPER_LEFT + SHEET_LEFT;
+}
+
+// the cartridge on the head in the paper view: black, or the three inks of the colour one
+void hp_dj540_device::update_head_marking()
+{
+	switch (m_config->read() & 0x03)
+	{
+	case 1:  m_bitmap_printer->set_head_marking({ 0x202020 }); break;
+	case 2:  m_bitmap_printer->set_head_marking({ 0x00a0e0, 0xe0007f, 0xf0d000 }); break;   // cyan, magenta, yellow
+	default: m_bitmap_printer->set_head_marking({ }); break;
+	}
+}
+
+INPUT_CHANGED_MEMBER(hp_dj540_device::cartridge_changed)
+{
+	update_head_marking();
 }
 
 void hp_dj540_device::encoder_count(u16 count)
