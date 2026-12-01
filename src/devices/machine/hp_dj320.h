@@ -117,6 +117,7 @@ private:
 	int m_ss_phase;
 	int m_ss_pos;
 	bool m_pen_sense;
+	bool m_nozzle_sense;                 // a fired nozzle answered (nozzle test)
 	int m_pf_phase;
 	internal_layout m_layout;            // the layout with the host's screen filled in
 	std::vector<u8> m_layout_data;

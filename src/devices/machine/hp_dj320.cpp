@@ -371,6 +371,7 @@ void hp_dj320_device::device_start()
 	save_item(NAME(m_sheet_lead));
 	save_item(NAME(m_engine_block));
 	save_item(NAME(m_pen_sense));
+	save_item(NAME(m_nozzle_sense));
 	save_item(NAME(m_engine_mode));
 	m_ss_pos = SS_STEPS / 2;
 	save_item(NAME(m_ss_phase));
@@ -418,6 +419,7 @@ void hp_dj320_device::device_reset()
 	m_irq_status = 0;
 	m_engine_block = 0;
 	m_pen_sense = false;
+	m_nozzle_sense = false;
 	m_pending = false;
 	m_engine_mode = 0;
 	m_counter_base = machine().time();
@@ -606,6 +608,11 @@ void hp_dj320_device::plot(int x, int y, u32 ink)
 // reads after each firing whether the cartridge answered on port 0Eh bit 7;
 // reading port 0Fh clears that latch.  Nozzle 46 gives the most significant
 // bit of the four bit ID (firmware at 0xEC0E, ID table at 0xF320).
+// Nozzle test: then it fires every nozzle alone (50 black, 48 colour) and
+// reads port 0Eh bit 6, set when the nozzle answered (0xED39); a nozzle
+// without an answer counts as dead (D0A9).  After a cartridge change too
+// many dead nozzles send the carriage back to the change position.  All
+// nozzles of a fitted cartridge answer here (assumed).
 void hp_dj320_device::sense_pen(u16 ptr)
 {
 	address_space &space = m_maincpu->space(AS_PROGRAM);
@@ -620,6 +627,10 @@ void hp_dj320_device::sense_pen(u16 ptr)
 		{
 			u8 const mode = space.read_byte(ptr + 1);
 			u16 const addr = space.read_byte(ptr + 5) | (space.read_byte(ptr + 6) << 8);
+			if (mode == 1 && id != 15)
+				for (int k = 0; k < ((id == 2) ? 48 : 50); k++)
+					if (BIT(space.read_byte(addr + k), 7))
+						m_nozzle_sense = true;
 			if (mode == 1)
 				for (int k = 0; k < 4; k++)
 					if (BIT(space.read_byte(addr + 46 + k), 7) && BIT(id, 3 - k))
@@ -890,12 +901,17 @@ u8 hp_dj320_device::port_r(offs_t offset)
 	case 0x0f:
 		// clears the cartridge answer latch
 		if (!machine().side_effects_disabled())
+		{
 			m_pen_sense = false;
+			m_nozzle_sense = false;
+		}
 		break;
 
 	case 0x0e:
 		// bit 7: the cartridge answered a firing (see sense_pen)
 		data = (data & 0x7f) | (m_pen_sense ? 0x80 : 0x00);
+		// bit 6: a fired nozzle answered (nozzle test, see sense_pen)
+		data = (data & 0xbf) | (m_nozzle_sense ? 0x40 : 0x00);
 		// bit 3: paper sensor
 		{
 			if (!m_sheet && m_bitmap_printer->sheet_in() && ((machine().time() - m_sheet_time) > attotime::from_seconds(2)))
