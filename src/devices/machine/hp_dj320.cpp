@@ -268,12 +268,14 @@ void hp_dj320_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(dots);
 	m_bitmap_printer->set_paper_view(6.0);
 	m_bitmap_printer->set_print_depth(40.0 / 25.4);   // the print line is about 40 mm inside the printer
+	m_bitmap_printer->set_platen_color(0x000000);     // only the sheet in front of the case
+	m_bitmap_printer->set_head_marking_dots(true);    // ink dots as on the cartridge labels
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
-	// the cartridge in the paper view: 1/3 inch wide, moves with the carriage, marked
+	// the cartridge in the paper view: 0.6 by 0.3 inch, moves with the carriage, marked
 	// with its inks (update_head_marking)
 	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
-	m_bitmap_printer->set_printhead_size(200, 48, 4);
+	m_bitmap_printer->set_printhead_size(360, 90, 4);
 	m_bitmap_printer->set_led_state(0, 1);
 }
 
@@ -320,12 +322,14 @@ void hp_dj320_device::device_config_complete()
 	if (uncompress(reinterpret_cast<Bytef *>(xml.data()), &xmllen, layout_hpdj320.data, uLong(layout_hpdj320.compressed_size)) != Z_OK)
 		return;
 	xml.resize(xmllen);
+	// every view with the computer's screen; an index without a screen drops the view
 	static char const marker[] = "<screen index=\"0\">";
-	std::string::size_type const pos = xml.find(marker);
+	std::string const screen = util::string_format("<screen index=\"%d\">", (host < 0) ? 999 : host);
+	std::string::size_type pos = xml.find(marker);
 	if (pos == std::string::npos)
 		return;
-	// an index without a screen drops the view
-	xml.replace(pos, std::strlen(marker), util::string_format("<screen index=\"%d\">", (host < 0) ? 999 : host));
+	for ( ; pos != std::string::npos; pos = xml.find(marker, pos + screen.size()))
+		xml.replace(pos, std::strlen(marker), screen);
 
 	uLongf len = compressBound(uLong(xml.size()));
 	m_layout_data.resize(len);

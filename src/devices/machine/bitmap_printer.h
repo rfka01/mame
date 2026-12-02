@@ -116,6 +116,16 @@ public:
 	// paper up to there, and the head is drawn just above that edge so it stays visible
 	void set_print_depth(double inches) { m_print_depth = inches; m_head_above = true; }
 
+	// show the head marking as ink dots on a light grey head instead of stripes: one dot,
+	// three in a triangle, four as a triangle and a dot to its right (two cartridges), else a row;
+	// HEAD_BODY_COLOR leaves a place empty
+	static constexpr u32 HEAD_BODY_COLOR = 0xc8c8c8;
+	void set_head_marking_dots(bool dots) { m_head_dots = dots; }
+
+	// colour of the paper screen beside and behind the sheet (default: dark grey for the
+	// mechanism; black leaves only the sheet in front of the layout's background)
+	void set_platen_color(u32 color) { m_platen_color = color; }
+
 	// draw the head just above the print line instead of below it (a tall head marking stays in view)
 	void set_printhead_above(bool above) { m_head_above = above; }
 
@@ -233,6 +243,8 @@ private:
 	int m_sheet_height;      // rows of the selected sheet
 	double m_print_depth = 0.0;  // print line inside the printer (inches)
 	bool m_head_above = false;   // head drawn above the print line
+	u32 m_platen_color = 0x3a3a3c;   // the paper screen beside and behind the sheet
+	bool m_head_dots = false;        // head marking as ink dots
 	int m_sheet_left;        // columns of the selected sheet in the mechanism
 	int m_sheet_right;
 	bool m_sheet_fanfold;

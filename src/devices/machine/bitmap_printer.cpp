@@ -265,7 +265,6 @@ TIMER_CALLBACK_MEMBER(bitmap_printer_device::feed_sheet)
 
 namespace {
 
-constexpr u32 platen_color = 0x3a3a3c;      // the mechanism behind and beside the paper
 constexpr u32 greenbar_color = 0xd2ecd2;
 constexpr u32 perforation_color = 0xc4c4c4;
 constexpr u32 hole_file_color = 0xe4e4e4;   // tractor holes on the filed page
@@ -277,7 +276,7 @@ constexpr double BAR = 1.0 / 6.0;            // green bar band height: one 6 lpi
 } // anonymous namespace
 
 // paper at a point of the sheet (inches from its top left); screen: holes show the platen
-static u32 paper_point(double sx, double sy, double w, bool fanfold, bool greenbar, bool screen, bool top_row)
+static u32 paper_point(double sx, double sy, double w, bool fanfold, bool greenbar, bool screen, bool top_row, u32 platen)
 {
 	if (fanfold)
 	{
@@ -287,7 +286,7 @@ static u32 paper_point(double sx, double sy, double w, bool fanfold, bool greenb
 		{
 			double const dx = sx - hx;
 			if (dx * dx + hy * hy <= HOLE_RADIUS * HOLE_RADIUS)
-				return screen ? platen_color : hole_file_color;
+				return screen ? platen : hole_file_color;
 		}
 
 		// the page's perforation, only on the screen where the next page follows
@@ -325,7 +324,7 @@ void bitmap_printer_device::render_paper(bitmap_rgb32 &dst, int page_row0, int c
 			int const col = col0 + x;
 			if (!on_sheet || (col < m_sheet_left) || (col >= m_sheet_right))
 			{
-				line[x] = platen_color;
+				line[x] = m_platen_color;
 				continue;
 			}
 			if (m_sheet_fanfold && dashed && ((col == strip_l) || (col == strip_r)))
@@ -333,7 +332,7 @@ void bitmap_printer_device::render_paper(bitmap_rgb32 &dst, int page_row0, int c
 				line[x] = perforation_color;
 				continue;
 			}
-			line[x] = paper_point((col - m_sheet_left + 0.5) / m_hdpi, sy, w, m_sheet_fanfold, m_greenbar, screen, top_row);
+			line[x] = paper_point((col - m_sheet_left + 0.5) / m_hdpi, sy, w, m_sheet_fanfold, m_greenbar, screen, top_row, m_platen_color);
 		}
 	}
 }
@@ -678,7 +677,7 @@ uint32_t bitmap_printer_device::screen_update_bitmap(screen_device &screen,
 			if (sheet_in())
 				render_paper(m_view_cache, -scrolly, 0, true);
 			else
-				m_view_cache.fill(platen_color);
+				m_view_cache.fill(m_platen_color);
 			expand_dots(m_dot_view, m_view_cache);
 			m_view_cached_serial = m_view_serial;
 			m_view_cached_scroll = scrolly;
@@ -852,6 +851,49 @@ void bitmap_printer_device::draw_printhead(bitmap_rgb32 &bitmap, int x, int y)
 	bitmap.plot_box(x - sizex / 2- bordx, y + offy - bordy, sizex + 2 * bordx, sizey + bordy * 2,
 		m_led_state[0] ? m_printhead_bordercolor : dimcolor(m_printhead_bordercolor, 4));
 
+	if (!m_head_marking.empty() && m_head_dots)
+	{
+		// ink dots on a light grey head, as on the cartridge labels: one dot, three in a
+		// triangle (first at the top, second bottom right, third bottom left), else a row
+		bitmap.plot_box(x - sizex / 2, y + offy, sizex, sizey, HEAD_BODY_COLOR);
+		int const n = int(m_head_marking.size());
+		int const cy = y + offy + sizey / 2;
+		int const ry = std::max(sizey * 10 / 46, 1);
+		int const rx = std::max(ry * m_hdpi / m_vdpi, 1);
+		auto const dot = [&bitmap, rx, ry] (int dx, int dy, u32 color)
+		{
+			for (int r = -ry; r <= ry; r++)
+			{
+				int const w = int(rx * std::sqrt(std::max(0.0, 1.0 - double(r * r) / double(ry * ry))));
+				bitmap.plot_box(dx - w, dy + r, 2 * w + 1, 1, color);
+			}
+		};
+		auto const triangle = [&dot, rx, ry, cy] (int tx, u32 top, u32 right, u32 left)
+		{
+			int const oy = ry * 11 / 10;
+			int const ox = rx * 115 / 100;
+			dot(tx, cy - oy, top);
+			dot(tx + ox, cy + oy, right);
+			dot(tx - ox, cy + oy, left);
+		};
+		if (n == 3)
+		{
+			triangle(x, m_head_marking[0], m_head_marking[1], m_head_marking[2]);
+		}
+		else if (n == 4)
+		{
+			// two cartridges side by side: three inks on the left, one on the right
+			triangle(x - sizex / 4, m_head_marking[0], m_head_marking[1], m_head_marking[2]);
+			dot(x + sizex / 4, cy, m_head_marking[3]);
+		}
+		else
+		{
+			for (int i = 0; i < n; i++)
+				dot(x - sizex / 2 + ((2 * i + 1) * sizex / (2 * n)), cy, m_head_marking[i]);
+		}
+		return;
+	}
+
 	if (!m_head_marking.empty())
 	{
 		// one stripe per colour, side by side
@@ -918,6 +960,58 @@ void bitmap_printer_device::draw_inch_marks(bitmap_rgb32& bitmap)
 
 	int drawmarks = m_draw_marks_ioport->read();
 	if (!drawmarks) return;
+
+	// a sheet narrower than the paper screen: the marks go into the free strip beside it,
+	// light on a dark platen and dark on a light one
+	int const margin = m_paper_mask ? (bitmap.width() - m_sheet_right) : 0;
+	if (margin >= m_hdpi / 8)
+	{
+		u32 const p = m_platen_color;
+		bool const dark = (((p >> 16) & 0xff) * 3 + ((p >> 8) & 0xff) * 6 + (p & 0xff)) < (0x80 * 10);
+		u32 const inch_color = dark ? 0xffffff : 0x000000;
+		u32 const quarter_color = dark ? 0x909090 : 0x707070;
+		int const edge = bitmap.width();
+		int const pad = std::max(margin / 10, 1);
+		int const span = margin - 2 * pad;
+
+		// seven segment digits, two to the strip, about twice as high as wide
+		int const cell = span / 2;
+		int const segw = std::max(cell * 3 / 4, 2);
+		int const tx = std::max(segw / 4, 1);
+		int const ty = std::max(tx * m_vdpi / m_hdpi, 1);
+		int const segh = std::max(segw * m_vdpi / m_hdpi, 2);
+		static constexpr u8 pat[] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+		auto const digit = [&bitmap, segw, segh, tx, ty, inch_color] (int d, int x0, int y0)
+		{
+			u8 const seg = pat[d % 10];
+			if (BIT(seg, 0)) bitmap.plot_box(x0, y0, segw, ty, inch_color);
+			if (BIT(seg, 1)) bitmap.plot_box(x0 + segw - tx, y0, tx, segh, inch_color);
+			if (BIT(seg, 2)) bitmap.plot_box(x0 + segw - tx, y0 + segh, tx, segh, inch_color);
+			if (BIT(seg, 3)) bitmap.plot_box(x0, y0 + 2 * segh - ty, segw, ty, inch_color);
+			if (BIT(seg, 4)) bitmap.plot_box(x0, y0 + segh, tx, segh, inch_color);
+			if (BIT(seg, 5)) bitmap.plot_box(x0, y0, tx, segh, inch_color);
+			if (BIT(seg, 6)) bitmap.plot_box(x0, y0 + segh - ty / 2, segw, ty, inch_color);
+		};
+
+		int const rows = page_rows();
+		for (int i = 0; i < rows; i += m_vdpi / 4)
+		{
+			int const y = i + calc_scroll_y(bitmap) % rows;
+			if ((y < 0) || (y >= bitmap.height()))
+				continue;
+			bool const inch = (i % m_vdpi) == 0;
+			int const len = inch ? span : (span / 3);
+			bitmap.plot_box(edge - pad - len, y, len, inch ? 2 : 1, inch ? inch_color : quarter_color);
+			if (inch && (drawmarks & 2))
+			{
+				std::string const s(std::to_string(i / m_vdpi));
+				int const n = int(s.length());
+				for (int k = 0; k < n; k++)
+					digit(s[k] - '0', edge - pad - (n - k) * cell + (cell - segw) / 2, y + 3 * ty);
+			}
+		}
+		return;
+	}
 
 	int const rows = m_paper_mask ? page_rows() : m_vdpi * 11;
 	for (int i = 0; i < rows; i += m_vdpi / 4)

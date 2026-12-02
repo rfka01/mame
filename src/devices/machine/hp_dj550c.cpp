@@ -334,10 +334,11 @@ void hp_dj550c_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_print_depth(40.0 / 25.4);   // the print line is about 40 mm inside the printer
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
-	// the cartridges in the paper view: 1/3 inch wide, move with the carriage, marked
-	// with their inks (update_head_marking)
+	// the two cartridges in the paper view: 1.2 by 0.3 inch together, move with the carriage,
+	// marked with ink dots as on the cartridge labels (update_head_marking)
 	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
-	m_bitmap_printer->set_printhead_size(100, 48, 4);
+	m_bitmap_printer->set_printhead_size(360, 90, 4);
+	m_bitmap_printer->set_head_marking_dots(true);
 	m_bitmap_printer->set_led_state(0, 1);
 
 	// cartridge slots: font ROMs or RAM
@@ -425,16 +426,18 @@ void hp_dj550c_device::device_start()
 	save_item(NAME(m_lines));
 }
 
-// the cartridges on the carriage in the paper view: black, the three inks of the colour one
+// the cartridges on the carriage in the paper view: the colour one on the left (it prints
+// left of the black one), black on the right; an empty slot keeps its place
 void hp_dj550c_device::update_head_marking()
 {
 	u8 const pens = m_config->read();
-	std::vector<u32> marking;
-	if (BIT(pens, 1))
-		marking.push_back(0x202020);
-	if (BIT(pens, 2))
-		marking.insert(marking.end(), { 0x00a0e0, 0xe0007f, 0xf0d000 });   // cyan, magenta, yellow
-	m_bitmap_printer->set_head_marking(std::move(marking));
+	u32 const empty = bitmap_printer_device::HEAD_BODY_COLOR;
+	if (!(pens & 0x06))
+		m_bitmap_printer->set_head_marking({ });
+	else if (BIT(pens, 2))
+		m_bitmap_printer->set_head_marking({ 0x00a0e0, 0xe0007f, 0xf0d000, BIT(pens, 1) ? 0x202020 : empty });   // cyan, magenta, yellow, black
+	else
+		m_bitmap_printer->set_head_marking({ empty, empty, empty, 0x202020 });
 }
 
 INPUT_CHANGED_MEMBER(hp_dj550c_device::cartridge_changed)
