@@ -161,6 +161,7 @@ protected:
 	required_device_array<pit_counter_device, 3> m_counter;
 
 	pit_type m_type;
+	bool m_fe2010a_refresh_latch = false; // FE2010A: latch command on counter 1 stops it
 };
 
 DECLARE_DEVICE_TYPE(PIT8253, pit8253_device)
@@ -180,6 +181,9 @@ class fe2010_pit_device : public pit8253_device
 {
 public:
 	fe2010_pit_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+
+	// FE2010A: a latch command on counter 1 stops the refresh counter instead
+	void set_refresh_latch_stops(bool stops) { m_fe2010a_refresh_latch = stops; }
 };
 
 DECLARE_DEVICE_TYPE(FE2010_PIT, fe2010_pit_device)

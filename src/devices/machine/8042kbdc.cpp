@@ -45,6 +45,7 @@ kbdc8042_device::kbdc8042_device(const machine_config &mconfig, const char *tag,
 	, m_input_buffer_full_mouse_cb(*this)
 	, m_output_buffer_empty_cb(*this)
 	, m_speaker_cb(*this)
+	, m_input_port_cb(*this, 0xa0)
 {
 	m_keybtype = KBDC8042_STANDARD;
 	m_interrupttype = KBDC8042_SINGLE;
@@ -94,6 +95,11 @@ void kbdc8042_device::device_reset()
 	m_mouse_btn = 0;
 
 	m_update_timer->adjust(attotime::never);
+}
+
+uint8_t kbdc8042_device::input_port()
+{
+	return m_input_port_cb.isunset() ? m_inport : m_input_port_cb();
 }
 
 void kbdc8042_device::at_8042_set_outport(uint8_t data, int initial)
@@ -317,10 +323,10 @@ uint8_t kbdc8042_device::data_r(offs_t offset)
 			if (m_mouse.received) data|=0x20;
 			break;
 		case 1:
-			data |= m_inport&0xf;
+			data |= input_port() & 0xf;
 			break;
 		case 2:
-			data |= m_inport<<4;
+			data |= input_port() << 4;
 			break;
 		}
 		break;
@@ -340,7 +346,8 @@ void kbdc8042_device::data_w(offs_t offset, uint8_t data)
 		m_status_read_mode = 0;
 		switch (m_operation_write_state) {
 		case -1:
-			break;
+			// not initialized yet: ignore the data, the controller only starts with command AAh or D1h
+			return;
 
 		case 0:
 			m_data = data;
@@ -523,7 +530,7 @@ void kbdc8042_device::data_w(offs_t offset, uint8_t data)
 			 *   | `----------- 1=primary display is MDA, 0=CGA
 			 *   `------------ 1=keyboard not inhibited; 0=inhibited
 			 */
-			at_8042_receive(m_inport);
+			at_8042_receive(input_port());
 			break;
 		case 0xc1:  /* read input port 3..0 until write to 0x60 */
 			m_status_read_mode = 1;

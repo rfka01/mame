@@ -49,6 +49,7 @@ public:
 	auto input_buffer_full_mouse_callback() { return m_input_buffer_full_mouse_cb.bind(); }
 	auto output_buffer_empty_callback() { return m_output_buffer_empty_cb.bind(); }
 	auto speaker_callback() { return m_speaker_cb.bind(); }
+	auto input_port_callback() { return m_input_port_cb.bind(); } // optional, replaces the default input port value
 
 	uint8_t data_r(offs_t offset);
 	void data_w(offs_t offset, uint8_t data);
@@ -130,6 +131,9 @@ private:
 	devcb_write_line    m_output_buffer_empty_cb; // currently not used
 
 	devcb_write8        m_speaker_cb;
+	devcb_read8         m_input_port_cb;
+
+	uint8_t input_port();
 
 	uint16_t            m_mouse_x;
 	uint16_t            m_mouse_y;

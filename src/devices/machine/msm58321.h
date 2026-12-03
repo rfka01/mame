@@ -85,7 +85,8 @@ protected:
 	virtual bool rtc_feature_leap_year() const override { return true; }
 
 	TIMER_CALLBACK_MEMBER(clock_tick);
-	TIMER_CALLBACK_MEMBER(release_busy);
+	TIMER_CALLBACK_MEMBER(assert_busy);
+	void sync_busy_timer();
 	TIMER_CALLBACK_MEMBER(assert_standard);
 
 private:

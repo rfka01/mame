@@ -19,6 +19,9 @@ public:
 
 	auto extint_callback() { return m_write_extint.bind(); }
 
+	// for boards with a fixed interrupt line: 2, 3, 4 or 5, as reported on port C
+	bus_mouse_device &set_irq_line(int irq) { m_fixed_irq_line = (irq == 2) ? 0x08 : (irq == 3) ? 0x04 : (irq == 4) ? 0x02 : 0x01; return *this; }
+
 	DECLARE_INPUT_CHANGED_MEMBER(mouse_x_changed);
 	DECLARE_INPUT_CHANGED_MEMBER(mouse_y_changed);
 
@@ -45,6 +48,7 @@ private:
 	int irq_line;
 
 	devcb_write_line m_write_extint;
+	int m_fixed_irq_line;
 
 	required_ioport m_buttons;
 

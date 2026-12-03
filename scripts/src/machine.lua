@@ -1577,6 +1577,18 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/fe2010.h,MACHINES["FE2010"] = true
+---------------------------------------------------
+
+if MACHINES["FE2010"] then
+	files {
+		MAME_DIR .. "src/devices/machine/fe2010.cpp",
+		MAME_DIR .. "src/devices/machine/fe2010.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/fga002.h,MACHINES["FGA002"] = true
 ---------------------------------------------------
 

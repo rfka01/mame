@@ -353,6 +353,9 @@ public:
 
 	// device_memory_interface overrides
 	virtual space_config_vector memory_space_config() const override;
+
+	// wait states the board adds to every I/O bus cycle (only used by the 8088 bus timing)
+	void set_io_wait_states(int states) { m_io_wait_states = states; }
 	auto if_handler() { return m_out_if_func.bind(); }
 	auto esc_opcode_handler() { return m_esc_opcode_handler.bind(); }
 	auto esc_data_handler() { return m_esc_data_handler.bind(); }
@@ -368,6 +371,26 @@ protected:
 	virtual uint16_t read_word(uint32_t addr) override;
 	virtual void write_byte(uint32_t addr, uint8_t data) override;
 	virtual void write_word(uint32_t addr, uint16_t data) override;
+	virtual uint8_t read_port_byte(uint16_t port) override;
+	virtual uint16_t read_port_word(uint16_t port) override;
+	virtual void write_port_byte(uint16_t port, uint8_t data) override;
+	virtual void write_port_byte_al(uint16_t port) override;
+	virtual void write_port_word(uint16_t port, uint16_t data) override;
+
+	// bus interface unit (prefetch queue) timing, only modelled for the 8088
+	void biu_sync();
+	void biu_bus(int bytes);
+	void biu_io(int bytes);
+
+	int m_biu_queue_size;   // queue length in bytes, 0 if not modelled
+	int m_biu_queue;        // bytes in the queue
+	int m_biu_progress;     // clocks spent on the current prefetch bus cycle
+	int m_biu_icount;       // m_icount value up to which the BIU has been accounted for
+	int m_biu_offset;       // m_biu_icount - m_icount carried between execute_run slices
+	uint32_t m_biu_next;    // linear address of the next sequential opcode fetch
+	int m_io_wait_states;   // wait states per I/O bus cycle
+
+	static constexpr int BIU_FLUSH_DELAY = 11; // clocks into a branch before the queue is refilled
 
 	address_space_config m_program_config;
 	address_space_config m_opcodes_config;

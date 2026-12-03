@@ -21,6 +21,7 @@ public:
 
 	uint8_t read(offs_t offset);
 	void write(offs_t offset, uint8_t data);
+	void eeprom_protected_w(offs_t offset, uint8_t data);
 
 protected:
 	// device-level overrides

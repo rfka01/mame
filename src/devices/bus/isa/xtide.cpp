@@ -168,6 +168,11 @@ static INPUT_PORTS_START( xtide_port )
 	PORT_DIPSETTING(    0x04, "IRQ 4" )
 	PORT_DIPSETTING(    0x05, "IRQ 5" )
 	PORT_DIPSETTING(    0x07, "IRQ 7" )
+
+	PORT_START("EEPROM_WE")
+	PORT_CONFNAME( 0x01, 0x01, "EEPROM write enable (JP2)")
+	PORT_CONFSETTING(    0x00, DEF_STR( Off ) )
+	PORT_CONFSETTING(    0x01, DEF_STR( On ) )
 INPUT_PORTS_END
 
 ROM_START( xtide )
@@ -321,13 +326,21 @@ void xtide_device::device_start()
 //  device_reset - device-specific reset
 //-------------------------------------------------
 
+void xtide_device::eeprom_protected_w(offs_t offset, uint8_t data)
+{
+}
+
 void xtide_device::device_reset()
 {
 	int base_address    = ((ioport("BIOS_BASE")->read() & 0x0F) * 16 * 1024) + 0xC0000;
 	int io_address      = ((ioport("IO_ADDRESS")->read() & 0x0F) * 0x20) + 0x200;
 	m_irq_number        = (ioport("IRQ")->read() & 0x07);
 
-	m_isa->install_memory(base_address, base_address + 0x1fff, read8m_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::read)), write8sm_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::write)));
+	// without JP2 the EEPROM can't be written (some BIOSes write into the option ROM area by mistake)
+	if (ioport("EEPROM_WE")->read())
+		m_isa->install_memory(base_address, base_address + 0x1fff, read8m_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::read)), write8sm_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::write)));
+	else
+		m_isa->install_memory(base_address, base_address + 0x1fff, read8m_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::read)), write8sm_delegate(*this, FUNC(xtide_device::eeprom_protected_w)));
 	m_isa->install_device(io_address, io_address + 0xf, read8sm_delegate(*this, FUNC(xtide_device::read)), write8sm_delegate(*this, FUNC(xtide_device::write)));
 
 	//logerror("xtide_device::device_reset(), bios_base=0x%5X to 0x%5X, I/O=0x%3X, IRQ=%d\n",base_address,base_address + (16*1024)  -1 ,io_address,irq);

@@ -56,6 +56,7 @@ public:
 
 	// configuration
 	msm6242_device &set_default_24h(bool default_24h);
+	msm6242_device &set_year0(int year0) { m_year0 = year0 % 100; return *this; } // year counted by the chip as 00
 
 protected:
 	msm6242_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock);
@@ -83,6 +84,7 @@ private:
 	u8                          m_irq_type;
 	u16                         m_tick;
 	bool                        m_default_24h;
+	int                         m_year0;
 
 	// incidentals
 	devcb_write_line            m_out_int_handler;

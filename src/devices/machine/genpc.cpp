@@ -9,6 +9,7 @@
 #include "emu.h"
 #include "genpc.h"
 
+#include "cpu/i86/i86.h"
 #include "imagedev/cassette.h"
 #include "machine/i8255.h"
 #include "machine/pic8259.h"
@@ -608,6 +609,10 @@ void pc_noppi_mb_device::device_start()
 		throw device_missing_dependencies();
 
 	m_maincpu->space(AS_PROGRAM).install_ram(0, m_ram->size() - 1, m_ram->pointer());
+
+	// the PC/XT motherboard adds one wait state to every I/O bus cycle
+	if (i8086_cpu_device *const cpu = dynamic_cast<i8086_cpu_device *>(m_maincpu.target()))
+		cpu->set_io_wait_states(1);
 
 	save_item(NAME(m_ppi_portc_switch_high));
 	save_item(NAME(m_ppi_keyboard_clear));

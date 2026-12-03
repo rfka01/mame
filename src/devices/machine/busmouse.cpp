@@ -97,6 +97,13 @@ INPUT_PORTS_START( bus_mouse )
 #endif
 INPUT_PORTS_END
 
+// boards with the interrupt line wired to a fixed IRQ (see set_irq_line)
+INPUT_PORTS_START( bus_mouse_fixed_irq )
+	PORT_INCLUDE( bus_mouse )
+	PORT_MODIFY("irq_line")
+	PORT_BIT( 0x0f, 0x00, IPT_UNUSED )
+INPUT_PORTS_END
+
 
 //-------------------------------------------------
 //  input_ports - device-specific input ports
@@ -104,7 +111,7 @@ INPUT_PORTS_END
 
 ioport_constructor bus_mouse_device::device_input_ports() const
 {
-	return INPUT_PORTS_NAME(bus_mouse);
+	return m_fixed_irq_line ? INPUT_PORTS_NAME(bus_mouse_fixed_irq) : INPUT_PORTS_NAME(bus_mouse);
 }
 
 
@@ -119,6 +126,7 @@ ioport_constructor bus_mouse_device::device_input_ports() const
 bus_mouse_device::bus_mouse_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: device_t(mconfig, BUS_MOUSE, tag, owner, clock)
 	, m_write_extint(*this)
+	, m_fixed_irq_line(0)
 	, m_buttons(*this, "mouse_buttons")
 {
 }
@@ -155,7 +163,7 @@ void bus_mouse_device::device_reset()
 
 	irq = 0;
 	irq_disabled = 1;
-	irq_line = ioport("irq_line")->read();
+	irq_line = m_fixed_irq_line ? m_fixed_irq_line : ioport("irq_line")->read();
 
 	LOG("irq rate: %d Hz\n", hz);
 }

@@ -125,6 +125,7 @@ i8088_cpu_device::i8088_cpu_device(const machine_config &mconfig, const char *ta
 {
 	memcpy(m_timing, m_i8086_timing, sizeof(m_i8086_timing));
 	memcpy(m_ea_timing, m_i8086_ea_timing, sizeof(m_i8086_ea_timing));
+	m_biu_queue_size = 4;
 }
 
 i8086_cpu_device::i8086_cpu_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
@@ -136,6 +137,13 @@ i8086_cpu_device::i8086_cpu_device(const machine_config &mconfig, const char *ta
 
 i8086_cpu_device::i8086_cpu_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, int data_bus_size)
 	: i8086_common_cpu_device(mconfig, type, tag, owner, clock)
+	, m_biu_queue_size(0)
+	, m_biu_queue(0)
+	, m_biu_progress(0)
+	, m_biu_icount(0)
+	, m_biu_offset(0)
+	, m_biu_next(0)
+	, m_io_wait_states(0)
 	, m_program_config("program", ENDIANNESS_LITTLE, data_bus_size, 20, 0)
 	, m_opcodes_config("opcodes", ENDIANNESS_LITTLE, data_bus_size, 20, 0)
 	, m_stack_config("stack", ENDIANNESS_LITTLE, data_bus_size, 20, 0)
@@ -165,10 +173,118 @@ device_memory_interface::space_config_vector i8086_cpu_device::memory_space_conf
 	return spaces;
 }
 
+/***************************************************************************
+    Bus interface unit timing (8088)
+
+    The 8088 BIU fetches opcode bytes into a 4-byte queue while the bus is
+    otherwise idle, one byte per 4-clock bus cycle (memory wait states are
+    not modelled).  The instruction timings in m_timing are execution unit times
+    that assume the next opcode bytes are already queued; without the queue
+    code runs much faster than on real hardware, which breaks BIOS POST
+    tests that time a loop against the 8253.  Approximated here:
+    - opcode fetches take bytes from the queue, or stall until the BIU has
+      fetched the byte
+    - a fetch from any address other than the next sequential one (jump,
+      call, return, interrupt) empties the queue; the documented branch
+      timings include part of the refill, so prefetching at the target starts
+      BIU_FLUSH_DELAY clocks into the branch.  The value was chosen so both
+      the Commodore PC 10 BIOS 1.2 (LOOP timed against counter 0, window
+      about 18-19.5 clocks per iteration) and the Leading Edge Model D BIOS
+      3.1x (IN/CMP/LOOPNE timed against counter 0, at least 36 clocks per
+      iteration) pass their timer tests
+    - memory and I/O accesses by the EU occupy the bus for 4 clocks per byte
+      and wait for a prefetch bus cycle in progress to complete; I/O bus
+      cycles are stretched by the wait states set by the board
+    - every 16-bit transfer costs 4 extra clocks on the 8-bit bus
+    The queue contents are not kept, so self-modifying code still sees the
+    new bytes immediately.
+***************************************************************************/
+
+void i8086_cpu_device::biu_sync()
+{
+	// m_icount counts down; m_biu_icount above m_icount means the BIU has had
+	// (m_biu_icount - m_icount) idle bus clocks to prefetch since the last sync,
+	// below it means the bus is still reserved for an EU transfer
+	int const elapsed = m_biu_icount - m_icount;
+	if (elapsed <= 0)
+		return;
+	m_biu_icount = m_icount;
+
+	if (m_biu_queue < m_biu_queue_size)
+	{
+		m_biu_progress += elapsed;
+		while ((m_biu_progress >= 4) && (m_biu_queue < m_biu_queue_size))
+		{
+			m_biu_progress -= 4;
+			m_biu_queue++;
+		}
+	}
+	if (m_biu_queue >= m_biu_queue_size)
+		m_biu_progress = 0;
+}
+
+void i8086_cpu_device::biu_bus(int bytes)
+{
+	biu_sync();
+
+	// a prefetch bus cycle already under way is completed first
+	if ((m_biu_icount >= m_icount) && m_biu_progress)
+	{
+		m_icount -= 4 - m_biu_progress;
+		m_biu_icount = m_icount;
+		m_biu_progress = 0;
+		m_biu_queue++;
+	}
+
+	// reserve the bus, after any transfer it is still busy with
+	m_biu_icount = std::min(m_biu_icount, m_icount) - 4 * bytes;
+}
+
+void i8086_cpu_device::biu_io(int bytes)
+{
+	// I/O bus cycles, stretched by the wait states the board inserts
+	biu_bus(bytes);
+	m_biu_icount -= m_io_wait_states * bytes;
+	m_icount -= m_io_wait_states * bytes;
+}
+
 uint8_t i8086_cpu_device::fetch()
 {
-	uint8_t data;
-	data = m_or8(update_pc());
+	uint32_t const addr = update_pc();
+
+	if (m_biu_queue_size)
+	{
+		if (addr != m_biu_next)
+		{
+			// branch: the queue is flushed and refilled from the new address; the
+			// flush happens BIU_FLUSH_DELAY clocks into the branch, the remaining
+			// clocks of its documented timing are available for prefetching
+			m_biu_queue = 0;
+			m_biu_progress = 0;
+			if (m_biu_icount > m_icount)
+				m_biu_icount = std::max(m_icount, m_biu_icount - BIU_FLUSH_DELAY);
+			biu_sync();
+		}
+		else
+		{
+			biu_sync();
+		}
+		m_biu_next = (addr + 1) & 0xfffff;
+
+		if (m_biu_queue)
+		{
+			m_biu_queue--;
+		}
+		else
+		{
+			// wait for the bus to become free and the byte to be fetched
+			m_icount -= (m_icount - std::min(m_biu_icount, m_icount)) + 4 - m_biu_progress;
+			m_biu_icount = m_icount;
+			m_biu_progress = 0;
+		}
+	}
+
+	uint8_t const data = m_or8(addr);
 	m_ip++;
 	return data;
 }
@@ -190,27 +306,83 @@ address_space *i8086_cpu_device::sreg_to_space(int sreg) const
 
 uint8_t i8086_cpu_device::read_byte(uint32_t addr)
 {
+	if (m_biu_queue_size)
+		biu_bus(1);
 	return sreg_to_space(m_easeg)->read_byte(addr);
 }
 
 uint16_t i8086_cpu_device::read_word(uint32_t addr)
 {
+	if (m_biu_queue_size)
+	{
+		biu_bus(2);
+		m_icount -= 4;
+	}
 	return sreg_to_space(m_easeg)->read_word_unaligned(addr);
 }
 
 void i8086_cpu_device::write_byte(uint32_t addr, uint8_t data)
 {
+	if (m_biu_queue_size)
+		biu_bus(1);
 	sreg_to_space(m_easeg)->write_byte(addr, data);
 }
 
 void i8086_cpu_device::write_word(uint32_t addr, uint16_t data)
 {
+	if (m_biu_queue_size)
+	{
+		biu_bus(2);
+		m_icount -= 4;
+	}
 	sreg_to_space(m_easeg)->write_word_unaligned(addr, data);
+}
+
+uint8_t i8086_cpu_device::read_port_byte(uint16_t port)
+{
+	if (m_biu_queue_size)
+		biu_io(1);
+	return i8086_common_cpu_device::read_port_byte(port);
+}
+
+uint16_t i8086_cpu_device::read_port_word(uint16_t port)
+{
+	if (m_biu_queue_size)
+	{
+		biu_io(2);
+		m_icount -= 4;
+	}
+	return i8086_common_cpu_device::read_port_word(port);
+}
+
+void i8086_cpu_device::write_port_byte(uint16_t port, uint8_t data)
+{
+	if (m_biu_queue_size)
+		biu_io(1);
+	i8086_common_cpu_device::write_port_byte(port, data);
+}
+
+void i8086_cpu_device::write_port_byte_al(uint16_t port)
+{
+	if (m_biu_queue_size)
+		biu_io(1);
+	i8086_common_cpu_device::write_port_byte_al(port);
+}
+
+void i8086_cpu_device::write_port_word(uint16_t port, uint16_t data)
+{
+	if (m_biu_queue_size)
+	{
+		biu_io(2);
+		m_icount -= 4;
+	}
+	i8086_common_cpu_device::write_port_word(port, data);
 }
 
 void i8086_cpu_device::execute_run()
 {
 	u8 iflag = m_IF;
+	m_biu_icount = m_icount + m_biu_offset;
 	while(m_icount > 0 )
 	{
 		if ( m_seg_prefix_next )
@@ -245,6 +417,7 @@ void i8086_cpu_device::execute_run()
 			{
 				debugger_wait_hook();
 				m_icount = 0;
+				m_biu_offset = 0;
 				return;
 			}
 
@@ -373,6 +546,7 @@ void i8086_cpu_device::execute_run()
 			iflag = m_IF;
 		}
 	}
+	m_biu_offset = m_biu_icount - m_icount;
 }
 
 void i8086_cpu_device::device_start()
@@ -390,6 +564,11 @@ void i8086_cpu_device::device_start()
 	state_add( I8086_PC, "PC", m_pc ).callimport().formatstr("%05X");
 	state_add<uint32_t>( STATE_GENPCBASE, "CURPC", [this] { return (m_sregs[CS] << 4) + m_prev_ip; }).mask(0xfffff).noshow();
 	state_add( I8086_HALT, "HALT", m_halt ).mask(1);
+
+	save_item(NAME(m_biu_queue));
+	save_item(NAME(m_biu_progress));
+	save_item(NAME(m_biu_offset));
+	save_item(NAME(m_biu_next));
 }
 
 i8086_common_cpu_device::i8086_common_cpu_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
