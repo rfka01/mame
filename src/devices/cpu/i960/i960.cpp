@@ -527,7 +527,7 @@ double i960_cpu_device::round_to_int(double val)
 	// apply rounding mode
 	switch ((m_AC >> 30) & 3)
 	{
-	case 0: return round(val);
+	case 0: return std::nearbyint(val);   // to nearest, ties to even (host default rounding mode)
 	case 1: return floor(val);
 	case 2: return ceil(val);
 	default: return trunc(val);
@@ -543,7 +543,9 @@ void i960_cpu_device::take_interrupt(int vector, int lvl)
 	int SP;
 	uint32_t IRQV;
 
-	IRQV = m_program.read_dword(int_tab + 36 + (vector-8)*4);
+	// the two low bits of a handler pointer are flags (software may set bit 1), not part of
+	// the address
+	IRQV = m_program.read_dword(int_tab + 36 + (vector-8)*4) & ~3;
 
 	// start the process
 	if(!(m_PC & 0x2000))    // if this is a nested interrupt, don't re-get int_SP
@@ -667,7 +669,7 @@ void i960_cpu_device::do_call(uint32_t adr, int type, uint32_t stack)
 	m_r[I960_PFP] = m_r[I960_FP] & ~7;
 	m_r[I960_PFP] |= type;
 
-	if(type == 7) { // interrupts need special handling
+	if(type == 7 || type == 2 || type == 3) { // interrupts and supervisor calls need special handling
 		// set the stack to the passed-in value to properly handle nested interrupts
 		// (can't set it externally or the original program's SP will be lost)
 		m_r[I960_SP] = stack;
@@ -714,6 +716,15 @@ void i960_cpu_device::do_ret()
 	m_icount -= 7;
 	switch(m_r[I960_PFP] & 7) {
 	case 0:
+		do_ret_0();
+		break;
+
+	case 2:
+	case 3:
+		// supervisor return: back to user mode with the saved trace enable bit (in user mode a
+		// local return)
+		if (m_PC & 2)
+			m_PC = (m_PC & ~3) | (m_r[I960_PFP] & 1);
 		do_ret_0();
 		break;
 
@@ -1357,10 +1368,11 @@ void i960_cpu_device::execute_op(uint32_t opcode)
 					m_icount -= 2;
 					t1 = get_1_ri(opcode);
 					t2 = get_2_ri(opcode);
-					res = t2+(t1+((m_AC>>1)&1));
+					// 33 bit sum, otherwise the carry gets lost
+					res = uint64_t(t2) + uint64_t(t1) + ((m_AC>>1)&1);
 					set_ri(opcode, res&0xffffffff);
 
-					m_AC &= ~0x3;   // clear C and V
+					m_AC &= ~0x7;   // cc = 0CV
 					// set carry
 					m_AC |= ((res) & (((uint64_t)1) << 32)) ? 0x2 : 0;
 					// set overflow
@@ -1572,6 +1584,20 @@ void i960_cpu_device::execute_op(uint32_t opcode)
 
 		case 0x65:
 			switch((opcode >> 7) & 0xf) {
+			case 0x0: // modify
+				m_icount -= 2;
+				t1 = get_1_ri(opcode);  // mask
+				t2 = get_2_ri(opcode);  // source
+				set_ri(opcode, (t2 & t1) | (m_r[(opcode>>19) & 0x1f] & ~t1));
+				break;
+
+			case 0x1: // extract
+				m_icount -= 2;
+				t1 = get_1_ri(opcode) & 0x1f;   // bit position
+				t2 = get_2_ri(opcode);          // length
+				set_ri(opcode, (m_r[(opcode>>19) & 0x1f] >> t1) & ((t2 >= 32) ? 0xffffffff : ((1U << t2) - 1)));
+				break;
+
 			case 0x5: // modpc
 				m_icount -= 10;
 				t1 = m_PC;
@@ -1592,12 +1618,25 @@ void i960_cpu_device::execute_op(uint32_t opcode)
 			case 0x0: // calls
 				t1 = get_1_ri(opcode);
 				t2 = m_program.read_dword(m_SAT + 152);    // get pointer to system procedure table
-				t2 = m_program.read_dword(t2 + 48 + (t1 * 4));
-				if ((t2 & 3) != 0)
+				t1 = m_program.read_dword(t2 + 48 + (t1 * 4));
+				if ((t1 & 3) == 0 || (m_PC & 2))
 				{
-					fatalerror("I960: system calls that jump into supervisor mode aren't yet supported\n");
+					// local procedure, or a supervisor procedure called in supervisor mode: a local call
+					do_call(t1 & ~3, 0, m_r[I960_SP]);
 				}
-				do_call(t2, 0, m_r[I960_SP]);
+				else if ((t1 & 3) == 2)
+				{
+					// supervisor procedure from user mode: the new frame goes on the supervisor stack,
+					// the return status keeps the trace enable bit, bit 0 of the supervisor stack
+					// pointer becomes the new trace enable bit
+					t2 = m_program.read_dword(t2 + 12);
+					do_call(t1 & ~3, 2 | (m_PC & 1), t2 & ~3);
+					m_PC = (m_PC & ~1) | 2 | (t2 & 1);
+				}
+				else
+				{
+					fatalerror("I960: %x: system procedure table entry type %d\n", m_PIP, t1 & 3);
+				}
 				break;
 
 			case 0xd: // flushreg
@@ -1650,11 +1689,17 @@ void i960_cpu_device::execute_op(uint32_t opcode)
 				set_rif(opcode, (double)(int32_t)t1);
 				break;
 
-			case 0x5: // cvtilr
+			case 0x5: // cvtilr: long integer (register pair) to real
+			{
 				m_icount -= 30;
-				t1 = get_1_ri(opcode);
-				set_rifl(opcode, (double)(int32_t)t1);
+				int64_t v;
+				if(!(opcode & 0x00000800))
+					v = int64_t(m_r[opcode & 0x1e] | (uint64_t(m_r[(opcode & 0x1e) + 1]) << 32));
+				else
+					v = opcode & 0x1f;
+				set_rif(opcode, double(v));
 				break;
+			}
 
 			case 0x6: // scalerl
 				m_icount -= 30;
@@ -2310,11 +2355,7 @@ void i960_cpu_device::execute_set_input(int irqline, int state)
 
 	m_irq_line_state[irqline] = state;
 
-	int int_tab =  m_program.read_dword(m_PRCB+20);    // interrupt table
-	int cpu_pri = (m_PC>>16)&0x1f;
 	int vector =0;
-	int priority;
-	uint32_t pend, word, wordofs;
 
 	// We support the 4 external IRQ lines in "normal" mode only.
 	// The i960's interrupt support is a bit more complete than that,
@@ -2346,33 +2387,42 @@ void i960_cpu_device::execute_set_input(int irqline, int state)
 	}
 
 
-	priority = vector / 8;
-
 	if(state) {
-		// check if we can take this "right now"
-		if (((cpu_pri < priority) || (priority == 31)) && (m_immediate_irq == 0))
-		{
-			m_immediate_irq = 1;
-			m_immediate_vector = vector;
-			m_immediate_pri = priority;
-		}
-		else
-		{
-			// store the interrupt in the "pending" table
-			pend = m_program.read_dword(int_tab);
-			pend |= (1 << priority);
-			m_program.write_dword(int_tab, pend);
-
-			// now bitfield-ize the vector
-			word = ((vector / 32) * 4) + 4;
-			wordofs = vector % 32;
-			pend = m_program.read_dword(int_tab + word);
-			pend |= (1 << wordofs);
-			m_program.write_dword(int_tab + word, pend);
-		}
+		post_interrupt(vector);
 
 		// and ack it to the core now that it's queued
 		standard_irq_callback(irqline, m_IP);
+	}
+}
+
+// an interrupt with the given vector, e.g. from an external interrupt controller
+// that supplies the vector itself
+void i960_cpu_device::post_interrupt(int vector)
+{
+	int const int_tab = m_program.read_dword(m_PRCB+20);    // interrupt table
+	int const cpu_pri = (m_PC>>16)&0x1f;
+	int const priority = vector / 8;
+
+	// check if we can take this "right now"
+	if (((cpu_pri < priority) || (priority == 31)) && (m_immediate_irq == 0))
+	{
+		m_immediate_irq = 1;
+		m_immediate_vector = vector;
+		m_immediate_pri = priority;
+	}
+	else
+	{
+		// store the interrupt in the "pending" table
+		uint32_t pend = m_program.read_dword(int_tab);
+		pend |= (1 << priority);
+		m_program.write_dword(int_tab, pend);
+
+		// now bitfield-ize the vector
+		uint32_t const word = ((vector / 32) * 4) + 4;
+		uint32_t const wordofs = vector % 32;
+		pend = m_program.read_dword(int_tab + word);
+		pend |= (1 << wordofs);
+		m_program.write_dword(int_tab + word, pend);
 	}
 }
 
