@@ -19,6 +19,7 @@
 #include "imagedev/pdfprinter.h"
 #include "machine/eepromser.h"
 
+#include "diserial.h"
 #include "screen.h"
 
 #include <map>
@@ -26,7 +27,7 @@
 #include <vector>
 
 
-class hp_lj4_device : public device_t
+class hp_lj4_device : public device_t, public device_serial_interface
 {
 public:
 	// the engine timing and the system tick are derived from the firmware,
@@ -48,6 +49,11 @@ public:
 	auto fault_cb() { return m_fault_cb.bind(); }
 	auto select_cb() { return m_select_cb.bind(); }
 
+	// serial interface (RS-232C): data from the computer on RxD, the printer's TxD and DTR
+	void rxd_w(int state) { rx_w(state); }
+	auto txd_cb() { return m_txd_cb.bind(); }
+	auto dtr_cb() { return m_dtr_cb.bind(); }
+
 protected:
 	hp_lj4_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, bool lj4);
 
@@ -59,16 +65,21 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
+	// device_serial_interface implementation
+	virtual void tra_callback() override;
+	virtual void tra_complete() override;
+	virtual void rcv_complete() override;
+
 	void common_config(machine_config &config) ATTR_COLD;
 	void mem_map(address_map &map) ATTR_COLD;
 
 	required_device<i960_cpu_device> m_maincpu;
 
 private:
-	// the page: A4 at 600 dpi (placeholder: should follow the paper)
-	static constexpr int PAGE_W = 4960;
-	static constexpr int PAGE_H = 7016;
-	static constexpr int PAGE_STRIDE = PAGE_W / 8;
+	// the page buffer at 600 dpi, large enough for Legal (8.5 by 14 inch)
+	static constexpr int PAGE_W = 5100;
+	static constexpr int PAGE_H = 8400;
+	static constexpr int PAGE_STRIDE = (PAGE_W + 7) / 8;
 	// where the video lines land on the sheet: measured on the 4M Plus by printing PostScript
 	// pages and comparing them with Ghostscript (the 4 Plus firmware sends 230 lines before the
 	// sheet's top edge); the LaserJet 4 sends 116, its PCL pages then land where those of
@@ -77,8 +88,12 @@ private:
 	static constexpr int PAGE_Y0_LJ4P = -230;
 	static constexpr int PAGE_Y0_LJ4 = -116;
 	int page_y0() const { return m_lj4 ? PAGE_Y0_LJ4 : PAGE_Y0_LJ4P; }
-	static constexpr int VIEW_W = PAGE_W / 8;                 // paper view, 1/8 scale
+	static constexpr int VIEW_W = (PAGE_W + 7) / 8;           // paper view, 1/8 scale
 	static constexpr int VIEW_H = PAGE_H / 8;
+
+	// paper in the upper cassette: engine code (status 0d), size in dots
+	struct paper { u8 code; int w, h; };
+	static const paper PAPERS[4];
 
 	struct band { u32 lines, words, src; bool blank; };
 
@@ -87,6 +102,7 @@ private:
 
 	required_device<eeprom_serial_93cxx_device> m_eeprom;
 	required_ioport m_keys;
+	required_ioport m_paper;
 	output_finder<16> m_vfd;
 	output_finder<3> m_leds;   // 0 Form Feed, 1 On Line, 2 Ready
 	required_device<pdf_printer_device> m_printout;
@@ -96,6 +112,8 @@ private:
 	devcb_write_line m_perror_cb;
 	devcb_write_line m_fault_cb;
 	devcb_write_line m_select_cb;
+	devcb_write_line m_txd_cb;
+	devcb_write_line m_dtr_cb;
 
 	optional_ioport m_simm;
 	optional_memory_region m_ps;
@@ -135,6 +153,7 @@ private:
 	std::unique_ptr<u8 []> m_page;  // one bit per dot
 	std::unique_ptr<u8 []> m_view;  // grey level per view pixel
 	int m_page_y;
+	int m_page_w, m_page_h;   // the sheet
 	bool m_page_dirty;
 
 	// parallel port
@@ -146,6 +165,18 @@ private:
 	bool m_pbusy;       // busy since the strobe, until the byte is read
 	bool m_pack;        // /ACK pulse running
 	int m_out_busy, m_out_ack, m_out_perror, m_out_fault, m_out_select;
+
+	// serial port
+	u8 m_srx;           // received byte
+	bool m_srx_full;    // 33000018 bit 9
+	bool m_srx_overrun;
+	u8 m_stx;           // byte waiting for the transmitter
+	bool m_stx_full;
+	bool m_ppend;       // a parallel byte waits for the DMA channel
+	static constexpr unsigned SRX_FIFO = 16;
+	u8 m_srx_fifo[SRX_FIFO];   // received bytes waiting for the DMA channel
+	u8 m_srx_head, m_srx_wait;
+	bool m_dma_hold;    // the DMA channel holds the computer off (see dma_byte)
 
 	// SIMM slots 4-11 (index 0-7)
 	u32 m_simm_bank[8];         // bank registers 30400000-30b00000
@@ -172,7 +203,16 @@ private:
 	void band_queue();
 	void band_start();
 	void eject_page();
+	void view_clear();
 	void par_update();
+	attotime dma_idle_time();
+	bool dma_ready(bool serial);
+	void dma_byte(u8 data);
+	void dma_release();
+	void ser_dtr_update();
+	void ser_config();
+	void ser_tx_dma();
+	bool ser_tx_idle() const { return !m_stx_full && is_transmit_register_empty(); }
 	u8 simm_pd(int slot, int n) const;
 	void simm_map(int slot);
 	u32 paper_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);

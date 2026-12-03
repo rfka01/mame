@@ -5448,6 +5448,8 @@ if BUSES["RS232"] then
 		MAME_DIR .. "src/devices/bus/rs232/hp_dj550c.h",
 		MAME_DIR .. "src/devices/bus/rs232/hp_lj3p.cpp",
 		MAME_DIR .. "src/devices/bus/rs232/hp_lj3p.h",
+		MAME_DIR .. "src/devices/bus/rs232/hp_lj4.cpp",
+		MAME_DIR .. "src/devices/bus/rs232/hp_lj4.h",
 		MAME_DIR .. "src/devices/bus/rs232/ie15.cpp",
 		MAME_DIR .. "src/devices/bus/rs232/ie15.h",
 		MAME_DIR .. "src/devices/bus/rs232/iwriter2.cpp",

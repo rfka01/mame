@@ -81,12 +81,17 @@ Additional notes
     engine ready as a level on input 2 (34000100 bit 18).
 
     Working: power-on test, 00 READY, menus and keys, the self test from
-    the TEST MENU prints, print jobs on the parallel port; pages go to the
-    "printout" device.  4 Plus and 4M Plus: a RAM SIMM of 4 or 8 MB in the
-    first slot (configuration), PostScript (Level 2, version 2013.111) on
-    the 4M Plus with the PostScript SIMM in the second slot.  Not emulated:
-    serial port, MIO, font SIMMs and cartridges, RAM SIMMs of 1 and 2 MB,
-    SIMMs in the LaserJet 4, the IEEE 1284 modes of the parallel port.
+    the TEST MENU prints, print jobs on the parallel and the serial port;
+    pages go to the "printout" device.  A4, Letter, Legal or Executive
+    paper in the upper cassette (configuration).  4 Plus and 4M Plus: a
+    RAM SIMM of 4 or 8 MB in the first slot (configuration), PostScript
+    (Level 2, version 2013.111) on the 4M Plus with the PostScript SIMM in
+    the second slot.  PostScript was tested with the 43 examples from
+    https://github.com/ivansostarko/postscript-examples (by Ivan
+    Sostarko), printed one by one and as a single job; the pages match
+    Ghostscript's output.  Not emulated: MIO, font SIMMs and cartridges, RAM
+    SIMMs of 1 and 2 MB, SIMMs in the LaserJet 4, the lower cassette, the
+    MP tray, envelopes, the IEEE 1284 modes of the parallel port.
     The EEPROM dumps hold the settings of the printers they come from:
     COPIES=2 on the 4 Plus, COPIES=3 on the LaserJet 4, so every page
     comes out two or three times until COPIES is changed in the PRINTING
@@ -130,18 +135,24 @@ Additional notes
     - 32000020-32000034: video DMA of the page bands (see band_queue);
       35000000-3500000c: video settings (not understood, 3500000c = 1
       at page start)
-    - 33000000-3300000c: parallel port (see par_update), interrupt
+    - 32000000-3200000c: I/O DMA channel for the data from the computer
+      (see dma_ready), 32000010 bit 28 holds the port when the channel's
+      count runs out; 32000014-3200001c: DMA channel for data to the
+      computer (see ser_tx_dma); interrupt sources 12 and 11
+    - 33000000: bit 28 data from the computer through DMA, bit 29 from the
+      serial port instead of the parallel port, bit 30 data to the
+      computer through DMA, bit 31 to the serial port
+    - 33000004-3300000c: parallel port (see par_update), interrupt
       source 8 for a byte from the computer
-    - 33000010-3300001c: serial port (bits 28-31 of 33000010 the baud
-      rate, 33000014 data, 33000018 status, 3300001c control; not
-      emulated)
+    - 33000010-3300001c: serial port (see ser_config), interrupt sources
+      14 (byte received) and 4 (transmitter empty)
 
     The print engine is a Canon EX+ (600 dpi, 12 pages per minute; the
     LaserJet 4/4M uses the EX with 8 pages per minute), reached through
     the serial link with a command set like other Canon engines.  The
-    emulated EX+ answers with A4 paper in the upper cassette (see
-    eng_status); the
-    answers come from the firmware's reactions, not from a real engine.
+    emulated engine answers with the configured paper in the upper
+    cassette (see eng_status); the answers come from the firmware's
+    reactions, not from a real engine.
     Printed pages go to the "printout" image (PDF) or, without one, to
     PNG files in the snapshot directory, at 600 dpi; the paper view
     shows the page being printed.
@@ -166,6 +177,7 @@ Additional notes
 #define LOG_VIDEO   (1U << 5)
 #define LOG_PAR     (1U << 6)
 #define LOG_SIMM    (1U << 7)
+#define LOG_SER     (1U << 8)
 
 #define VERBOSE 0
 #include "logmacro.h"
@@ -174,6 +186,16 @@ Additional notes
 DEFINE_DEVICE_TYPE(HP_LJ4, hp_lj4_device, "hplj4", "HP LaserJet 4")
 DEFINE_DEVICE_TYPE(HP_LJ4P, hp_lj4p_device, "hplj4p", "HP LaserJet 4 Plus")
 DEFINE_DEVICE_TYPE(HP_LJ4MP, hp_lj4mp_device, "hplj4mp", "HP LaserJet 4M Plus")
+
+
+// engine codes found by printing PostScript's InputAttributes for each code; 03, 05, 09 and
+// 0a (envelope sizes and B5, assumed) stop the 4 Plus in the upper cassette, 21 means paper
+// of an unknown size (Letter)
+const hp_lj4_device::paper hp_lj4_device::PAPERS[4] = {
+	{ 0x01, 4960, 7016 },   // A4 (210 by 297 mm)
+	{ 0x04, 5100, 6600 },   // Letter (8.5 by 11 inch)
+	{ 0x0c, 5100, 8400 },   // Legal (8.5 by 14 inch)
+	{ 0x0d, 4350, 6300 } }; // Executive (7.25 by 10.5 inch)
 
 
 namespace {
@@ -225,6 +247,14 @@ static INPUT_PORTS_START( hp_lj4 )
 	PORT_BIT( 0x40, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("On Line") PORT_CODE(KEYCODE_O) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
 	PORT_BIT( 0x80, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Shift") PORT_CODE(KEYCODE_LSHIFT) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
 	PORT_BIT( 0xff00, IP_ACTIVE_HIGH, IPT_UNUSED )
+
+	// paper in the upper cassette; read at reset
+	PORT_START("PAPER")
+	PORT_CONFNAME( 0x03, 0x00, "Paper (upper cassette)" )
+	PORT_CONFSETTING(    0x00, "A4" )
+	PORT_CONFSETTING(    0x01, "Letter" )
+	PORT_CONFSETTING(    0x02, "Legal" )
+	PORT_CONFSETTING(    0x03, "Executive" )
 INPUT_PORTS_END
 
 static INPUT_PORTS_START( hp_lj4p )
@@ -261,9 +291,11 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, const char *tag, dev
 
 hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, bool lj4) :
 	device_t(mconfig, type, tag, owner, clock),
+	device_serial_interface(mconfig, *this),
 	m_maincpu(*this, "maincpu"),
 	m_eeprom(*this, "eeprom"),
 	m_keys(*this, "KEYS"),
+	m_paper(*this, "PAPER"),
 	m_vfd(*this, "hplj4_vfd%u", 0U),
 	m_leds(*this, "hplj4_led%u", 0U),
 	m_printout(*this, "printout"),
@@ -272,6 +304,8 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	m_perror_cb(*this),
 	m_fault_cb(*this),
 	m_select_cb(*this),
+	m_txd_cb(*this),
+	m_dtr_cb(*this),
 	m_simm(*this, "SIMM"),
 	m_ps(*this, "ps"),
 	m_lj4(lj4)
@@ -338,6 +372,8 @@ void hp_lj4_device::device_start()
 	m_eng_ready = false;
 	m_eng_busy = false;
 	m_page_y = page_y0();
+	m_page_w = PAPERS[0].w;
+	m_page_h = PAPERS[0].h;
 	m_page_dirty = false;
 	m_pdata = 0;
 	m_platch = 0;
@@ -347,6 +383,28 @@ void hp_lj4_device::device_start()
 	m_pbusy = false;
 	m_pack = false;
 	m_out_busy = m_out_ack = m_out_perror = m_out_fault = m_out_select = -1;
+	m_srx = 0;
+	m_srx_full = false;
+	m_srx_overrun = false;
+	m_stx = 0;
+	m_stx_full = false;
+	m_dma_hold = false;
+	m_ppend = false;
+	m_srx_head = m_srx_wait = 0;
+	std::fill(std::begin(m_srx_fifo), std::end(m_srx_fifo), 0);
+	save_item(NAME(m_dma_hold));
+	save_item(NAME(m_ppend));
+	save_item(NAME(m_srx_fifo));
+	save_item(NAME(m_srx_head));
+	save_item(NAME(m_srx_wait));
+	save_item(NAME(m_srx));
+	save_item(NAME(m_srx_full));
+	save_item(NAME(m_srx_overrun));
+	save_item(NAME(m_stx));
+	save_item(NAME(m_stx_full));
+	// DTR off before the computer side starts sending (the null modem looks at it in its reset)
+	m_txd_cb(1);
+	m_dtr_cb(1);
 	m_ack_timer = timer_alloc(FUNC(hp_lj4_device::ack_done), this);
 	m_dma_timer = timer_alloc(FUNC(hp_lj4_device::dma_timeout), this);
 	save_item(NAME(m_pdata));
@@ -364,10 +422,12 @@ void hp_lj4_device::device_start()
 	m_band_timer = timer_alloc(FUNC(hp_lj4_device::band_done), this);
 	m_page = make_unique_clear<u8 []>(PAGE_STRIDE * PAGE_H);
 	m_view = std::make_unique<u8 []>(VIEW_W * VIEW_H);
-	std::fill_n(m_view.get(), VIEW_W * VIEW_H, 0xff);
+	view_clear();
 	save_pointer(NAME(m_page), PAGE_STRIDE * PAGE_H);
 	save_pointer(NAME(m_view), VIEW_W * VIEW_H);
 	save_item(NAME(m_page_y));
+	save_item(NAME(m_page_w));
+	save_item(NAME(m_page_h));
 	save_item(NAME(m_page_dirty));
 	m_ready_timer = timer_alloc(FUNC(hp_lj4_device::eng_ready), this);
 	save_item(NAME(m_eng_ext));
@@ -428,7 +488,8 @@ void hp_lj4_device::set_irq(int source)
 // interrupt again after the firmware cleared it (34000200 bit = enabled, 340002c0 clears)
 void hp_lj4_device::update_irq()
 {
-	u16 const active = m_irq_pending & m_irq_enable;
+	// source 4, the serial transmitter is empty, is a level
+	u16 const active = (m_irq_pending | (ser_tx_idle() ? (1U << 4) : 0)) & m_irq_enable;
 	u16 const fresh = active & ~m_irq_posted;
 	for (int i = 0; i < 16; i++)
 		if (BIT(fresh, i) && m_irq_vector[i])
@@ -459,7 +520,7 @@ u8 hp_lj4_device::eng_status(u8 cmd)
 	{
 	case 0x13: return 0x80;
 	case 0x25: return 0x40;
-	case 0x0d: return 0x02;   // A4 in the UC (placeholder: should follow a configuration)
+	case 0x0d: return PAPERS[m_paper->read() & 3].code << 1;
 	case 0x2a: return 0x40;
 	default:   return 0x00;
 	}
@@ -510,12 +571,12 @@ void hp_lj4_device::band_start()
 			if (!d)
 				continue;
 			space.write_dword(a, 0);
-			if ((m_page_y < 0) || (m_page_y >= PAGE_H))
+			if ((m_page_y < 0) || (m_page_y >= m_page_h))
 				continue;
 			for (int b = 0; b < 32; b++)
 			{
 				int const x = PAGE_X0 + w * 32 + b;
-				if (BIT(d, 31 - b) && (x < PAGE_W))
+				if (BIT(d, 31 - b) && (x < m_page_w))
 				{
 					m_page[m_page_y * PAGE_STRIDE + (x >> 3)] |= 0x80 >> (x & 7);
 					u8 &v = m_view[(m_page_y / 8) * VIEW_W + x / 8];
@@ -545,12 +606,12 @@ void hp_lj4_device::eject_page()
 	{
 		LOGMASKED(LOG_VIDEO, "page complete, %d lines\n", m_page_y - page_y0());
 		printer_page_canvas page;
-		page.reset(double(PAGE_W) / 600, double(PAGE_H) / 600, m_printout->output_dpi(600));
+		page.reset(double(m_page_w) / 600, double(m_page_h) / 600, m_printout->output_dpi(600));
 		printer_dot_style const style = printer_dot_style::pixel(600, 600);
-		for (int y = 0; y < PAGE_H; y++)
+		for (int y = 0; y < m_page_h; y++)
 		{
 			u8 const *const line = &m_page[y * PAGE_STRIDE];
-			for (int x = 0; x < PAGE_W; x++)
+			for (int x = 0; x < m_page_w; x++)
 				if (BIT(line[x >> 3], ~x & 7))
 					page.dot((x + 0.5) / 600, (y + 0.5) / 600, style);
 		}
@@ -559,6 +620,14 @@ void hp_lj4_device::eject_page()
 	std::fill_n(m_page.get(), PAGE_STRIDE * PAGE_H, 0);
 	m_page_y = page_y0();
 	m_page_dirty = false;
+}
+
+// the paper view: the sheet white, the rest of the view grey
+void hp_lj4_device::view_clear()
+{
+	for (int y = 0; y < VIEW_H; y++)
+		for (int x = 0; x < VIEW_W; x++)
+			m_view[y * VIEW_W + x] = ((x < m_page_w / 8) && (y < m_page_h / 8)) ? 0xff : 0x40;
 }
 
 u32 hp_lj4_device::paper_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
@@ -586,7 +655,7 @@ void hp_lj4_device::eng_outputs(u32 old, u32 data)
 	{
 		// page started: the paper view shows the new page
 		m_eng_busy = true;
-		std::fill_n(m_view.get(), VIEW_W * VIEW_H, 0xff);
+		view_clear();
 		m_eng_ready = false;
 		m_ready_timer->adjust(attotime::never);
 	}
@@ -633,36 +702,36 @@ TIMER_CALLBACK_MEMBER(hp_lj4_device::tick)
 //   32000004 (bits 0-15 count), 32000008 (bit 0 enable) instead of interrupt source 8; when the
 //   count runs out, or when no byte came for 3200000c bits 16-23 times a placeholder 50 ms, the
 //   channel stops (32000008 bit 0 clear) and raises source 12; the firmware passes the (part)
-//   filled buffer on and starts the channel again
-// - 33000000 bits 29-31, 3300000c: IEEE 1284 modes and the extensibility byte (not emulated)
+//   filled buffer on and starts the channel again.  A byte that comes while the channel is
+//   stopped waits (BUSY) until it runs again; raising source 8 instead makes the firmware
+//   report 22 PAR IO ERROR once its buffers are full
+// - 3300000c: IEEE 1284 modes and the extensibility byte (not emulated)
 // The chip latches the byte at the falling edge of /STROBE, sets BUSY and raises interrupt
 // source 8.  Reading 33000004 ends the handshake with an /ACK pulse, unless the firmware holds
 // BUSY with bit 12 (its buffer is nearly full); then it pulses /ACK itself (bit 11) and
 // releases bit 12 later.  The pulse length is a placeholder.
 void hp_lj4_device::strobe_w(int state)
 {
-	if (!state && m_pstrobe && !m_pavail && BIT(m_regs[0x33000000], 28) && BIT(m_regs[0x32000008], 0) && (m_regs[0x32000004] & 0xffff))
+	if (!state && m_pstrobe && !m_pavail && dma_ready(false))
 	{
 		// DMA: the byte goes to memory, the handshake ends at once
-		m_maincpu->space(AS_PROGRAM).write_byte(m_regs[0x32000000], m_pdata);
-		m_regs[0x32000000]++;
-		u16 const count = (m_regs[0x32000004] & 0xffff) - 1;
-		m_regs[0x32000004] = (m_regs[0x32000004] & ~0xffff) | count;
-		LOGMASKED(LOG_PAR, "parallel: DMA %02x, %u left\n", m_pdata, count);
+		LOGMASKED(LOG_PAR, "parallel: DMA %02x\n", m_pdata);
+		dma_byte(m_pdata);
 		m_pbusy = true;
 		m_pack = true;
 		par_update();
 		m_ack_timer->adjust(attotime::from_usec(2));
-		if (!count)
-		{
-			m_dma_timer->adjust(attotime::never);
-			m_regs[0x32000008] &= ~1;   // the channel stops
-			set_irq(12);
-		}
-		else
-			m_dma_timer->adjust(attotime::from_msec(50) * std::max<u32>((m_regs[0x3200000c] >> 16) & 0xff, 1));
 	}
-	else if (!state && m_pstrobe && !m_pavail)
+	else if (!state && m_pstrobe && !m_pavail && !m_ppend && BIT(m_regs[0x33000000], 28) && !BIT(m_regs[0x33000000], 29))
+	{
+		// DMA mode, but the channel is stopped: the byte waits (BUSY) until it runs again
+		m_platch = m_pdata;
+		m_ppend = true;
+		m_pbusy = true;
+		LOGMASKED(LOG_PAR, "parallel: byte %02x waits for DMA\n", m_platch);
+		par_update();
+	}
+	else if (!state && m_pstrobe && !m_pavail && !m_ppend)
 	{
 		m_platch = m_pdata;
 		m_pavail = true;
@@ -674,16 +743,106 @@ void hp_lj4_device::strobe_w(int state)
 	m_pstrobe = state;
 }
 
+// the I/O DMA channel (32000000 address, 32000004 bits 0-15 count, 32000008 bit 0 enable)
+// takes the bytes of the parallel port (33000000 bit 28) or the serial port (bits 28 and 29)
+bool hp_lj4_device::dma_ready(bool serial)
+{
+	u32 const mode = m_regs[0x33000000];
+	return BIT(mode, 28) && (BIT(mode, 29) == (serial ? 1 : 0)) && BIT(m_regs[0x32000008], 0) && (m_regs[0x32000004] & 0xffff);
+}
+
+void hp_lj4_device::dma_byte(u8 data)
+{
+	m_maincpu->space(AS_PROGRAM).write_byte(m_regs[0x32000000], data);
+	m_regs[0x32000000]++;
+	u16 const count = (m_regs[0x32000004] & 0xffff) - 1;
+	m_regs[0x32000004] = (m_regs[0x32000004] & ~0xffff) | count;
+	if (!count)
+	{
+		m_dma_timer->adjust(attotime::never);
+		m_regs[0x32000008] &= ~1;   // the channel stops
+		if (BIT(m_regs[0x32000010], 28))
+		{
+			// the firmware's last free buffer is full: the port holds the computer off until the
+			// channel runs again (assumed from the firmware, which sets 32000010 bit 28 when it
+			// starts the channel on its last buffer)
+			m_dma_hold = true;
+			par_update();
+			ser_dtr_update();
+		}
+		set_irq(12);
+	}
+	else
+		m_dma_timer->adjust(dma_idle_time());
+}
+
+void hp_lj4_device::dma_release()
+{
+	if (m_dma_hold && (BIT(m_regs[0x32000008], 0) || !BIT(m_regs[0x32000010], 28)))
+	{
+		m_dma_hold = false;
+		par_update();
+		ser_dtr_update();
+	}
+
+	// a byte that came while the channel was stopped
+	if (m_ppend && dma_ready(false))
+	{
+		m_ppend = false;
+		LOGMASKED(LOG_PAR, "parallel: DMA %02x (waited)\n", m_platch);
+		dma_byte(m_platch);
+		m_pack = true;
+		par_update();
+		m_ack_timer->adjust(attotime::from_usec(2));
+	}
+	else if (m_ppend && !BIT(m_regs[0x33000000], 28))
+	{
+		// DMA mode ended: the byte goes the interrupt way
+		m_ppend = false;
+		m_pavail = true;
+		set_irq(8);
+	}
+	while (m_srx_wait && dma_ready(true))
+	{
+		u8 const data = m_srx_fifo[m_srx_head];
+		m_srx_head = (m_srx_head + 1) % SRX_FIFO;
+		m_srx_wait--;
+		LOGMASKED(LOG_SER, "serial: DMA %02x (waited)\n", data);
+		dma_byte(data);
+	}
+	if (m_srx_wait && !(BIT(m_regs[0x33000000], 28) && BIT(m_regs[0x33000000], 29)))
+	{
+		// DMA mode ended: the oldest byte goes the interrupt way, the others are lost
+		m_srx = m_srx_fifo[m_srx_head];
+		m_srx_wait = 0;
+		m_srx_full = true;
+		set_irq(14);
+	}
+}
+
+// DTR (3300001c bit 16) unless the DMA channel holds the serial port
+void hp_lj4_device::ser_dtr_update()
+{
+	bool const hold = m_dma_hold && BIT(m_regs[0x33000000], 29);
+	m_dtr_cb((BIT(m_regs[0x3300001c], 16) && !hold) ? 0 : 1);
+}
+
 void hp_lj4_device::init_w(int state)
 {
 	LOGMASKED(LOG_PAR, "parallel: /INIT %d (not emulated)\n", state);
 }
 
-// no byte for a while: the DMA channel tells the firmware, which hands on a part filled buffer
+attotime hp_lj4_device::dma_idle_time()
+{
+	return attotime::from_msec(50) * std::max<u32>((m_regs[0x3200000c] >> 16) & 0xff, 1);   // placeholder unit
+}
+
+// no byte for a while: the channel stops and tells the firmware, which hands on a part
+// filled buffer
 TIMER_CALLBACK_MEMBER(hp_lj4_device::dma_timeout)
 {
-	LOGMASKED(LOG_PAR, "parallel: DMA timeout\n");
-	m_regs[0x32000008] &= ~1;   // the channel stops
+	LOGMASKED(LOG_PAR, "DMA timeout\n");
+	m_regs[0x32000008] &= ~1;
 	set_irq(12);
 }
 
@@ -696,7 +855,8 @@ TIMER_CALLBACK_MEMBER(hp_lj4_device::ack_done)
 
 void hp_lj4_device::par_update()
 {
-	int const busy = (m_pbusy || BIT(m_plines, 12)) ? 1 : 0;
+	bool const hold = m_dma_hold && !BIT(m_regs[0x33000000], 29);
+	int const busy = (m_pbusy || hold || BIT(m_plines, 12)) ? 1 : 0;
 	int const ack = (BIT(m_plines, 11) && !m_pack) ? 1 : 0;
 	int const perror = BIT(m_plines, 9);
 	int const select = BIT(m_plines, 13);
@@ -711,6 +871,105 @@ void hp_lj4_device::par_update()
 		m_select_cb(m_out_select = select);
 	if (fault != m_out_fault)
 		m_fault_cb(m_out_fault = fault);
+}
+
+// Serial port (from the firmware's routines at 0x7360-0x7990 and the interrupt handlers at
+// 0x62c50 and 0x62f10, LaserJet 4 Plus):
+// - 33000010: bits 28-31 baud rate (0 57600, 1 38400, 2 19200, 3 9600, 4 4800, 5 2400,
+//   6 1200, 7 600, 8 300 in the order of the SERIAL MENU), bits 20-25 further settings
+//   (not understood; 8 data bits, no parity, 1 stop bit assumed)
+// - 33000014: read the received byte, write a byte to send
+// - 33000018: read: bit 9 a byte was received, bits 10-12 errors (bit 10 overrun assumed);
+//   write: bit 8 (not understood)
+// - 3300001c: bit 16 DTR (the firmware drops it when its buffer fills up, assumed), bits
+//   14, 15, 17 not understood
+// Interrupt source 14 when a byte has been received, source 4 while the transmitter is
+// empty (the firmware enables it only while it has something to send).  SERIAL MENU of
+// the 4 Plus: PACING=DTR/DSR (or XON/XOFF), BAUD RATE=9600, DTR POLARITY=HI, the same
+// defaults as in the LaserJet 4P service manual.
+void hp_lj4_device::ser_config()
+{
+	static u32 const rates[16] = { 57600, 38400, 19200, 9600, 4800, 2400, 1200, 600, 300, 300, 300, 300, 300, 300, 300, 300 };
+	set_data_frame(1, 8, PARITY_NONE, STOP_BITS_1);
+	set_rate(rates[m_regs[0x33000010] >> 28]);
+}
+
+void hp_lj4_device::rcv_complete()
+{
+	receive_register_extract();
+	u8 const data = get_received_char();
+	if (dma_ready(true))
+	{
+		LOGMASKED(LOG_SER, "serial: DMA %02x\n", data);
+		dma_byte(data);
+		return;
+	}
+	if (BIT(m_regs[0x33000000], 28) && BIT(m_regs[0x33000000], 29))
+	{
+		// DMA mode, but the channel is stopped: the byte waits until it runs again (the size of
+		// the chip's buffer is a placeholder)
+		if (m_srx_wait == SRX_FIFO)
+		{
+			m_srx_overrun = true;
+			LOGMASKED(LOG_SER, "serial: %02x lost\n", data);
+			return;
+		}
+		m_srx_fifo[(m_srx_head + m_srx_wait) % SRX_FIFO] = data;
+		m_srx_wait++;
+		LOGMASKED(LOG_SER, "serial: %02x waits for DMA\n", data);
+		return;
+	}
+	if (m_srx_full)
+		m_srx_overrun = true;
+	m_srx = data;
+	m_srx_full = true;
+	LOGMASKED(LOG_SER, "serial: received %02x\n", m_srx);
+	set_irq(14);
+}
+
+void hp_lj4_device::tra_callback()
+{
+	m_txd_cb(transmit_register_get_data_bit());
+}
+
+void hp_lj4_device::tra_complete()
+{
+	if (m_stx_full)
+	{
+		m_stx_full = false;
+		transmit_register_setup(m_stx);
+	}
+	else
+		ser_tx_dma();
+	update_irq();
+}
+
+// the second DMA channel (32000014 address, 32000018 bits 0-15 count, 3200001c bit 0 enable)
+// sends data to the computer: on the serial port with 33000000 bits 30 and 31, on the
+// parallel port's reverse channel with bit 30 alone (not emulated); interrupt source 11 when
+// the count runs out
+void hp_lj4_device::ser_tx_dma()
+{
+	u32 const mode = m_regs[0x33000000];
+	if (!BIT(mode, 30) || !BIT(mode, 31) || !BIT(m_regs[0x3200001c], 0) || !is_transmit_register_empty() || m_stx_full)
+		return;
+	u16 const count = m_regs[0x32000018] & 0xffff;
+	if (!count)
+	{
+		m_regs[0x3200001c] &= ~1;
+		set_irq(11);
+		return;
+	}
+	u8 const data = m_maincpu->space(AS_PROGRAM).read_byte(m_regs[0x32000014]);
+	m_regs[0x32000014]++;
+	m_regs[0x32000018] = (m_regs[0x32000018] & ~0xffff) | (count - 1);
+	LOGMASKED(LOG_SER, "serial: DMA send %02x\n", data);
+	transmit_register_setup(data);
+	if (count == 1)
+	{
+		m_regs[0x3200001c] &= ~1;
+		set_irq(11);
+	}
 }
 
 // VFD controller commands as the firmware uses them: 07 and 0f at power on (number of
@@ -743,6 +1002,18 @@ TIMER_CALLBACK_MEMBER(hp_lj4_device::panel_done)
 
 void hp_lj4_device::device_reset()
 {
+	m_page_w = PAPERS[m_paper->read() & 3].w;
+	m_page_h = PAPERS[m_paper->read() & 3].h;
+	view_clear();
+	m_srx_full = false;
+	m_srx_overrun = false;
+	m_stx_full = false;
+	m_dma_hold = false;
+	m_ppend = false;
+	m_srx_head = m_srx_wait = 0;
+	ser_config();
+	m_txd_cb(1);
+	m_dtr_cb(1);
 	if (m_simm)
 	{
 		static u32 const sizes[4] = { 0, 0x400000, 0x800000, 0 };
@@ -871,6 +1142,17 @@ u32 hp_lj4_device::regs_r(offs_t offset, u32 mem_mask)
 		}
 		return data;
 	}
+	if (addr == 0x33000014)
+	{
+		if (!machine().side_effects_disabled())
+		{
+			m_srx_full = false;
+			m_srx_overrun = false;
+		}
+		return m_srx;
+	}
+	if (addr == 0x33000018)
+		return (m_regs[addr] & ~0x1e00) | (m_srx_full ? (1U << 9) : 0) | (m_srx_overrun ? (1U << 10) : 0);
 	if (addr == 0x33000008)
 		return (m_regs[addr] & ~0x3fff00) | (m_plines & 0x7f00) | (m_pavail ? 0x8000 : 0);
 	if (addr == 0x32000034)
@@ -952,6 +1234,32 @@ void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
 		simm_map(slot);
 		return;
 	}
+	else if (addr == 0x33000010)
+	{
+		COMBINE_DATA(&m_regs[addr]);
+		LOGMASKED(LOG_SER, "serial: settings %08x\n", m_regs[addr]);
+		ser_config();
+		return;
+	}
+	else if (addr == 0x33000014)
+	{
+		LOGMASKED(LOG_SER, "serial: send %02x\n", data & 0xff);
+		if (is_transmit_register_empty())
+			transmit_register_setup(data & 0xff);
+		else
+		{
+			m_stx = data & 0xff;
+			m_stx_full = true;
+		}
+		update_irq();
+		return;
+	}
+	else if (addr == 0x3300001c)
+	{
+		COMBINE_DATA(&m_regs[addr]);
+		ser_dtr_update();
+		return;
+	}
 	else if (addr == 0x33000008)
 	{
 		COMBINE_DATA(&m_regs[addr]);
@@ -971,6 +1279,27 @@ void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
 		u32 const old = m_regs[addr];
 		COMBINE_DATA(&m_regs[addr]);
 		eng_outputs(old, m_regs[addr]);
+	}
+	else if (addr == 0x32000008)
+	{
+		// bit 0 starts or stops the channel; the idle timeout runs from the first byte
+		COMBINE_DATA(&m_regs[addr]);
+		if (!BIT(m_regs[addr], 0))
+			m_dma_timer->adjust(attotime::never);
+		dma_release();
+		return;
+	}
+	else if ((addr == 0x32000010) || (addr == 0x33000000))
+	{
+		COMBINE_DATA(&m_regs[addr]);
+		dma_release();
+		return;
+	}
+	else if (addr == 0x3200001c)
+	{
+		COMBINE_DATA(&m_regs[addr]);
+		ser_tx_dma();
+		return;
 	}
 	else if ((addr == 0x32000034) && BIT(data, 4))
 	{

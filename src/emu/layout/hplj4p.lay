@@ -179,9 +179,9 @@ HP LaserJet 4 Plus: paper (the page being printed, 1/8 scale) and control panel
 	</group>
 
 	<view name="Paper and Control Panel">
-		<element ref="rect"><bounds x="0" y="0" width="1220" height="877" /><color red="0.25" green="0.25" blue="0.25" /></element>
-		<screen tag="paper"><bounds x="0" y="0" width="620" height="877" /></screen>
-		<group ref="panel"><bounds x="650" y="447" width="560" height="430" /></group>
+		<element ref="rect"><bounds x="0" y="0" width="1238" height="1050" /><color red="0.25" green="0.25" blue="0.25" /></element>
+		<screen tag="paper"><bounds x="0" y="0" width="638" height="1050" /></screen>
+		<group ref="panel"><bounds x="668" y="620" width="560" height="430" /></group>
 	</view>
 
 	<view name="Control Panel">
