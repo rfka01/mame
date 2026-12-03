@@ -272,10 +272,10 @@ void hp_dj320_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_head_marking_dots(true);    // ink dots as on the cartridge labels
 	m_bitmap_printer->set_paper_formats(0x0c, bitmap_printer_device::PAPER_LETTER);   // A4 and Letter sheets
 	m_bitmap_printer->set_sheet_top(0.0);
-	// the cartridge in the paper view: 0.6 by 0.3 inch, moves with the carriage, marked
+	// the cartridge in the paper view: 0.37 by 0.18 inch, moves with the carriage, marked
 	// with its inks (update_head_marking)
 	m_bitmap_printer->set_printhead_color(0x404040, 0x202020);
-	m_bitmap_printer->set_printhead_size(360, 90, 4);
+	m_bitmap_printer->set_printhead_size(220, 54, 4);
 	m_bitmap_printer->set_led_state(0, 1);
 }
 

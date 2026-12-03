@@ -129,11 +129,11 @@ Online and Power are lit in their keys, Draft is assumed to be lit the same way)
 	</view>
 
 	<view name="Control Panel">
-		<element ref="case"><bounds x="0" y="0" width="600" height="170" /></element>
+		<element ref="case"><bounds x="0" y="0" width="660" height="170" /></element>
 		<element ref="hp_logo"><bounds x="20" y="30" width="34" height="24" /></element>
 		<element ref="t_hp1"><bounds x="62" y="26" width="100" height="16" /></element>
 		<element ref="t_hp2"><bounds x="62" y="42" width="100" height="16" /></element>
 		<element ref="t_model"><bounds x="170" y="24" width="160" height="36" /></element>
-		<group ref="panel"><bounds x="310" y="20" width="280" height="130" /></group>
+		<group ref="panel"><bounds x="360" y="20" width="280" height="130" /></group>
 	</view>
 </mamelayout>

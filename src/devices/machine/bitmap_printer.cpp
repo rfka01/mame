@@ -722,7 +722,14 @@ uint32_t bitmap_printer_device::screen_update_bitmap(screen_device &screen,
 	int heady = bitmap.height() - m_distfrombottom;
 	if (m_head_above)
 		heady -= int(std::lround(m_print_depth * m_vdpi)) + 9 + m_printhead_ysize + 2 * m_printhead_bordersize;
-	draw_printhead(bitmap, std::max(m_xpos, 0), heady);
+	int headx = std::max(m_xpos, 0);
+	if (m_head_dots)
+	{
+		// a head marked with ink dots stays wholly in view, also in its parking place at the edge
+		int const half = m_printhead_xsize / 2 + m_printhead_bordersize;
+		headx = std::clamp(headx, half, std::max(half, bitmap.width() - 1 - half));
+	}
+	draw_printhead(bitmap, headx, heady);
 
 	draw_inch_marks(bitmap);
 
