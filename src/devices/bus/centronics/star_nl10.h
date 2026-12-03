@@ -17,10 +17,10 @@
 #include "sound/spkrdev.h"
 
 
-class star_nl10_device : public device_t, public device_centronics_peripheral_interface
+class star_nl10i_device : public device_t, public device_centronics_peripheral_interface
 {
 public:
-	star_nl10_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+	star_nl10i_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 
 	// Centronics
 	virtual void input_strobe(int state) override;
@@ -100,6 +100,6 @@ private:
 };
 
 
-DECLARE_DEVICE_TYPE(STAR_NL10, star_nl10_device)
+DECLARE_DEVICE_TYPE(STAR_NL10I, star_nl10i_device)
 
 #endif // MAME_BUS_CENTRONICS_STAR_NL10_H

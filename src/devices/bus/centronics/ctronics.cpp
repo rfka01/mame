@@ -164,6 +164,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "bus/cbmiec/mps1224.h"
 #include "bus/cbmiec/mps1230.h"
 #include "bus/cbmiec/mps1270a.h"
+#include "bus/cbmiec/nl10.h"
 
 void centronics_devices(device_slot_interface &device)
 {
@@ -216,7 +217,8 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("mps1250", MPS1250);
 	device.option_add("mps1270a", MPS1270A);
 	device.option_add("gem10x", STAR_GEMINI10X);
-	device.option_add("nl10", STAR_NL10);
+	device.option_add("nl10", STAR_NL10_PARALLEL);
+	device.option_add("nl10i", STAR_NL10I);
 	device.option_add("md16", NIXDORF_MD16);
 
 	device.option_add_internal("hardlock", HARDLOCK);

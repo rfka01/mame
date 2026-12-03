@@ -100,7 +100,7 @@ const u8 pf_sequence[8] = { 0xb, 0x9, 0xd, 0x5, 0x7, 0x6, 0xe, 0xa };
 } // anonymous namespace
 
 
-DEFINE_DEVICE_TYPE(STAR_NL10, star_nl10_device, "nl10", "Star NL-10")
+DEFINE_DEVICE_TYPE(STAR_NL10I, star_nl10i_device, "nl10i", "Star NL-10 (IBM interface cartridge)")
 
 
 //**************************************************************************
@@ -112,7 +112,7 @@ ROM_START( star_nl10 )
 	ROM_LOAD("star_nl-10_nli_1.6_ibm.bin", 0x0000, 0x8000, CRC(8e9fb286) SHA1(0769645da54e1368755c908f9f8580e7eb01abdf))
 ROM_END
 
-const tiny_rom_entry *star_nl10_device::device_rom_region() const
+const tiny_rom_entry *star_nl10i_device::device_rom_region() const
 {
 	return ROM_NAME( star_nl10 );
 }
@@ -131,7 +131,7 @@ static INPUT_PORTS_START( star_nl10 )
 	PORT_BIT( 0x10, IP_ACTIVE_HIGH, IPT_UNUSED )
 	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("NL-10 TOF")
 	PORT_BIT( 0xc0, IP_ACTIVE_HIGH, IPT_UNUSED )   // levers, see CONFIG
-	PORT_BIT( 0x100, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("NL-10 Power switch (off/on)") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(star_nl10_device::power_switch), 0)
+	PORT_BIT( 0x100, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("NL-10 Power switch (off/on)") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(star_nl10i_device::power_switch), 0)
 
 	PORT_START("DIP")
 	PORT_DIPNAME( 0x01, 0x00, "Input buffer" )               PORT_DIPLOCATION("SW:1")
@@ -172,7 +172,7 @@ static INPUT_PORTS_START( star_nl10 )
 	PORT_CONFSETTING(    0x14, "BOLD (NLQ default)" )
 INPUT_PORTS_END
 
-ioport_constructor star_nl10_device::device_input_ports() const
+ioport_constructor star_nl10i_device::device_input_ports() const
 {
 	return INPUT_PORTS_NAME( star_nl10 );
 }
@@ -182,8 +182,8 @@ ioport_constructor star_nl10_device::device_input_ports() const
 //  DEVICE
 //**************************************************************************
 
-star_nl10_device::star_nl10_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
-	device_t(mconfig, STAR_NL10, tag, owner, clock),
+star_nl10i_device::star_nl10i_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+	device_t(mconfig, STAR_NL10I, tag, owner, clock),
 	device_centronics_peripheral_interface(mconfig, *this),
 	m_maincpu(*this, "maincpu"),
 	m_bitmap_printer(*this, "bitmap_printer"),
@@ -211,26 +211,26 @@ star_nl10_device::star_nl10_device(const machine_config &mconfig, const char *ta
 {
 }
 
-void star_nl10_device::mem_map(address_map &map)
+void star_nl10i_device::mem_map(address_map &map)
 {
 	map(0x0000, 0x0000).nopw();     // watchdog
-	map(0x1000, 0x1000).r(FUNC(star_nl10_device::buzzer_r));
-	map(0x2000, 0x2000).rw(FUNC(star_nl10_device::dip_r), FUNC(star_nl10_device::needles_w));
-	map(0x2001, 0x2001).r(FUNC(star_nl10_device::panel_r));
-	map(0x4000, 0x4000).rw(FUNC(star_nl10_device::cent_data_r), FUNC(star_nl10_device::cent_clear_w));
+	map(0x1000, 0x1000).r(FUNC(star_nl10i_device::buzzer_r));
+	map(0x2000, 0x2000).rw(FUNC(star_nl10i_device::dip_r), FUNC(star_nl10i_device::needles_w));
+	map(0x2001, 0x2001).r(FUNC(star_nl10i_device::panel_r));
+	map(0x4000, 0x4000).rw(FUNC(star_nl10i_device::cent_data_r), FUNC(star_nl10i_device::cent_clear_w));
 	map(0x6000, 0x7fff).ram();
 	map(0x8000, 0xffff).rom().region("maincpu", 0);
 }
 
-void star_nl10_device::device_add_mconfig(machine_config &config)
+void star_nl10i_device::device_add_mconfig(machine_config &config)
 {
 	HD6303Y(config, m_maincpu, 4.9152_MHz_XTAL);
-	m_maincpu->set_addrmap(AS_PROGRAM, &star_nl10_device::mem_map);
-	m_maincpu->in_p2_cb().set(FUNC(star_nl10_device::port2_r));
-	m_maincpu->out_p2_cb().set(FUNC(star_nl10_device::port2_w));
-	m_maincpu->in_p5_cb().set(FUNC(star_nl10_device::port5_r));
-	m_maincpu->out_p5_cb().set(FUNC(star_nl10_device::port5_w));
-	m_maincpu->out_p6_cb().set(FUNC(star_nl10_device::port6_w));
+	m_maincpu->set_addrmap(AS_PROGRAM, &star_nl10i_device::mem_map);
+	m_maincpu->in_p2_cb().set(FUNC(star_nl10i_device::port2_r));
+	m_maincpu->out_p2_cb().set(FUNC(star_nl10i_device::port2_w));
+	m_maincpu->in_p5_cb().set(FUNC(star_nl10i_device::port5_r));
+	m_maincpu->out_p5_cb().set(FUNC(star_nl10i_device::port5_w));
+	m_maincpu->out_p6_cb().set(FUNC(star_nl10i_device::port6_w));
 
 	BITMAP_PRINTER(config, m_bitmap_printer, int(PAPER_WIDTH * HDPI), int(PAPER_HEIGHT * VDPI), HDPI, VDPI);
 	m_bitmap_printer->set_dot_style(printer_dot_style::impact_9pin());
@@ -245,7 +245,7 @@ void star_nl10_device::device_add_mconfig(machine_config &config)
 	SPEAKER_SOUND(config, m_speaker).add_route(ALL_OUTPUTS, "mono", 0.5);
 }
 
-void star_nl10_device::device_start()
+void star_nl10i_device::device_start()
 {
 
 	save_item(NAME(m_data));
@@ -267,7 +267,7 @@ void star_nl10_device::device_start()
 	save_item(NAME(m_power_cycled));
 }
 
-void star_nl10_device::device_reset()
+void star_nl10i_device::device_reset()
 {
 	// the ports are inputs after a reset, the lines are pulled high
 	m_port2 = 0xff;
@@ -282,7 +282,7 @@ void star_nl10_device::device_reset()
 	output_ack(1);
 }
 
-INPUT_CHANGED_MEMBER(star_nl10_device::power_switch)
+INPUT_CHANGED_MEMBER(star_nl10i_device::power_switch)
 {
 	// switching the printer off and on again restarts only the printer
 	if (newval)
@@ -302,7 +302,7 @@ INPUT_CHANGED_MEMBER(star_nl10_device::power_switch)
 //  board I/O
 //-------------------------------------------------
 
-u8 star_nl10_device::buzzer_r()
+u8 star_nl10i_device::buzzer_r()
 {
 	if (!machine().side_effects_disabled())
 	{
@@ -312,12 +312,12 @@ u8 star_nl10_device::buzzer_r()
 	return 0xff;
 }
 
-u8 star_nl10_device::dip_r()
+u8 star_nl10i_device::dip_r()
 {
 	return m_dip->read();
 }
 
-u8 star_nl10_device::panel_r()
+u8 star_nl10i_device::panel_r()
 {
 	u32 const cfg = m_config->read();
 	u8 data = m_panel->read() & 0x2f;
@@ -334,23 +334,23 @@ u8 star_nl10_device::panel_r()
 	return data;
 }
 
-void star_nl10_device::needles_w(u8 data)
+void star_nl10i_device::needles_w(u8 data)
 {
 	m_needles = data;
 }
 
-u8 star_nl10_device::cent_data_r()
+u8 star_nl10i_device::cent_data_r()
 {
 	return m_latch;
 }
 
-void star_nl10_device::cent_clear_w(u8 data)
+void star_nl10i_device::cent_clear_w(u8 data)
 {
 	m_data_ready = false;
 	update_busy();
 }
 
-void star_nl10_device::input_strobe(int state)
+void star_nl10i_device::input_strobe(int state)
 {
 	// the cartridge latches the data on the falling edge of /STROBE, while the interface is enabled
 	if (m_strobe && !state && !BIT(m_port2, 7))
@@ -362,7 +362,7 @@ void star_nl10_device::input_strobe(int state)
 	m_strobe = state;
 }
 
-void star_nl10_device::update_busy()
+void star_nl10i_device::update_busy()
 {
 	output_busy(m_data_ready || BIT(m_port5, 5) || BIT(m_port2, 7));
 	output_select(!BIT(m_port5, 5));
@@ -374,7 +374,7 @@ void star_nl10_device::update_busy()
 //  CPU ports
 //-------------------------------------------------
 
-u8 star_nl10_device::port2_r()
+u8 star_nl10i_device::port2_r()
 {
 	u8 data = 0xff;
 	if (m_data_ready)
@@ -384,7 +384,7 @@ u8 star_nl10_device::port2_r()
 	return data;
 }
 
-void star_nl10_device::port2_w(u8 data)
+void star_nl10i_device::port2_w(u8 data)
 {
 	u8 const old = m_port2;
 	m_port2 = data;
@@ -398,13 +398,13 @@ void star_nl10_device::port2_w(u8 data)
 		update_busy();
 }
 
-u8 star_nl10_device::port5_r()
+u8 star_nl10i_device::port5_r()
 {
 	bool const paper = BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
 	return paper ? 0xff : 0xfb;  // P52: paper sensor
 }
 
-void star_nl10_device::port5_w(u8 data)
+void star_nl10i_device::port5_w(u8 data)
 {
 	u8 const old = m_port5;
 	m_port5 = data;
@@ -419,7 +419,7 @@ void star_nl10_device::port5_w(u8 data)
 		update_busy();
 }
 
-void star_nl10_device::port6_w(u8 data)
+void star_nl10i_device::port6_w(u8 data)
 {
 	u8 const old = m_port6;
 	m_port6 = data;
@@ -472,7 +472,7 @@ void star_nl10_device::port6_w(u8 data)
 //  printing
 //-------------------------------------------------
 
-double star_nl10_device::head_x() const
+double star_nl10i_device::head_x() const
 {
 	// a step starts the move to the new position, which is reached at the
 	// next step when the carriage runs at constant speed
@@ -482,7 +482,7 @@ double star_nl10_device::head_x() const
 	return m_cr_pos - m_cr_dir * (1.0 - frac + CR_SHIFT + CR_TLAG / m_cr_period.as_double());
 }
 
-void star_nl10_device::fire(u8 pins)
+void star_nl10i_device::fire(u8 pins)
 {
 	bool const pin9 = !BIT(m_port5, 0);
 	if (!pins && !pin9)
