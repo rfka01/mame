@@ -74,6 +74,10 @@ public:
 		m_IP = m_PIP;
 	}
 
+	// an interrupt whose vector comes from outside (an interrupt controller in place of
+	// the interrupt pins)
+	void post_interrupt(int vector);
+
 protected:
 	i960_cpu_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
 
