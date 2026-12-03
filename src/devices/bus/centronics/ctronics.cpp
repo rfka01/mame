@@ -146,6 +146,7 @@ device_centronics_peripheral_interface::~device_centronics_peripheral_interface(
 #include "hp_dj540.h"
 #include "hp_dj550c.h"
 #include "hp_lj3p.h"
+#include "hp_lj4.h"
 #include "hp_lj4l.h"
 #include "nec_p72.h"
 #include "nixdorf_md16.h"
@@ -191,6 +192,9 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("hpdj540", CENTRONICS_HP_DJ540);
 	device.option_add("hpdj550c", CENTRONICS_HP_DJ550C);
 	device.option_add("hplj3p", CENTRONICS_HP_LJ3P);
+	device.option_add("hplj4", CENTRONICS_HP_LJ4);
+	device.option_add("hplj4p", CENTRONICS_HP_LJ4P);
+	device.option_add("hplj4mp", CENTRONICS_HP_LJ4MP);
 	device.option_add("hplj4l", HP_LJ4L);
 	device.option_add("mcs820", MCS820);
 	device.option_add("printer", CENTRONICS_PRINTER);

@@ -1755,6 +1755,28 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/hp_lj4.h,MACHINES["HP_LJ4"] = true
+---------------------------------------------------
+
+if MACHINES["HP_LJ4"] then
+	files {
+		MAME_DIR .. "src/devices/machine/hp_lj4.cpp",
+		MAME_DIR .. "src/devices/machine/hp_lj4.h",
+	}
+
+	dependency {
+		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4.lh" },
+		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4p.lh" },
+	}
+
+	custombuildtask {
+		layoutbuildtask("emu/layout", "hplj4"),
+		layoutbuildtask("emu/layout", "hplj4p"),
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/hp_taco.h,MACHINES["HP_TACO"] = true
 ---------------------------------------------------
 

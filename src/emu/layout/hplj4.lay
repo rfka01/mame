@@ -1,0 +1,192 @@
+<?xml version="1.0"?>
+<!--
+license:CC0-1.0
+copyright-holders:rfka01
+HP LaserJet 4: paper (the page being printed, 1/8 scale) and control panel, after a photo of the
+printer: the same keys as the LaserJet 4 Plus, amber On Line and Form Feed indicators, the Shift
+colour red (assumed from the dot on the Shift key)
+-->
+<mamelayout version="2">
+	<element name="vfdchar" defstate="32">
+		<text state="33" string="!"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="34" string='"'><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="35" string="#"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="36" string="$"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="37" string="%"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="38" string="&amp;"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="39" string="'"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="40" string="("><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="41" string=")"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="42" string="*"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="43" string="+"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="44" string=","><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="45" string="-"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="46" string="."><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="47" string="/"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="48" string="0"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="49" string="1"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="50" string="2"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="51" string="3"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="52" string="4"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="53" string="5"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="54" string="6"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="55" string="7"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="56" string="8"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="57" string="9"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="58" string=":"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="59" string=";"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="60" string="&lt;"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="61" string="="><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="62" string="&gt;"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="63" string="?"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="64" string="@"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="65" string="A"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="66" string="B"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="67" string="C"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="68" string="D"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="69" string="E"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="70" string="F"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="71" string="G"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="72" string="H"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="73" string="I"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="74" string="J"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="75" string="K"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="76" string="L"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="77" string="M"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="78" string="N"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="79" string="O"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="80" string="P"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="81" string="Q"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="82" string="R"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="83" string="S"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="84" string="T"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="85" string="U"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="86" string="V"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="87" string="W"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="88" string="X"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="89" string="Y"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="90" string="Z"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="91" string="["><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="92" string="\"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="93" string="]"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="94" string="^"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="95" string="_"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="96" string="`"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="97" string="a"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="98" string="b"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="99" string="c"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="100" string="d"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="101" string="e"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="102" string="f"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="103" string="g"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="104" string="h"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="105" string="i"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="106" string="j"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="107" string="k"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="108" string="l"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="109" string="m"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="110" string="n"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="111" string="o"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="112" string="p"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="113" string="q"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="114" string="r"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="115" string="s"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="116" string="t"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="117" string="u"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="118" string="v"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="119" string="w"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="120" string="x"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="121" string="y"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="122" string="z"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="123" string="{"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="124" string="|"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="125" string="}"><color red="0.35" green="1.0" blue="0.75" /></text>
+		<text state="126" string="~"><color red="0.35" green="1.0" blue="0.75" /></text>
+	</element>
+	<element name="rect"><rect><color red="1.0" green="1.0" blue="1.0" /></rect></element>
+	<element name="key" defstate="0">
+		<rect state="0"><color red="0.93" green="0.91" blue="0.83" /></rect>
+		<rect state="1"><color red="0.78" green="0.76" blue="0.68" /></rect>
+	</element>
+	<element name="led_green" defstate="0">
+		<disk state="0"><color red="0.20" green="0.28" blue="0.10" /></disk>
+		<disk state="1"><color red="0.55" green="0.95" blue="0.15" /></disk>
+	</element>
+	<element name="led_red" defstate="0">
+		<disk state="0"><color red="0.35" green="0.25" blue="0.12" /></disk>
+		<disk state="1"><color red="1.00" green="0.62" blue="0.15" /></disk>
+	</element>
+	<element name="dot_purple"><disk><color red="0.70" green="0.20" blue="0.22" /></disk></element>
+	<element name="t_ready"><text string="Ready" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_online"><text string="On Line" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_ff"><text string="Form Feed" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_mp1"><text string="MP" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_mp2"><text string="Paper Size" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_enter"><text string="Enter" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_menu"><text string="Menu" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_item"><text string="Item" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_plus"><text string="+" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
+	<element name="t_shift"><text string="Shift" align="1"><color red="0.70" green="0.20" blue="0.22" /></text></element>
+	<element name="t_reset"><text string="Reset" align="1"><color red="0.70" green="0.20" blue="0.22" /></text></element>
+	<element name="t_cont"><text string="Continue" align="1"><color red="0.70" green="0.20" blue="0.22" /></text></element>
+	<element name="t_minus"><text string="-" align="1"><color red="0.70" green="0.20" blue="0.22" /></text></element>
+
+	<group name="panel">
+		<element ref="rect"><bounds x="0" y="0" width="560" height="430" /><color red="0.89" green="0.87" blue="0.79" /></element>
+
+		<!-- display: 16 characters -->
+		<element ref="rect"><bounds x="20" y="20" width="520" height="90" /><color red="0.05" green="0.06" blue="0.06" /></element>
+		<element name="hplj4_vfd0" ref="vfdchar"><bounds x="40" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd1" ref="vfdchar"><bounds x="70" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd2" ref="vfdchar"><bounds x="100" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd3" ref="vfdchar"><bounds x="130" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd4" ref="vfdchar"><bounds x="160" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd5" ref="vfdchar"><bounds x="190" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd6" ref="vfdchar"><bounds x="220" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd7" ref="vfdchar"><bounds x="250" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd8" ref="vfdchar"><bounds x="280" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd9" ref="vfdchar"><bounds x="310" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd10" ref="vfdchar"><bounds x="340" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd11" ref="vfdchar"><bounds x="370" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd12" ref="vfdchar"><bounds x="400" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd13" ref="vfdchar"><bounds x="430" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd14" ref="vfdchar"><bounds x="460" y="40" width="28" height="50" /></element>
+		<element name="hplj4_vfd15" ref="vfdchar"><bounds x="490" y="40" width="28" height="50" /></element>
+
+		<element name="hplj4_led2" ref="led_green"><bounds x="40" y="130" width="22" height="22" /></element>
+		<element ref="t_ready"><bounds x="40" y="156" width="100" height="22" /></element>
+		<element ref="t_online"><bounds x="26" y="206" width="120" height="22" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x40"><bounds x="20" y="232" width="120" height="50" /></element>
+		<element name="hplj4_led1" ref="led_red"><bounds x="36" y="246" width="22" height="22" /></element>
+		<element ref="t_ff"><bounds x="156" y="206" width="120" height="22" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x20"><bounds x="150" y="232" width="120" height="50" /></element>
+		<element name="hplj4_led0" ref="led_red"><bounds x="166" y="246" width="22" height="22" /></element>
+		<element ref="t_mp1"><bounds x="286" y="186" width="120" height="20" /></element>
+		<element ref="t_mp2"><bounds x="286" y="206" width="120" height="22" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x10"><bounds x="280" y="232" width="120" height="50" /></element>
+		<element ref="t_enter"><bounds x="416" y="206" width="120" height="22" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x08"><bounds x="410" y="232" width="120" height="50" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x80"><bounds x="20" y="326" width="120" height="50" /></element>
+		<element ref="dot_purple"><bounds x="36" y="340" width="22" height="22" /></element>
+		<element ref="t_shift"><bounds x="26" y="380" width="120" height="22" /></element>
+		<element ref="t_menu"><bounds x="156" y="300" width="120" height="22" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x02"><bounds x="150" y="326" width="120" height="50" /></element>
+		<element ref="t_reset"><bounds x="156" y="380" width="120" height="22" /></element>
+		<element ref="t_item"><bounds x="286" y="300" width="120" height="22" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x04"><bounds x="280" y="326" width="120" height="50" /></element>
+		<element ref="t_cont"><bounds x="286" y="380" width="120" height="22" /></element>
+		<element ref="t_plus"><bounds x="416" y="300" width="120" height="22" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x01"><bounds x="410" y="326" width="120" height="50" /></element>
+		<element ref="t_minus"><bounds x="416" y="380" width="120" height="22" /></element>
+	</group>
+
+	<view name="Paper and Control Panel">
+		<element ref="rect"><bounds x="0" y="0" width="1220" height="877" /><color red="0.25" green="0.25" blue="0.25" /></element>
+		<screen tag="paper"><bounds x="0" y="0" width="620" height="877" /></screen>
+		<group ref="panel"><bounds x="650" y="447" width="560" height="430" /></group>
+	</view>
+
+	<view name="Control Panel">
+		<group ref="panel"><bounds x="0" y="0" width="560" height="430" /></group>
+	</view>
+</mamelayout>

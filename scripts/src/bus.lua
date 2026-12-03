@@ -1833,6 +1833,8 @@ if BUSES["CENTRONICS"] then
 		MAME_DIR .. "src/devices/bus/centronics/hp_dj550c.h",
 		MAME_DIR .. "src/devices/bus/centronics/hp_lj3p.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/hp_lj3p.h",
+		MAME_DIR .. "src/devices/bus/centronics/hp_lj4.cpp",
+		MAME_DIR .. "src/devices/bus/centronics/hp_lj4.h",
 		MAME_DIR .. "src/devices/bus/centronics/hp_lj4l.cpp",
 		MAME_DIR .. "src/devices/bus/centronics/hp_lj4l.h",
 		MAME_DIR .. "src/devices/bus/centronics/epson_fx80.cpp",

@@ -21475,6 +21475,11 @@ jorn720
 @source:hp/laserjet3p.cpp
 laserjet3p
 
+@source:hp/laserjet4p.cpp
+laserjet4
+laserjet4mp
+laserjet4p
+
 @source:huangyeh/hy-268a.cpp
 xycs
 
