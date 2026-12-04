@@ -46,6 +46,8 @@
 #include "emu.h"
 #include "pc10iii_v.h"
 
+#include <numbers>
+
 #define LOG_REGS (1U << 1)
 
 //#define VERBOSE (LOG_GENERAL | LOG_REGS)
@@ -145,8 +147,8 @@ void pc10iii_video_device::device_start()
 	m_signal.resize(2048 * 4 + 16);
 	for (unsigned k = 0; k < 8; k++)
 	{
-		m_carrier_cos[k] = cosf(2.0f * float(M_PI) * k / 8.0f);
-		m_carrier_sin[k] = sinf(2.0f * float(M_PI) * k / 8.0f);
+		m_carrier_cos[k] = cosf(2.0f * std::numbers::pi_v<float> * k / 8.0f);
+		m_carrier_sin[k] = sinf(2.0f * std::numbers::pi_v<float> * k / 8.0f);
 	}
 
 	m_vram = std::make_unique<u8[]>(0x10000);
@@ -453,7 +455,7 @@ void pc10iii_video_device::composite_row(u32 *pixel, unsigned width, unsigned ti
 	// chroma square waves for RGB 0-7, eight samples per color carrier cycle
 	static constexpr u8 chroma[8] = { 0x00, 0x0f, 0x78, 0x3c, 0xc3, 0x87, 0xf0, 0xff };
 	static constexpr float level[4] = { 0.0f, 0.71f, 0.28f, 1.0f }; // chroma off/on, intensity off/on
-	static constexpr float HUE = 112.5f * float(M_PI) / 180.0f;     // turns blue onto the U axis
+	static constexpr float HUE = 112.5f * std::numbers::pi_v<float> / 180.0f;     // turns blue onto the U axis
 	static constexpr float SATURATION = 0.8f;
 
 	unsigned const samples = std::min<unsigned>(width * ticks * 2, m_signal.size() - 8);
