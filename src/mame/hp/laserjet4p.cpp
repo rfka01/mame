@@ -19,8 +19,10 @@
     end of each job and its error messages); with a file the answers go
     into the same file and overwrite the data still to come, so send
     PostScript through a socket.
-    The paper in the upper cassette (A4, Letter, Legal, Executive) and on
-    the 4 Plus a RAM SIMM are set in the machine configuration.
+    The paper in the upper cassette (A4, Letter, Legal, Executive) is set
+    in the machine configuration; the SIMMs of the 4 Plus and 4M Plus
+    (RAM, PostScript, font SIMMs) are slot options, e.g.
+    -printer:simm1 ram8m.
     On a computer's Centronics or RS-232 port the printers are the
     options hplj4, hplj4p and hplj4mp.
     The 4M Plus is the 4 Plus with the PostScript SIMM and 6 MB.

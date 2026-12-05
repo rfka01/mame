@@ -50,26 +50,6 @@ Main components are....
 - Front-facing card edge slot for user-swappable font cartridges
 
 
-HP Postscript SIMM for LaserJet 4 / 4 Plus, Hewlett Packard, 1993
-Hardware Info By Guru
----------------------
-
-HP Product#: C3129
-PCB#: C3129-80001 REV A
-Sticker: C3129-60001 A-3406
-
-Adding this Postscript Level 2 SIMM to a HP LaserJet 4 Plus makes it a LaserJet 4M Plus.
-
-Main components are....
-- 4x 4Mbit SOP40 mask ROM
-  Note ROMs are interleaved in WORD-WIDE mode u2+u3+u4+u5 then swap bytes 1<>2, 5<>6 across the entire
-  image. Other bytes 0,3,4,7 remain as-is.
-- 74F821 SOP24 10-Bit D-Type Flip-Flop. Compatible with AMD AM29821
-- 1x PAL16V8H PLCC20 PAL
-- 8x 74F257
-- 1x 74F00
-
-
 Additional notes
 ----------------
 
@@ -83,13 +63,18 @@ Additional notes
     Working: power-on test, 00 READY, menus and keys, the self test from
     the TEST MENU prints, print jobs on the parallel and the serial port;
     pages go to the "printout" device.  A4, Letter, Legal or Executive
-    paper in the upper cassette (configuration).  4 Plus and 4M Plus: a
-    RAM SIMM of 4 or 8 MB in the first slot (configuration), PostScript
-    (Level 2, version 2013.111) on the 4M Plus with the PostScript SIMM in
-    the second slot.  PostScript was tested with the 43 examples from
-    https://github.com/ivansostarko/postscript-examples (by Ivan
-    Sostarko), printed one by one and as a single job; the pages match
-    Ghostscript's output.  Not emulated: MIO, font SIMMs and cartridges, RAM
+    paper in the upper cassette (configuration).  4 Plus and 4M Plus: four
+    SIMM sockets as slot devices (bus/hp_simm: RAM SIMMs of 4 and 8 MB,
+    the C3129 PostScript SIMM, the 92286-X602 and -X702 Cyrillic font
+    SIMMs, in any socket); the 4M Plus comes with 4 MB in the first and
+    the PostScript SIMM in the second socket.  PostScript (Level 2,
+    version 2013.111) needs a RAM SIMM.  PostScript was tested with the
+    43 examples from https://github.com/ivansostarko/postscript-examples
+    (by Ivan Sostarko), printed one by one and as a single job; the pages
+    match Ghostscript's output.  The font SIMMs print Cyrillic text in
+    Line Printer, CG Times and Univers (symbol set 10N); Courier 10N
+    selects the internal Courier and prints no Cyrillic characters (not
+    verified on a real printer).  Not emulated: MIO, font cartridges, RAM
     SIMMs of 1 and 2 MB, SIMMs in the LaserJet 4, the lower cassette, the
     MP tray, envelopes, the IEEE 1284 modes of the parallel port.
     The EEPROM dumps hold the settings of the printers they come from:
@@ -209,22 +194,6 @@ ROM_START( hp_lj4p )
 	ROM_LOAD( "93c56.u370", 0x000, 0x100, CRC(3d140dd3) SHA1(93c34f8c4010a86744258f3abe3dadd7f4f64f03) )
 ROM_END
 
-ROM_START( hp_lj4mp )
-	ROM_REGION32_LE( 0x400000, "maincpu", 0 )
-	ROM_LOAD32_WORD( "1818-5813.u260", 0x000000, 0x200000, CRC(e4659172) SHA1(c0f01adae6642406729a9e23d686a7ceb63176ee) )
-	ROM_LOAD32_WORD( "1818-5812.u260", 0x000002, 0x200000, CRC(0525b900) SHA1(dda826a399b2b6165a4551dd6beee24fdc46bde8) )
-
-	ROM_REGION16_LE( 0x100, "eeprom", 0 )
-	ROM_LOAD( "93c56.u370", 0x000, 0x100, CRC(3d140dd3) SHA1(93c34f8c4010a86744258f3abe3dadd7f4f64f03) )
-
-	// PostScript SIMM C3129-60001: four word wide mask ROMs, put together in device_start
-	ROM_REGION16_LE( 0x200000, "ps", 0 )
-	ROM_LOAD( "1818-5743.u2", 0x000000, 0x080000, CRC(5e195751) SHA1(aee583e89b47960d305614e1eb3319db0aaec70b) )
-	ROM_LOAD( "1818-5741.u3", 0x080000, 0x080000, CRC(aacafeac) SHA1(8e4aa32c17a22929b4cec8d6818fd1be720187a5) )
-	ROM_LOAD( "1818-5742.u4", 0x100000, 0x080000, CRC(2ef3a3f0) SHA1(07e3b2f15ff498f022f9b5ca2146a28fe6f347d7) )
-	ROM_LOAD( "1818-5740.u5", 0x180000, 0x080000, CRC(6f50dd63) SHA1(056b6980e34b680e96ac8adda9a70b122cbe89b4) )
-ROM_END
-
 ROM_START( hp_lj4 )
 	ROM_REGION32_LE( 0x400000, "maincpu", 0 )
 	ROM_LOAD32_WORD( "1818-5428.u250", 0x000000, 0x200000, CRC(831520c3) SHA1(0ba8c9c2faa0fab0f983a10b524e58f69cdc5f1c) )
@@ -257,29 +226,6 @@ static INPUT_PORTS_START( hp_lj4 )
 	PORT_CONFSETTING(    0x03, "Executive" )
 INPUT_PORTS_END
 
-static INPUT_PORTS_START( hp_lj4p )
-	PORT_INCLUDE( hp_lj4 )
-
-	// a RAM SIMM in the first slot (banks 4 and 5); read at reset
-	PORT_START("SIMM")
-	PORT_CONFNAME( 0x03, 0x00, "RAM SIMM (slot 1)" )
-	PORT_CONFSETTING(    0x00, DEF_STR( None ) )
-	PORT_CONFSETTING(    0x01, "4 MB (6 MB total)" )
-	PORT_CONFSETTING(    0x02, "8 MB (10 MB total)" )
-INPUT_PORTS_END
-
-static INPUT_PORTS_START( hp_lj4mp )
-	PORT_INCLUDE( hp_lj4p )
-
-	// the 4M Plus comes with 6 MB
-	PORT_MODIFY("SIMM")
-	PORT_CONFNAME( 0x03, 0x01, "RAM SIMM (slot 1)" )
-	PORT_CONFSETTING(    0x00, DEF_STR( None ) )
-	PORT_CONFSETTING(    0x01, "4 MB (6 MB total)" )
-	PORT_CONFSETTING(    0x02, "8 MB (10 MB total)" )
-INPUT_PORTS_END
-
-
 
 } // anonymous namespace
 
@@ -293,6 +239,7 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	device_t(mconfig, type, tag, owner, clock),
 	device_serial_interface(mconfig, *this),
 	m_maincpu(*this, "maincpu"),
+	m_sockets(*this, "simm%u", 1U),
 	m_eeprom(*this, "eeprom"),
 	m_keys(*this, "KEYS"),
 	m_paper(*this, "PAPER"),
@@ -306,8 +253,6 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	m_select_cb(*this),
 	m_txd_cb(*this),
 	m_dtr_cb(*this),
-	m_simm(*this, "SIMM"),
-	m_ps(*this, "ps"),
 	m_lj4(lj4)
 {
 }
@@ -337,24 +282,9 @@ const tiny_rom_entry *hp_lj4p_device::device_rom_region() const
 	return ROM_NAME(hp_lj4p);
 }
 
-const tiny_rom_entry *hp_lj4mp_device::device_rom_region() const
-{
-	return ROM_NAME(hp_lj4mp);
-}
-
 ioport_constructor hp_lj4_device::device_input_ports() const
 {
 	return INPUT_PORTS_NAME(hp_lj4);
-}
-
-ioport_constructor hp_lj4p_device::device_input_ports() const
-{
-	return INPUT_PORTS_NAME(hp_lj4p);
-}
-
-ioport_constructor hp_lj4mp_device::device_input_ports() const
-{
-	return INPUT_PORTS_NAME(hp_lj4mp);
 }
 
 void hp_lj4_device::device_start()
@@ -441,30 +371,10 @@ void hp_lj4_device::device_start()
 	save_item(NAME(m_irq_vector));
 	save_item(NAME(m_timer_ctrl));
 
-	// SIMMs: RAM in slot 1 (up to 8 MB), the PostScript ROM in slot 2
+	// SIMM banks: mapped by the firmware through the bank registers
 	std::fill(std::begin(m_simm_bank), std::end(m_simm_bank), 0x00ff0000);
 	std::fill(std::begin(m_simm_mapped), std::end(m_simm_mapped), 0);
-	m_simm_ram_size = 0;
-	if (!m_lj4)
-	{
-		m_simm_ram = make_unique_clear<u32 []>(SIMM_RAM_MAX / 4);
-		save_pointer(NAME(m_simm_ram), SIMM_RAM_MAX / 4);
-	}
-	if (m_ps)
-	{
-		// the four ROMs are word wide; a 64 bit group holds u2 bytes 0 and 2, u4 1 and 3,
-		// u3 4 and 6, u5 5 and 7 (Guru: word interleaved u2-u5, bytes 1/2 and 5/6 swapped)
-		u16 const *const src = &m_ps->as_u16();
-		m_ps_rom = std::make_unique<u32 []>(0x200000 / 4);
-		for (offs_t i = 0; i < 0x40000; i++)
-		{
-			u16 const u2 = src[0x00000 + i], u3 = src[0x40000 + i], u4 = src[0x80000 + i], u5 = src[0xc0000 + i];
-			m_ps_rom[i * 2 + 0] = (u2 & 0xff) | ((u4 & 0xff) << 8) | ((u2 & 0xff00) << 8) | (u32(u4 & 0xff00) << 16);
-			m_ps_rom[i * 2 + 1] = (u3 & 0xff) | ((u5 & 0xff) << 8) | ((u3 & 0xff00) << 8) | (u32(u5 & 0xff00) << 16);
-		}
-	}
 	save_item(NAME(m_simm_bank));
-	save_item(NAME(m_simm_ram_size));
 }
 
 void hp_lj4_device::device_post_load()
@@ -1014,11 +924,6 @@ void hp_lj4_device::device_reset()
 	ser_config();
 	m_txd_cb(1);
 	m_dtr_cb(1);
-	if (m_simm)
-	{
-		static u32 const sizes[4] = { 0, 0x400000, 0x800000, 0 };
-		m_simm_ram_size = sizes[m_simm->read() & 3];
-	}
 	for (int slot = 0; slot < 8; slot++)
 	{
 		m_simm_bank[slot] = 0x00ff0000;
@@ -1049,21 +954,13 @@ void hp_lj4_device::device_reset()
 // set for ROM, low byte further timing.  RAM SIMMs of 1 and 2 MB are not
 // emulated (the firmware maps them with bit 24 set, not understood).
 //
-// The PostScript SIMM's identification is not known; the one used here
-// (c, 0, 1, f, 0, 0, 0: ROM, 2 MB, 70 ns) is accepted by the firmware
-// (placeholder).  The PostScript code is linked for 0ee00000, where the
-// firmware maps it.
+// The SIMMs are slot devices (bus/hp_simm): RAM of 4 and 8 MB, the
+// PostScript SIMM, font SIMMs.  Slots 4 and 5 are the banks of the first socket,
+// 6 and 7 of the second and so on.
 
 u8 hp_lj4_device::simm_pd(int slot, int n) const
 {
-	if ((slot == 0) && m_simm_ram_size)
-		return !n ? ((m_simm_ram_size == 0x800000) ? 0x3 : 0x0) : 0xf;
-	if ((slot == 2) && m_ps_rom)
-	{
-		static u8 const id[7] = { 0xc, 0x0, 0x1, 0xf, 0x0, 0x0, 0x0 };
-		return (n < 7) ? id[n] : 0xf;
-	}
-	return 0xf;
+	return m_sockets[slot >> 1] ? m_sockets[slot >> 1]->pd(slot & 1, n) : 0xf;
 }
 
 void hp_lj4_device::simm_map(int slot)
@@ -1079,16 +976,22 @@ void hp_lj4_device::simm_map(int slot)
 	offs_t const base = ((data >> 8) & 0xff) << 20;
 	if (!base)
 		return;
-	if ((slot < 2) && (u32(slot) * 0x400000 < m_simm_ram_size) && (((data >> 16) & 0xff) != 0xff))
+	hp_simm_slot_device *const socket = m_sockets[slot >> 1].target();
+	int const bank = slot & 1;
+	u32 *const mem = socket ? socket->bank_base(bank) : nullptr;
+	u32 const size = socket ? socket->bank_size(bank) : 0;
+	if (!mem || !size)
+		return;
+	if (!socket->rom() && (((data >> 16) & 0xff) != 0xff))
 	{
-		m_simm_mapsize[slot] = 0x400000;
-		space.install_ram(base, base + 0x3fffff, 0, i960_cpu_device::BURST, &m_simm_ram[slot * 0x100000]);
+		m_simm_mapsize[slot] = size;
+		space.install_ram(base, base + size - 1, 0, i960_cpu_device::BURST, mem);
 		m_simm_mapped[slot] = base;
 	}
-	else if ((slot == 2) && m_ps_rom && BIT(data, 27))
+	else if (socket->rom() && BIT(data, 27))
 	{
-		m_simm_mapsize[slot] = 0x200000;
-		space.install_rom(base, base + 0x1fffff, 0, i960_cpu_device::BURST, m_ps_rom.get());
+		m_simm_mapsize[slot] = size;
+		space.install_rom(base, base + size - 1, 0, i960_cpu_device::BURST, mem);
 		m_simm_mapped[slot] = base;
 	}
 	if (m_simm_mapped[slot])
@@ -1362,4 +1265,17 @@ void hp_lj4p_device::device_add_mconfig(machine_config &config)
 	m_maincpu->set_addrmap(AS_PROGRAM, &hp_lj4p_device::mem_map);
 	common_config(config);
 	config.set_default_layout(layout_hplj4p);
+
+	// four 72 pin SIMM sockets
+	for (auto &socket : m_sockets)
+		HP_SIMM_SLOT(config, socket, hp_lj4p_simms, nullptr);
+}
+
+void hp_lj4mp_device::device_add_mconfig(machine_config &config)
+{
+	hp_lj4p_device::device_add_mconfig(config);
+
+	// the 4M Plus comes with a 4 MB RAM SIMM (6 MB) and the PostScript SIMM
+	m_sockets[0]->set_default_option("ram4m");
+	m_sockets[1]->set_default_option("c3129");
 }

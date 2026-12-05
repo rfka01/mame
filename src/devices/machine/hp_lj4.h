@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "bus/hp_simm/simm.h"
 #include "cpu/i960/i960.h"
 #include "imagedev/pdfprinter.h"
 #include "machine/eepromser.h"
@@ -74,6 +75,7 @@ protected:
 	void mem_map(address_map &map) ATTR_COLD;
 
 	required_device<i960_cpu_device> m_maincpu;
+	optional_device_array<hp_simm_slot_device, 4> m_sockets;   // 4 Plus; the LaserJet 4's not emulated
 
 private:
 	// the page buffer at 600 dpi, large enough for Legal (8.5 by 14 inch)
@@ -97,7 +99,6 @@ private:
 
 	struct band { u32 lines, words, src; bool blank; };
 
-	static constexpr u32 SIMM_RAM_MAX = 0x800000;
 	static constexpr unsigned SIMM_PD_SHIFT[8] = { 12, 12, 8, 8, 28, 28, 24, 24 };
 
 	required_device<eeprom_serial_93cxx_device> m_eeprom;
@@ -115,8 +116,6 @@ private:
 	devcb_write_line m_txd_cb;
 	devcb_write_line m_dtr_cb;
 
-	optional_ioport m_simm;
-	optional_memory_region m_ps;
 
 	bool const m_lj4;   // LaserJet 4: 1TX6 custom chip, some bits elsewhere
 
@@ -182,9 +181,6 @@ private:
 	u32 m_simm_bank[8];         // bank registers 30400000-30b00000
 	offs_t m_simm_mapped[8];    // where a bank is mapped, 0 if not
 	u32 m_simm_mapsize[8];
-	u32 m_simm_ram_size;        // RAM SIMM in slots 4/5
-	std::unique_ptr<u32 []> m_simm_ram;
-	std::unique_ptr<u32 []> m_ps_rom;   // PostScript SIMM in slot 6
 
 	TIMER_CALLBACK_MEMBER(panel_done);
 	TIMER_CALLBACK_MEMBER(tick);
@@ -232,7 +228,6 @@ protected:
 
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
-	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 };
 
 
@@ -243,8 +238,7 @@ public:
 	hp_lj4mp_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
 
 protected:
-	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
-	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
+	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 };
 
 
