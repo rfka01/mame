@@ -1056,13 +1056,17 @@ uint16_t upd7220_device::get_pattern(uint8_t cycle)
 
 void upd7220_device::next_pixel(int direction)
 {
+	// GD also halves the pixel drawing pitch in graphics mode, but not word transfers.
+	const uint16_t pitch = (m_mode & UPD7220_MODE_DISPLAY_MASK) == UPD7220_MODE_DISPLAY_GRAPHICS
+		? m_pitch >> m_figs.m_gd : get_pitch();
+
 	switch(direction & 7)
 	{
 	case 0:
-		m_ead += get_pitch();
+		m_ead += pitch;
 		break;
 	case 1:
-		m_ead += get_pitch();
+		m_ead += pitch;
 		if (m_mask & 0x8000)
 		{
 			m_ead += 1;
@@ -1077,7 +1081,7 @@ void upd7220_device::next_pixel(int direction)
 		m_mask = rotate_left(m_mask);
 		break;
 	case 3:
-		m_ead -= get_pitch();
+		m_ead -= pitch;
 		if (m_mask & 0x8000)
 		{
 			m_ead += 1;
@@ -1085,10 +1089,10 @@ void upd7220_device::next_pixel(int direction)
 		m_mask = rotate_left(m_mask);
 		break;
 	case 4:
-		m_ead -= get_pitch();
+		m_ead -= pitch;
 		break;
 	case 5:
-		m_ead -= get_pitch();
+		m_ead -= pitch;
 		if (m_mask & 0x1)
 		{
 			m_ead -= 1;
@@ -1103,7 +1107,7 @@ void upd7220_device::next_pixel(int direction)
 		m_mask = rotate_right(m_mask);
 		break;
 	case 7:
-		m_ead += get_pitch();
+		m_ead += pitch;
 		if (m_mask & 0x1)
 		{
 			m_ead -= 1;
@@ -1485,7 +1489,7 @@ void upd7220_device::process_fifo()
 
 		case 4:
 			m_figs.m_dc = (m_pr[2]) | ((m_pr[3] & 0x3f) << 8);
-			m_figs.m_gd = (m_pr[3] & 0x40) && ((m_mode & UPD7220_MODE_DISPLAY_MASK) == UPD7220_MODE_DISPLAY_MIXED);
+			m_figs.m_gd = BIT(m_pr[3], 6);
 			LOGCMD("- DC=%04x\n", m_figs.m_dc);
 			LOGCMD("- GD=%02x\n", m_figs.m_gd);
 			break;
