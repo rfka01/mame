@@ -148,6 +148,9 @@ bitmap_printer_device::bitmap_printer_device(const machine_config &mconfig, devi
 	m_vdpi(0),
 	m_clear_pos(0),
 	m_newpage_flag(0),
+	m_prev_pending(false),
+	m_prev_rows(0),
+	m_pf_row_base(0),
 	m_continuous_feed(false),
 	m_feed_hi(0),
 	m_feed_lo(0),
@@ -407,6 +410,18 @@ void bitmap_printer_device::device_start()
 	m_page_bitmap.allocate(m_paper_width, m_paper_height);
 	m_page_bitmap.fill(paper_color);  // Start with a white piece of paper
 
+	if (!m_continuous_feed)
+	{
+		// fanfold paper: an inch of paper below the perforation for the needles below the
+		// print line, and the page above it until the paper has moved on
+		m_spill.allocate(m_paper_width, std::max(1, int(m_vdpi)));
+		m_spill.fill(paper_color);
+		m_prev_page.allocate(m_paper_width, m_paper_height);
+		m_prev_page.fill(paper_color);
+		save_item(NAME(m_spill));
+		save_item(NAME(m_prev_page));
+	}
+
 	// file the page in progress when the PDF is closed (unmounted or exit)
 	m_pdf->set_flush_handler([this] () { flush_to_pdf(); });
 
@@ -442,6 +457,9 @@ void bitmap_printer_device::device_start()
 	save_item(NAME(m_vdpi));
 	save_item(NAME(m_clear_pos));
 	save_item(NAME(m_newpage_flag));
+	save_item(NAME(m_prev_pending));
+	save_item(NAME(m_prev_rows));
+	save_item(NAME(m_pf_row_base));
 	save_item(NAME(m_continuous_feed));
 	save_item(NAME(m_feed_hi));
 	save_item(NAME(m_feed_lo));
@@ -456,6 +474,8 @@ void bitmap_printer_device::device_stop()
 	{
 		// without a PDF, a page that was started is saved as a PNG snapshot on exit
 		// (with a PDF the page is filed when the image is unloaded)
+		if (!m_pdf->exists())
+			file_prev_page();
 		if (!m_pdf->exists() && sheet_in())
 		{
 			clear_to_pos(page_rows() - 1);  // the rest of the previous page shown below the head
@@ -477,6 +497,7 @@ void bitmap_printer_device::device_stop()
 void bitmap_printer_device::device_reset_after_children()
 {
 	m_ypos = sheet_start_row();
+	m_pf_row_base = 0;
 
 	if (m_continuous_feed)
 		reset_feed_marks();
@@ -1045,6 +1066,25 @@ void bitmap_printer_device::draw_inch_marks(bitmap_rgb32& bitmap)
 
 void bitmap_printer_device::draw_pixel(int x, int y, int pixelval)
 {
+	if (!m_continuous_feed && !single_sheet() && (x >= 0) && (x < m_paper_width))
+	{
+		// fanfold paper: the needles below the perforation print on the next page, those
+		// above the top of the page (paper fed back) on the page before
+		if ((y >= page_rows()) && (y < page_rows() + m_spill.height()))
+		{
+			m_spill.pix(y - page_rows(), x) = pixelval;
+			m_page_dirty = 1;
+			return;
+		}
+		if ((y < 0) && m_prev_pending && (y + m_prev_rows >= 0))
+		{
+			m_prev_page.pix(y + m_prev_rows, x) = pixelval;
+			if ((y + page_rows() >= m_clear_pos) && (y + page_rows() >= 0))
+				m_page_bitmap.pix(y + page_rows(), x) = pixelval;   // its end is still in view above the new page
+			touch();
+			return;
+		}
+	}
 	if (m_continuous_feed) y = wrap_row(y);
 	else if (y >= m_page_bitmap.height()) y = m_page_bitmap.height() - 1;
 	else if (y < 0) return;   // below the print line: no paper there yet   // below the print line: no paper there yet
@@ -1058,6 +1098,13 @@ void bitmap_printer_device::draw_pixel(int x, int y, int pixelval)
 
 int bitmap_printer_device::get_pixel(int x, int y)
 {
+	if (!m_continuous_feed && !single_sheet() && (x >= 0) && (x < m_paper_width))
+	{
+		if ((y >= page_rows()) && (y < page_rows() + m_spill.height()))
+			return m_spill.pix(y - page_rows(), x);
+		if ((y < 0) && m_prev_pending && (y + m_prev_rows >= 0))
+			return m_prev_page.pix(y + m_prev_rows, x);
+	}
 	if (m_continuous_feed) y = wrap_row(y);
 	else if (y >= m_page_bitmap.height()) y = m_page_bitmap.height() - 1;
 	else if (y < 0) return paper_color;
@@ -1068,6 +1115,19 @@ int bitmap_printer_device::get_pixel(int x, int y)
 
 unsigned int& bitmap_printer_device::pix(int y, int x)    // reversed y x
 {
+	if (!m_continuous_feed && !single_sheet() && (x >= 0) && (x < m_paper_width))
+	{
+		if ((y >= page_rows()) && (y < page_rows() + m_spill.height()))
+		{
+			m_page_dirty = 1;
+			return m_spill.pix(y - page_rows(), x);
+		}
+		if ((y < 0) && m_prev_pending && (y + m_prev_rows >= 0))
+		{
+			touch();
+			return m_prev_page.pix(y + m_prev_rows, x);
+		}
+	}
 	if (m_continuous_feed) y = wrap_row(y);
 	else if (y >= m_page_bitmap.height()) y = m_page_bitmap.height() - 1;
 	else if (y < 0) y = 0;
@@ -1083,21 +1143,84 @@ unsigned int& bitmap_printer_device::pix(int y, int x)    // reversed y x
 
 void bitmap_printer_device::write_snapshot_to_file()
 {
+	write_sheet(m_page_bitmap);
+}
+
+void bitmap_printer_device::write_sheet(bitmap_rgb32 &bitmap)
+{
 	if (!m_paper_mask)
 	{
-		write_bitmap_to_file(m_page_bitmap);
+		write_bitmap_to_file(bitmap);
 		return;
 	}
 
 	// only the sheet is filed, not the whole width and length of the mechanism
 	bitmap_rgb32 sheet(m_sheet_right - m_sheet_left, m_sheet_height);
 	for (int y = 0; y < m_sheet_height; y++)
-		std::copy_n(&m_page_bitmap.pix(y, m_sheet_left), sheet.width(), &sheet.pix(y, 0));
+		std::copy_n(&bitmap.pix(y, m_sheet_left), sheet.width(), &sheet.pix(y, 0));
 	write_bitmap_to_file(sheet);
+}
+
+void bitmap_printer_device::file_prev_page()
+{
+	// the fanfold page above the perforation, kept while the paper could still come back
+	if (m_prev_pending)
+	{
+		m_prev_pending = false;
+		write_sheet(m_prev_page);
+	}
+}
+
+bool bitmap_printer_device::fanfold_break()
+{
+	int const rows = page_rows();
+
+	// the page above stays open while the paper may come back to it (reverse feed,
+	// tear-off position); it is filed once the paper has moved two inches on
+	if (m_prev_pending && (m_ypos > int(2 * m_vdpi)))
+		file_prev_page();
+
+	if (m_ypos < rows)
+	{
+		clear_to_pos(m_ypos + m_distfrombottom);
+		return false;
+	}
+
+	// the perforation has passed the print line: the paper goes on, the rows fed past it
+	// are the top of the next page (a form feed or line feeds over the perforation lose
+	// nothing, and the page breaks stay where the printer's top of form puts them)
+	file_prev_page();
+	clear_to_pos(rows - 1, rgb_t::white());
+	std::copy_n(&m_page_bitmap.pix(0, 0), size_t(m_page_bitmap.rowpixels()) * m_page_bitmap.height(), &m_prev_page.pix(0, 0));
+	m_prev_pending = true;
+	m_prev_rows = rows;
+
+	apply_paper();
+	if (page_rows() != rows)
+		m_page_bitmap.fill(paper_color);
+
+	// clear page down to visible area, starting from the top of page; the end of the
+	// page before stays below it, shown above the new page
+	m_clear_pos = 0;
+	clear_to_pos(page_rows() - 1 - m_screen_height);
+
+	// the needles below the perforation printed on the new page
+	int const n = std::min(m_spill.height(), page_rows() - 1 - m_screen_height);
+	for (int y = 0; y < n; y++)
+		std::copy_n(&m_spill.pix(y, 0), m_paper_width, &m_page_bitmap.pix(y, 0));
+	m_spill.fill(paper_color);
+
+	m_ypos -= rows;
+	m_pf_row_base += rows;
+	clear_to_pos(m_ypos + m_distfrombottom);
+	touch();
+	return true;
 }
 
 void bitmap_printer_device::flush_to_pdf()
 {
+	if (!m_continuous_feed)
+		file_prev_page();
 	if (m_continuous_feed)
 	{
 		finish_roll();
@@ -1241,6 +1364,10 @@ bool bitmap_printer_device::check_new_page()
 		return retval;
 	}
 
+	// fanfold paper runs on over its perforations
+	if (!single_sheet())
+		return fanfold_break();
+
 	// idea here is that you update the position, then check the page, this will do the saving of the page
 	// if this routine returns true, means there's a new page and you should clear the yposition
 	if (m_newpage_flag == 1)
@@ -1248,6 +1375,7 @@ bool bitmap_printer_device::check_new_page()
 		// if you change m_ypos you have to change the stepper abs position too
 		m_ypos = sheet_start_row();  // lock to the top of page until we seek horizontally
 		m_pf_stepper->set_absolute_position(m_ypos / m_pf_stepper_ratio0 * m_pf_stepper_ratio1);
+		m_pf_row_base = 0;
 	}
 
 	// If we are at the bottom of the page we will
@@ -1287,6 +1415,7 @@ bool bitmap_printer_device::check_new_page()
 		// comes in like one loaded by the printer, the rest of the paper feed is lost
 		m_ypos = sheet_start_row();
 		m_pf_stepper->set_absolute_position(m_ypos / m_pf_stepper_ratio0 * m_pf_stepper_ratio1);
+		m_pf_row_base = 0;
 		retval = true;
 	}
 	else
@@ -1327,7 +1456,7 @@ void bitmap_printer_device::update_cr_stepper(int pattern)
 void bitmap_printer_device::update_pf_stepper(int pattern)
 {
 	update_stepper_delta(m_pf_stepper, pattern);
-	m_ypos = m_pf_stepper->get_absolute_position() * m_pf_stepper_ratio0 / m_pf_stepper_ratio1;
+	m_ypos = m_pf_stepper->get_absolute_position() * m_pf_stepper_ratio0 / m_pf_stepper_ratio1 - m_pf_row_base;
 	check_new_page();
 }
 

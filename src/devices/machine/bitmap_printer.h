@@ -212,7 +212,14 @@ private:
 	int m_hdpi;
 	int m_vdpi;
 	int m_clear_pos;
-	int m_newpage_flag;  // used to keep printhead at the top of page until actual printing
+	int m_newpage_flag;  // single sheets: keeps the printhead at the top of the page until actual printing
+
+	// fanfold paper: the paper beyond the perforation and the page before it
+	bitmap_rgb32 m_spill;        // ink below the perforation, goes to the top of the next page
+	bitmap_rgb32 m_prev_page;    // the page above the perforation, filed once the paper has moved on
+	bool m_prev_pending;
+	int m_prev_rows;
+	int m_pf_row_base;           // rows of the pages fed past, for update_pf_stepper
 	bool m_continuous_feed;
 	int m_feed_hi;  // continuous feed: roll coordinates of the paper already
 	int m_feed_lo;  // visited, never more than a paper length apart
@@ -264,6 +271,9 @@ private:
 	void load_sheet();
 
 	void apply_paper();
+	void write_sheet(bitmap_rgb32 &bitmap);
+	void file_prev_page();
+	bool fanfold_break();
 	int page_rows() const { return m_paper_mask ? m_sheet_height : m_page_bitmap.height(); }
 	void render_paper(bitmap_rgb32 &dst, int page_row0, int col0, bool screen);
 	void paper_canvas(printer_page_canvas &page);
