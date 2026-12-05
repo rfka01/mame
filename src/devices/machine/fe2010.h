@@ -27,6 +27,9 @@ public:
 	// current CPU clock as selected by the configuration register
 	uint32_t cpu_clock() const;
 
+	// 8087 INT output, an NMI when enabled by configuration bit 1 and the NMI mask (A0h)
+	void npu_int_w(int state);
+
 protected:
 	fe2010_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, bool turbo);
 
@@ -67,6 +70,7 @@ private:
 	u8 m_switches;
 	u8 m_portb;
 	bool m_iochck;
+	bool m_npu_int;
 };
 
 

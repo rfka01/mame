@@ -308,6 +308,10 @@ protected:
 	uint32_t m_prefix_seg;   /* the latest prefix segment */
 	bool m_seg_prefix;      /* prefix segment indicator */
 	bool m_seg_prefix_next; /* prefix segment for next instruction */
+	bool m_rep_suspended;   /* repeated string instruction stopped before it was done */
+	uint16_t m_rep_last_prefix; /* offset of its last prefix */
+	bool m_rep_refetch;     /* the stopped instruction is read again, the real CPU doesn't fetch it again */
+	uint32_t m_rep_refetch_end; /* linear address after its opcode */
 
 	uint32_t m_ea;
 	uint16_t m_eo;
@@ -381,6 +385,7 @@ protected:
 	void biu_sync();
 	void biu_bus(int bytes);
 	void biu_io(int bytes);
+	void biu_write(uint32_t addr);
 
 	int m_biu_queue_size;   // queue length in bytes, 0 if not modelled
 	int m_biu_queue;        // bytes in the queue
@@ -388,6 +393,9 @@ protected:
 	int m_biu_icount;       // m_icount value up to which the BIU has been accounted for
 	int m_biu_offset;       // m_biu_icount - m_icount carried between execute_run slices
 	uint32_t m_biu_next;    // linear address of the next sequential opcode fetch
+	uint32_t m_biu_stale_addr[6]; // queued bytes overwritten by the EU after they were fetched
+	uint8_t m_biu_stale_data[6];
+	int m_biu_stale;
 	int m_io_wait_states;   // wait states per I/O bus cycle
 
 	static constexpr int BIU_FLUSH_DELAY = 11; // clocks into a branch before the queue is refilled

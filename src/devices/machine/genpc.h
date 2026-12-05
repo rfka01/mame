@@ -94,6 +94,8 @@ protected:
 	uint8_t m_pit_out1;
 	uint8_t m_pit_out2;
 
+	bool nmi_enabled() const { return m_nmi_enabled; }
+
 	uint8_t m_ppi_portc_switch_high;
 	uint8_t m_ppi_keyboard_clear;
 	uint8_t m_ppi_keyb_clock;

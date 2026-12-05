@@ -143,6 +143,7 @@ i8086_cpu_device::i8086_cpu_device(const machine_config &mconfig, device_type ty
 	, m_biu_icount(0)
 	, m_biu_offset(0)
 	, m_biu_next(0)
+	, m_biu_stale(0)
 	, m_io_wait_states(0)
 	, m_program_config("program", ENDIANNESS_LITTLE, data_bus_size, 20, 0)
 	, m_opcodes_config("opcodes", ENDIANNESS_LITTLE, data_bus_size, 20, 0)
@@ -196,8 +197,9 @@ device_memory_interface::space_config_vector i8086_cpu_device::memory_space_conf
       and wait for a prefetch bus cycle in progress to complete; I/O bus
       cycles are stretched by the wait states set by the board
     - every 16-bit transfer costs 4 extra clocks on the 8-bit bus
-    The queue contents are not kept, so self-modifying code still sees the
-    new bytes immediately.
+    - the queue holds the bytes as they were when they were fetched: the EU
+      overwriting a byte already in the queue doesn't change the instruction
+      that is executed (programs use this to measure the queue length)
 ***************************************************************************/
 
 void i8086_cpu_device::biu_sync()
@@ -252,6 +254,16 @@ uint8_t i8086_cpu_device::fetch()
 {
 	uint32_t const addr = update_pc();
 
+	if (m_rep_refetch)
+	{
+		// a repeated string instruction that was stopped at the end of a time slice is read
+		// again; the real CPU keeps it, its prefetch queue holds the bytes that follow
+		if (((addr + 1) & 0xfffff) == m_rep_refetch_end)
+			m_rep_refetch = false;
+		m_ip++;
+		return m_or8(addr);
+	}
+
 	if (m_biu_queue_size)
 	{
 		if (addr != m_biu_next)
@@ -261,6 +273,7 @@ uint8_t i8086_cpu_device::fetch()
 			// clocks of its documented timing are available for prefetching
 			m_biu_queue = 0;
 			m_biu_progress = 0;
+			m_biu_stale = 0;
 			if (m_biu_icount > m_icount)
 				m_biu_icount = std::max(m_icount, m_biu_icount - BIU_FLUSH_DELAY);
 			biu_sync();
@@ -270,6 +283,22 @@ uint8_t i8086_cpu_device::fetch()
 			biu_sync();
 		}
 		m_biu_next = (addr + 1) & 0xfffff;
+
+		// a byte overwritten after it was queued is executed with its old value
+		for (int i = 0; i < m_biu_stale; i++)
+		{
+			if (m_biu_stale_addr[i] == addr)
+			{
+				uint8_t const stale = m_biu_stale_data[i];
+				m_biu_stale--;
+				m_biu_stale_addr[i] = m_biu_stale_addr[m_biu_stale];
+				m_biu_stale_data[i] = m_biu_stale_data[m_biu_stale];
+				if (m_biu_queue)
+					m_biu_queue--;
+				m_ip++;
+				return stale;
+			}
+		}
 
 		if (m_biu_queue)
 		{
@@ -321,10 +350,30 @@ uint16_t i8086_cpu_device::read_word(uint32_t addr)
 	return sreg_to_space(m_easeg)->read_word_unaligned(addr);
 }
 
+void i8086_cpu_device::biu_write(uint32_t addr)
+{
+	// keep the old value of a byte that is already in the queue
+	addr &= 0xfffff;
+	if (((addr - m_biu_next) & 0xfffff) >= uint32_t(m_biu_queue))
+		return;
+	for (int i = 0; i < m_biu_stale; i++)
+		if (m_biu_stale_addr[i] == addr)
+			return;
+	if (m_biu_stale < int(std::size(m_biu_stale_addr)))
+	{
+		m_biu_stale_addr[m_biu_stale] = addr;
+		m_biu_stale_data[m_biu_stale] = m_or8(addr);
+		m_biu_stale++;
+	}
+}
+
 void i8086_cpu_device::write_byte(uint32_t addr, uint8_t data)
 {
 	if (m_biu_queue_size)
+	{
 		biu_bus(1);
+		biu_write(addr);
+	}
 	sreg_to_space(m_easeg)->write_byte(addr, data);
 }
 
@@ -334,6 +383,8 @@ void i8086_cpu_device::write_word(uint32_t addr, uint16_t data)
 	{
 		biu_bus(2);
 		m_icount -= 4;
+		biu_write(addr);
+		biu_write(addr + 1);
 	}
 	sreg_to_space(m_easeg)->write_word_unaligned(addr, data);
 }
@@ -396,8 +447,15 @@ void i8086_cpu_device::execute_run()
 			m_seg_prefix = false;
 
 			/* Dispatch IRQ */
-			if ( m_pending_irq && (m_no_interrupt == 0) )
+			if ( m_pending_irq && (m_no_interrupt == 0) && (m_IF || (m_pending_irq & NMI_IRQ)) )
 			{
+				// an interrupted repeated string instruction continues at its last prefix, the
+				// other prefixes are lost (a REP before a segment override, or the override before
+				// a REP); NEC V20/V30 and later Intel CPUs resume the whole instruction
+				if (m_rep_suspended)
+					m_ip = m_rep_last_prefix;
+				m_rep_refetch = false;
+
 				if ( m_pending_irq & NMI_IRQ )
 				{
 					interrupt(I8086_NMI_INT_VECTOR);
@@ -412,6 +470,8 @@ void i8086_cpu_device::execute_run()
 					m_halt = false;
 				}
 			}
+
+			m_rep_suspended = false;
 
 			if(m_halt)
 			{
@@ -569,6 +629,9 @@ void i8086_cpu_device::device_start()
 	save_item(NAME(m_biu_progress));
 	save_item(NAME(m_biu_offset));
 	save_item(NAME(m_biu_next));
+	save_item(NAME(m_biu_stale_addr));
+	save_item(NAME(m_biu_stale_data));
+	save_item(NAME(m_biu_stale));
 }
 
 i8086_common_cpu_device::i8086_common_cpu_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
@@ -707,6 +770,10 @@ void i8086_common_cpu_device::device_start()
 	save_item(NAME(m_ParityVal));
 	save_item(NAME(m_seg_prefix));
 	save_item(NAME(m_seg_prefix_next));
+	save_item(NAME(m_rep_suspended));
+	save_item(NAME(m_rep_last_prefix));
+	save_item(NAME(m_rep_refetch));
+	save_item(NAME(m_rep_refetch_end));
 	save_item(NAME(m_prefix_seg));
 	save_item(NAME(m_halt));
 
@@ -763,6 +830,10 @@ void i8086_common_cpu_device::device_reset()
 	m_prefix_seg = 0;
 	m_seg_prefix = false;
 	m_seg_prefix_next = false;
+	m_rep_suspended = false;
+	m_rep_last_prefix = 0;
+	m_rep_refetch = false;
+	m_rep_refetch_end = 0;
 	m_ea = 0;
 	m_eo = 0;
 	m_modrm = 0;
@@ -2435,7 +2506,13 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 				if(c && !invalid)
 				{
 					if(!(ZF && ((next & 6) == 6)))
+					{
+						m_rep_last_prefix = m_ip - 2;
+						m_rep_suspended = true;
+						m_rep_refetch = true;
+						m_rep_refetch_end = ((m_sregs[CS] << 4) + m_ip) & 0xfffff;
 						m_ip = m_prev_ip;
+					}
 				}
 			}
 			break;
@@ -2468,7 +2545,13 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 				if(c && !invalid)
 				{
 					if(!(!ZF && ((next & 6) == 6)))
+					{
+						m_rep_last_prefix = m_ip - 2;
+						m_rep_suspended = true;
+						m_rep_refetch = true;
+						m_rep_refetch_end = ((m_sregs[CS] << 4) + m_ip) & 0xfffff;
 						m_ip = m_prev_ip;
+					}
 				}
 			}
 			break;

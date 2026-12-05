@@ -42,6 +42,7 @@ Options: 8087 FPU
 #include "imagedev/floppy.h"
 #include "machine/busmouse.h"
 #include "machine/genpc.h"
+#include "machine/i8087.h"
 #include "machine/i8255.h"
 #include "machine/ins8250.h"
 #include "machine/msm6242.h"
@@ -97,9 +98,12 @@ public:
 		m_rtc(*this, "rtc"),
 		m_video(*this, "video"),
 		m_mouse_ppi(*this, "mouse:ppi"),
+		m_ndp(*this, "ndp"),
 		m_sw(*this, "SW"),
 		m_charrom(*this, "CHARROM"),
+		m_npu_cfg(*this, "NPU"),
 		m_config(0),
+		m_npu(false),
 		m_uart_irq(0)
 	{ }
 
@@ -126,10 +130,13 @@ private:
 	required_device<msm6242_device> m_rtc;
 	required_device<pc10iii_video_device> m_video;
 	required_device<i8255_device> m_mouse_ppi;
+	required_device<i8087_device> m_ndp;
 	required_ioport m_sw;
 	required_ioport m_charrom;
+	required_ioport m_npu_cfg;
 
 	u8 m_config;
+	bool m_npu;         // 8087 in its socket
 	int m_uart_irq;
 	memory_passthrough_handler m_taps;
 
@@ -209,6 +216,12 @@ static INPUT_PORTS_START(pc10iii)
 	PORT_CONFSETTING(    0x00, "318086-01 (USA only)" )
 	PORT_CONFSETTING(    0x01, "318086-02" )
 	PORT_CONFSETTING(    0x02, "318086-03" )
+
+	// the socket next to the CPU takes an 8087 (8087-1 for 9.54 MHz); the BIOS finds it by itself
+	PORT_START("NPU")
+	PORT_CONFNAME( 0x01, 0x00, "8087 math coprocessor")
+	PORT_CONFSETTING(    0x00, "Not installed" )
+	PORT_CONFSETTING(    0x01, "Installed" )
 INPUT_PORTS_END
 
 void compc_state::compc_map(address_map &map)
@@ -243,6 +256,7 @@ void pc10iii_state::machine_start()
 {
 	save_item(NAME(m_config));
 	save_item(NAME(m_uart_irq));
+	save_item(NAME(m_npu));
 }
 
 void pc10iii_state::machine_reset()
@@ -256,6 +270,11 @@ void pc10iii_state::machine_reset()
 	m_config = 0;
 	m_uart_irq = 0;
 	update_uart_irq();
+
+	// an empty socket leaves the ESC instructions without effect and the TEST input inactive
+	m_npu = BIT(m_npu_cfg->read(), 0);
+	if (!m_npu)
+		m_maincpu->set_input_line(INPUT_LINE_TEST, CLEAR_LINE);
 
 	// expansion cards install their handlers when they start or reset, so overlay the taps afterwards
 	install_taps();
@@ -460,10 +479,18 @@ static void pc10iii_xta(device_slot_interface &device)
 void pc10iii_state::pc10iii(machine_config &config)
 {
 	// FE2010A, 4.77 / 7.16 / 9.54 MHz
-	I8088(config, m_maincpu, XTAL(28'636'363)/6);
+	i8088_cpu_device &cpu(I8088(config, m_maincpu, XTAL(28'636'363)/6));
 	FE2010A(config, m_mb, XTAL(28'636'363));
 	fe2010_common(config);
 	m_maincpu->set_addrmap(AS_IO, &pc10iii_state::pc10iii_io);
+
+	// optional 8087 in the socket next to the CPU, its INT output goes to the FE2010A NMI logic
+	cpu.esc_opcode_handler().set([this] (u32 data) { if (m_npu) m_ndp->insn_w(data); });
+	cpu.esc_data_handler().set([this] (u32 data) { if (m_npu) m_ndp->addr_w(data); });
+	I8087(config, m_ndp, XTAL(28'636'363)/6);
+	m_ndp->set_space_88(m_maincpu, AS_PROGRAM);
+	m_ndp->irq().set([this] (int state) { if (m_npu) downcast<fe2010_device &>(*m_mb).npu_int_w(state); });
+	m_ndp->busy().set([this] (int state) { if (m_npu) m_maincpu->set_input_line(INPUT_LINE_TEST, state); });
 
 	downcast<fe2010_device &>(*m_mb).vid_callback().set_ioport("SW").rshift(2);
 

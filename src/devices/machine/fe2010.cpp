@@ -48,7 +48,7 @@
     TODO:
     - wait states (I/O and bus memory) and the 50% duty cycle at 9.54 MHz
     - on-board DRAM bank decoding (configuration bits 2 and 4)
-    - RAM parity and 8087 NMI
+    - RAM parity
 
 ***************************************************************************/
 
@@ -73,7 +73,8 @@ fe2010_device::fe2010_device(const machine_config &mconfig, device_type type, co
 	m_config(0),
 	m_switches(0),
 	m_portb(0),
-	m_iochck(false)
+	m_iochck(false),
+	m_npu_int(false)
 {
 }
 
@@ -122,6 +123,7 @@ void fe2010_device::device_start()
 
 	save_item(NAME(m_config));
 	save_item(NAME(m_switches));
+	save_item(NAME(m_npu_int));
 	save_item(NAME(m_portb));
 	save_item(NAME(m_iochck));
 }
@@ -132,6 +134,7 @@ void fe2010_device::device_reset()
 
 	m_config = 0;
 	m_switches = 0;
+	m_npu_int = false;
 	m_portb = 0;
 	m_iochck = false;
 	update_cpu_clock();
@@ -224,6 +227,13 @@ void fe2010_device::config_w(u8 data)
 	update_cpu_clock();
 }
 
+
+void fe2010_device::npu_int_w(int state)
+{
+	m_npu_int = state;
+	if (state && (m_config & CFG_NMI_8087) && nmi_enabled())
+		m_nmi_callback(ASSERT_LINE);
+}
 
 void fe2010_device::fe_iochck_w(int state)
 {

@@ -125,6 +125,13 @@ static inline int floatx80_is_inf(extFloat80_t fx)
 	return (((fx.signExp & 0x7fff) == 0x7fff) && ((fx.signif << 1) == 0));
 }
 
+// infinity control (control word bit 12) clear: projective closure, +inf and -inf compare equal;
+// the 8087 and 80287 start in this mode, programs tell them from the 80387 this way
+static inline bool projective_infinities(u16 cw, extFloat80_t a, extFloat80_t b)
+{
+	return !(cw & 0x1000) && floatx80_is_inf(a) && floatx80_is_inf(b);
+}
+
 static inline int floatx80_is_denormal(extFloat80_t fx)
 {
 	return (((fx.signExp & 0x7fff) == 0) &&
@@ -446,10 +453,9 @@ void i8087_device::write_cw(u16 cw)
 
 void i8087_device::device_reset()
 {
-	// FINIT on the 8087 leaves CW = 03FFh: bit 7 (IEM) is set, interrupts
-	// masked. 037Fh is the 80287/80387 value (bit 7 reserved, reads 0).
-	// Measured on a real NCR Decision Mate V with 8087.
-	write_cw(0x003ff);
+	// the 8087 also sets the interrupt enable mask (bit 7), the 80287 and later don't have it (037Fh);
+	// programs tell the coprocessors apart this way
+	write_cw(0x03ff);
 
 	m_sw = 0;
 	m_tw = 0xffff;
@@ -2113,8 +2119,7 @@ void i8087_device::fprem(u8 modrm)
 
 		m_sw &= ~X87_SW_C2;
 
-		int const rc = extFloat80_remainder(ST(0), ST(1), result, q);
-		if (!rc)
+		if (!extFloat80_remainder(ST(0), ST(1), result, q))
 		{
 			m_sw &= ~(X87_SW_C0 | X87_SW_C3 | X87_SW_C1);
 			if (q & 1)
@@ -2124,10 +2129,8 @@ void i8087_device::fprem(u8 modrm)
 			if (q & 4)
 				m_sw |= X87_SW_C0;
 		}
-		else if (rc > 0)
+		else
 			m_sw |= X87_SW_C2;
-		// rc < 0: NaN or invalid operand, the result is a NaN and the
-		// reduction is complete (C2 = 0), so FPREM loops terminate
 	}
 
 	if (check_exceptions())
@@ -2151,8 +2154,7 @@ void i8087_device::fprem1(u8 modrm)
 
 		m_sw &= ~X87_SW_C2;
 
-		int const rc = extFloat80_ieee754_remainder(ST(0), ST(1), result, q);
-		if (!rc)
+		if (!extFloat80_ieee754_remainder(ST(0), ST(1), result, q))
 		{
 			m_sw &= ~(X87_SW_C0|X87_SW_C3|X87_SW_C1);
 			if (q & 1)
@@ -2162,10 +2164,8 @@ void i8087_device::fprem1(u8 modrm)
 			if (q & 4)
 				m_sw |= X87_SW_C0;
 		}
-		else if (rc > 0)
+		else
 			m_sw |= X87_SW_C2;
-		// rc < 0: NaN or invalid operand, the result is a NaN and the
-		// reduction is complete (C2 = 0), so FPREM loops terminate
 	}
 
 	if (check_exceptions())
@@ -3531,11 +3531,16 @@ void i8087_device::ficom_m16int(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3568,11 +3573,16 @@ void i8087_device::ficom_m32int(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3605,11 +3615,16 @@ void i8087_device::ficomp_m16int(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3643,11 +3658,16 @@ void i8087_device::ficomp_m32int(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3682,11 +3702,16 @@ void i8087_device::fcom_m32real(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3719,11 +3744,16 @@ void i8087_device::fcom_m64real(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3755,11 +3785,16 @@ void i8087_device::fcom_sti(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3792,11 +3827,16 @@ void i8087_device::fcomp_m32real(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3830,11 +3870,16 @@ void i8087_device::fcomp_m64real(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3867,11 +3912,16 @@ void i8087_device::fcomp_sti(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3902,11 +3952,16 @@ void i8087_device::fcompp(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3951,11 +4006,16 @@ void i8087_device::fucom_sti(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -3989,11 +4049,16 @@ void i8087_device::fucomp_sti(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
@@ -4026,11 +4091,16 @@ void i8087_device::fucompp(u8 modrm)
 		}
 		else
 		{
-			if (extF80_eq(a, b))
-				m_sw |= X87_SW_C3;
+			if (projective_infinities(m_cw, a, b))
+				m_sw |= X87_SW_C3; // projective closure: the two infinities are equal
+			else
+			{
+				if (extF80_eq(a, b))
+					m_sw |= X87_SW_C3;
 
-			if (extF80_lt(a, b))
-				m_sw |= X87_SW_C0;
+				if (extF80_lt(a, b))
+					m_sw |= X87_SW_C0;
+			}
 		}
 	}
 
