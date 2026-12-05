@@ -3039,6 +3039,24 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/bus/hp_simm/simm.h,BUSES["HP_SIMM"] = true
+---------------------------------------------------
+
+if BUSES["HP_SIMM"] then
+	files {
+		MAME_DIR .. "src/devices/bus/hp_simm/simm.cpp",
+		MAME_DIR .. "src/devices/bus/hp_simm/simm.h",
+		MAME_DIR .. "src/devices/bus/hp_simm/c3129.cpp",
+		MAME_DIR .. "src/devices/bus/hp_simm/c3129.h",
+		MAME_DIR .. "src/devices/bus/hp_simm/font.cpp",
+		MAME_DIR .. "src/devices/bus/hp_simm/font.h",
+		MAME_DIR .. "src/devices/bus/hp_simm/ram.cpp",
+		MAME_DIR .. "src/devices/bus/hp_simm/ram.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/bus/hx20/bcr.h,BUSES["HX20_BCR"] = true
 ---------------------------------------------------
 
