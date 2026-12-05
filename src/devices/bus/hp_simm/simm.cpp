@@ -2,7 +2,7 @@
 // copyright-holders:rfka01
 /***************************************************************************
 
-    72 pin SIMM sockets of the HP LaserJet 4 Plus and 4M Plus
+    72 pin SIMM sockets of the HP LaserJet 4, 4 Plus and 4M Plus
 
 ***************************************************************************/
 
@@ -39,6 +39,16 @@ void hp_simm_slot_device::device_start()
 	m_card = get_card_device();
 }
 
+
+void hp_lj4_simms(device_slot_interface &device)
+{
+	// the C3129 PostScript SIMM is code for the 4 Plus (linked for 0ee00000); the
+	// LaserJet 4 maps it at 08000000 and reports W2 INVALID PERS
+	device.option_add("ram4m", HP_SIMM_RAM4M);
+	device.option_add("ram8m", HP_SIMM_RAM8M);
+	device.option_add("92286x602", HP_SIMM_92286X602);
+	device.option_add("92286x702", HP_SIMM_92286X702);
+}
 
 void hp_lj4p_simms(device_slot_interface &device)
 {

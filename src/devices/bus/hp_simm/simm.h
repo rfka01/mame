@@ -2,7 +2,7 @@
 // copyright-holders:rfka01
 /***************************************************************************
 
-    72 pin SIMM sockets of the HP LaserJet 4 Plus and 4M Plus
+    72 pin SIMM sockets of the HP LaserJet 4, 4 Plus and 4M Plus
 
     A SIMM holds one or two banks of RAM or ROM.  The printer identifies
     it by its presence detect lines: the formatter reads 4 bits per bank,
@@ -64,7 +64,8 @@ private:
 
 DECLARE_DEVICE_TYPE(HP_SIMM_SLOT, hp_simm_slot_device)
 
-// the SIMMs of the LaserJet 4 Plus and 4M Plus
+// the SIMMs of the LaserJet 4, of the LaserJet 4 Plus and 4M Plus
+void hp_lj4_simms(device_slot_interface &device);
 void hp_lj4p_simms(device_slot_interface &device);
 
 #endif // MAME_BUS_HP_SIMM_SIMM_H

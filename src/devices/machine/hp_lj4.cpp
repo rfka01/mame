@@ -58,25 +58,29 @@ Additional notes
     The LaserJet 4 (firmware datecode 19920603, PCL 19920511) runs on the
     same register layout of its 1TX6 custom chip, with a few differences
     (see m_lj4): MIO absent and EEPROM data out in 37000000 bits 0 and 1,
-    engine ready as a level on input 2 (34000100 bit 18).
+    engine ready as a level on input 2 (34000100 bit 18), no ROM bit in
+    the SIMM bank registers (a ROM SIMM is mapped when its timing is set).
+    The SIMM presence detect lies in the same bits as on the 4 Plus.
 
     Working: power-on test, 00 READY, menus and keys, the self test from
     the TEST MENU prints, print jobs on the parallel and the serial port;
     pages go to the "printout" device.  A4, Letter, Legal or Executive
-    paper in the upper cassette (configuration).  4 Plus and 4M Plus: four
-    SIMM sockets as slot devices (bus/hp_simm: RAM SIMMs of 4 and 8 MB,
-    the C3129 PostScript SIMM, the 92286-X602 and -X702 Cyrillic font
-    SIMMs, in any socket); the 4M Plus comes with 4 MB in the first and
-    the PostScript SIMM in the second socket.  PostScript (Level 2,
-    version 2013.111) needs a RAM SIMM.  PostScript was tested with the
-    43 examples from https://github.com/ivansostarko/postscript-examples
-    (by Ivan Sostarko), printed one by one and as a single job; the pages
-    match Ghostscript's output.  The font SIMMs print Cyrillic text in
-    Line Printer, CG Times and Univers (symbol set 10N); Courier 10N
-    selects the internal Courier and prints no Cyrillic characters (not
-    verified on a real printer).  Not emulated: MIO, font cartridges, RAM
-    SIMMs of 1 and 2 MB, SIMMs in the LaserJet 4, the lower cassette, the
-    MP tray, envelopes, the IEEE 1284 modes of the parallel port.
+    paper in the upper cassette (configuration).  Four SIMM sockets as
+    slot devices (bus/hp_simm: RAM SIMMs of 4 and 8 MB, the 92286-X602
+    and -X702 Cyrillic font SIMMs, on the 4 Plus and 4M Plus also the
+    C3129 PostScript SIMM, in any socket); the 4M Plus comes with 4 MB in
+    the first and the PostScript SIMM in the second socket.  PostScript
+    (Level 2, version 2013.111) needs a RAM SIMM.  PostScript was tested
+    with the 43 examples from
+    https://github.com/ivansostarko/postscript-examples (by Ivan
+    Sostarko), printed one by one and as a single job; the pages match
+    Ghostscript's output.  The font SIMMs print Cyrillic text in Line
+    Printer, CG Times and Univers (symbol set 10N); Courier 10N selects
+    the internal Courier and prints no Cyrillic characters (not verified
+    on a real printer).  Not emulated: MIO, font cartridges, RAM SIMMs of
+    1 and 2 MB, PostScript on the LaserJet 4 (the C3129 is code for the 4
+    Plus), the lower cassette, the MP tray, envelopes, the IEEE 1284 modes
+    of the parallel port.
     The EEPROM dumps hold the settings of the printers they come from:
     COPIES=2 on the 4 Plus, COPIES=3 on the LaserJet 4, so every page
     comes out two or three times until COPIES is changed in the PRINTING
@@ -988,7 +992,7 @@ void hp_lj4_device::simm_map(int slot)
 		space.install_ram(base, base + size - 1, 0, i960_cpu_device::BURST, mem);
 		m_simm_mapped[slot] = base;
 	}
-	else if (socket->rom() && BIT(data, 27))
+	else if (socket->rom() && (m_lj4 ? (((data >> 16) & 0xff) != 0xff) : BIT(data, 27)))   // LaserJet 4: no ROM bit, timing as for RAM
 	{
 		m_simm_mapsize[slot] = size;
 		space.install_rom(base, base + size - 1, 0, i960_cpu_device::BURST, mem);
@@ -1009,15 +1013,15 @@ u32 hp_lj4_device::regs_r(offs_t offset, u32 mem_mask)
 	if ((addr & 0xfffff000) == 0x37000000)
 	{
 		// bits 8-15 and 24-31: SIMM presence detect (see simm_pd)
-		// bit 16: no MIO card; bit 17: EEPROM data out
-		if (m_lj4)
-			return 0xff00ff00 | (1U << 0) | (m_eeprom->do_read() << 1);   // 1TX6: the same bits in the low byte; no SIMMs (placeholder)
+		// bit 16: no MIO card; bit 17: EEPROM data out (LaserJet 4: bits 0 and 1)
 		u32 pd = 0;
 		for (int slot = 0; slot < 8; slot++)
 		{
 			if (BIT(addr, 9) == (slot & 1))
 				pd |= u32(simm_pd(slot, (addr & 0x1ff) / 0x44)) << SIMM_PD_SHIFT[slot];
 		}
+		if (m_lj4)
+			return pd | (1U << 0) | (m_eeprom->do_read() << 1);
 		return pd | (1U << 16) | (m_eeprom->do_read() << 17);
 	}
 	if (addr == 0x34000100)
@@ -1129,7 +1133,7 @@ void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
 		vfd_w(data >> 24);
 		m_panel_timer->adjust(attotime::from_usec(10));   // placeholder: time to send a byte
 	}
-	else if ((addr >= 0x30400000) && (addr <= 0x30b00000) && !(addr & 0xfffff) && !m_lj4)
+	else if ((addr >= 0x30400000) && (addr <= 0x30b00000) && !(addr & 0xfffff))
 	{
 		int const slot = ((addr >> 20) & 0xf) - 4;
 		COMBINE_DATA(&m_simm_bank[slot]);
@@ -1257,6 +1261,10 @@ void hp_lj4_device::device_add_mconfig(machine_config &config)
 	m_maincpu->set_addrmap(AS_PROGRAM, &hp_lj4_device::mem_map);
 	common_config(config);
 	config.set_default_layout(layout_hplj4);
+
+	// four 72 pin SIMM sockets
+	for (auto &socket : m_sockets)
+		HP_SIMM_SLOT(config, socket, hp_lj4_simms, nullptr);
 }
 
 void hp_lj4p_device::device_add_mconfig(machine_config &config)

@@ -75,7 +75,7 @@ protected:
 	void mem_map(address_map &map) ATTR_COLD;
 
 	required_device<i960_cpu_device> m_maincpu;
-	optional_device_array<hp_simm_slot_device, 4> m_sockets;   // 4 Plus; the LaserJet 4's not emulated
+	optional_device_array<hp_simm_slot_device, 4> m_sockets;
 
 private:
 	// the page buffer at 600 dpi, large enough for Legal (8.5 by 14 inch)
