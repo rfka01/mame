@@ -10,6 +10,7 @@
 #include "genpc.h"
 
 #include "cpu/i86/i86.h"
+#include "cpu/i86/i8088cx.h"
 #include "imagedev/cassette.h"
 #include "machine/i8255.h"
 #include "machine/pic8259.h"
@@ -190,6 +191,13 @@ void pc_noppi_mb_device::pic_int_w(int state)
 
 void pc_noppi_mb_device::pc_pit8253_out1_changed(int state)
 {
+	if (m_cx)
+	{
+		m_cx->refresh_w(state);
+		m_pit_out1 = state ? 1 : 0;
+		return;
+	}
+
 	// Trigger DMA channel #0
 	if (!m_pit_out1 && state && (m_u73_q2 == 0))
 	{
@@ -613,6 +621,9 @@ void pc_noppi_mb_device::device_start()
 	// the PC/XT motherboard adds one wait state to every I/O bus cycle
 	if (i8086_cpu_device *const cpu = dynamic_cast<i8086_cpu_device *>(m_maincpu.target()))
 		cpu->set_io_wait_states(1);
+	m_cx = dynamic_cast<i8088cx_device *>(m_maincpu.target());
+	if (m_cx)
+		m_cx->set_io_wait_states(1);
 
 	save_item(NAME(m_ppi_portc_switch_high));
 	save_item(NAME(m_ppi_keyboard_clear));

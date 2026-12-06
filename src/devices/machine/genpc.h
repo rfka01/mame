@@ -24,6 +24,8 @@
 #include "bus/isa/isa_cards.h"
 
 
+class i8088cx_device;
+
 class pc_noppi_mb_device : public device_t
 {
 public:
@@ -77,6 +79,7 @@ protected:
 	void pc_ppi_portb_w(uint8_t data);
 
 	required_device<cpu_device>             m_maincpu;
+	i8088cx_device *m_cx = nullptr;   // a cycle exact 8088 runs the refresh DMA itself
 public:
 	required_device<pic8259_device>         m_pic8259;
 	required_device<pit8253_device>         m_pit8253;
