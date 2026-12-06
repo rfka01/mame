@@ -575,8 +575,8 @@ inline void i8086_common_cpu_device::i_movsw()
 
 inline void i8086_common_cpu_device::i_cmpsb()
 {
+	m_dst = GetMemB( DS, m_regs.w[SI] ); // source operand first
 	m_src = GetMemB( ES, m_regs.w[DI] );
-	m_dst = GetMemB( DS, m_regs.w[SI] );
 	set_CFB(SUBB());
 	m_regs.w[DI] += -2 * m_DF + 1;
 	m_regs.w[SI] += -2 * m_DF + 1;
@@ -585,8 +585,8 @@ inline void i8086_common_cpu_device::i_cmpsb()
 
 inline void i8086_common_cpu_device::i_cmpsw()
 {
+	m_dst = GetMemW( DS, m_regs.w[SI] ); // source operand first
 	m_src = GetMemW( ES, m_regs.w[DI] );
-	m_dst = GetMemW( DS, m_regs.w[SI] );
 	set_CFW(SUBX());
 	m_regs.w[DI] += -4 * m_DF + 2;
 	m_regs.w[SI] += -4 * m_DF + 2;
@@ -799,6 +799,23 @@ inline void i8086_common_cpu_device::RORC_WORD()
 	m_dst >>= 1;
 }
 
+// SETMO/SETMOC (8086/8088 D0-D3 /6): the operand becomes all ones, flags as for OR with all ones
+inline void i8086_common_cpu_device::SETMO_BYTE()
+{
+	m_dst = 0xff;
+	m_CarryVal = m_OverVal = m_AuxVal = 0;
+	set_SZPF_Byte(m_dst);
+	PutbackRMByte(m_dst);
+}
+
+inline void i8086_common_cpu_device::SETMO_WORD()
+{
+	m_dst = 0xffff;
+	m_CarryVal = m_OverVal = m_AuxVal = 0;
+	set_SZPF_Word(m_dst);
+	PutbackRMWord(m_dst);
+}
+
 inline void i8086_common_cpu_device::SHL_BYTE(uint8_t c)
 {
 	while (c--)
@@ -933,6 +950,38 @@ inline void i8086_common_cpu_device::JMP(bool cond)
 
 inline void i8086_common_cpu_device::ADJ4(int8_t param1,int8_t param2)
 {
+	if (m_8086_undocumented)
+	{
+		// 8086/8088: the decimal carry test uses the original AL, against 9F if AF was set
+		uint8_t const old_al = m_regs.b[AL];
+		bool const old_af = AF;
+		bool const old_cf = CF;
+		if (old_af || ((old_al & 0xf) > 9))
+		{
+			m_regs.b[AL] += param1;
+			m_AuxVal = 1;
+		}
+		else
+		{
+			m_AuxVal = 0;
+		}
+		if (old_cf || (old_al > (old_af ? 0x9f : 0x99)))
+		{
+			m_regs.b[AL] += param2;
+			m_CarryVal = 1;
+		}
+		else
+		{
+			m_CarryVal = 0;
+		}
+		set_SZPF_Byte(m_regs.b[AL]);
+		// OF: signed overflow from the old to the new AL
+		if (param1 > 0)
+			m_OverVal = ~old_al & m_regs.b[AL] & 0x80;
+		else
+			m_OverVal = old_al & ~m_regs.b[AL] & 0x80;
+		return;
+	}
 	if (AF || ((m_regs.b[AL] & 0xf) > 9))
 	{
 		uint16_t tmp;
@@ -952,6 +1001,19 @@ inline void i8086_common_cpu_device::ADJ4(int8_t param1,int8_t param2)
 
 inline void i8086_common_cpu_device::ADJB(int8_t param1, int8_t param2)
 {
+	if (m_8086_undocumented)
+	{
+		// SF, ZF, PF and OF from adding or subtracting 6 to AL (or AL unchanged)
+		uint8_t const al = m_regs.b[AL];
+		uint8_t const res = ((AF || ((al & 0xf) > 9)) ? (al + param1) : al) & 0xff;
+		set_SZPF_Byte(res);
+		if (res == al)
+			m_OverVal = 0;
+		else if (param1 > 0)
+			m_OverVal = ~al & res & 0x80;
+		else
+			m_OverVal = al & ~res & 0x80;
+	}
 	if (AF || ((m_regs.b[AL] & 0xf) > 9))
 	{
 		m_regs.b[AL] += param1;

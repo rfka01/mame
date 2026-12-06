@@ -155,6 +155,7 @@ i8086_cpu_device::i8086_cpu_device(const machine_config &mconfig, device_type ty
 	, m_esc_opcode_handler(*this)
 	, m_esc_data_handler(*this)
 {
+	m_8086_undocumented = true;
 }
 
 device_memory_interface::space_config_vector i8086_cpu_device::memory_space_config() const
@@ -333,6 +334,21 @@ address_space *i8086_cpu_device::sreg_to_space(int sreg) const
 	}
 }
 
+uint32_t i8086_cpu_device::calc_addr(int seg, uint16_t offset, int size, int op, bool override)
+{
+	uint32_t const addr = i8086_common_cpu_device::calc_addr(seg, offset, size, op, override);
+	if ((offset == 0xffff) && (size == 2))
+	{
+		m_wrap_addr = addr & 0xfffff;
+		m_wrap_next = (addr - 0xffff) & 0xfffff;
+	}
+	else
+	{
+		m_wrap_addr = NO_WRAP;
+	}
+	return addr;
+}
+
 uint8_t i8086_cpu_device::read_byte(uint32_t addr)
 {
 	if (m_biu_queue_size)
@@ -346,6 +362,11 @@ uint16_t i8086_cpu_device::read_word(uint32_t addr)
 	{
 		biu_bus(2);
 		m_icount -= 4;
+	}
+	if ((addr & 0xfffff) == m_wrap_addr)
+	{
+		address_space *const space = sreg_to_space(m_easeg);
+		return space->read_byte(addr) | (space->read_byte(m_wrap_next) << 8);
 	}
 	return sreg_to_space(m_easeg)->read_word_unaligned(addr);
 }
@@ -384,7 +405,14 @@ void i8086_cpu_device::write_word(uint32_t addr, uint16_t data)
 		biu_bus(2);
 		m_icount -= 4;
 		biu_write(addr);
-		biu_write(addr + 1);
+		biu_write(((addr & 0xfffff) == m_wrap_addr) ? m_wrap_next : (addr + 1));
+	}
+	if ((addr & 0xfffff) == m_wrap_addr)
+	{
+		address_space *const space = sreg_to_space(m_easeg);
+		space->write_byte(addr, data & 0xff);
+		space->write_byte(m_wrap_next, data >> 8);
+		return;
 	}
 	sreg_to_space(m_easeg)->write_word_unaligned(addr, data);
 }
@@ -436,6 +464,8 @@ void i8086_cpu_device::execute_run()
 	m_biu_icount = m_icount + m_biu_offset;
 	while(m_icount > 0 )
 	{
+		m_rep_negate = m_rep_negate_next;
+		m_rep_negate_next = false;
 		if ( m_seg_prefix_next )
 		{
 			m_seg_prefix = true;
@@ -523,6 +553,7 @@ void i8086_cpu_device::execute_run()
 			case 0xd2: // i_rotshft_bcl
 				{
 					uint8_t c;
+					uint32_t prev;
 
 					m_modrm = fetch();
 					m_src = GetRMByte();
@@ -530,18 +561,25 @@ void i8086_cpu_device::execute_run()
 					c = m_regs.b[CL];
 					CLKM(ROT_REG_BASE,ROT_M8_BASE);
 					m_icount -= m_timing[ROT_REG_BIT] * c;
-					if (c)
+					if (!c)
+					{
+						// a memory operand is written back unchanged
+						PutbackRMByte(m_dst);
+					}
+					else
 					{
 						switch ( m_modrm & 0x38 )
 						{
-						case 0x00: do { ROL_BYTE();  c--; } while (c>0); PutbackRMByte(m_dst); break;
-						case 0x08: do { ROR_BYTE();  c--; } while (c>0); PutbackRMByte(m_dst); break;
-						case 0x10: do { ROLC_BYTE(); c--; } while (c>0); PutbackRMByte(m_dst); break;
-						case 0x18: do { RORC_BYTE(); c--; } while (c>0); PutbackRMByte(m_dst); break;
-						case 0x30:
-						case 0x20: SHL_BYTE(c); break;
-						case 0x28: SHR_BYTE(c); break;
-						case 0x38: SHRA_BYTE(c); break;
+						// OF is the change of the top bit in the last step, also for counts above 1;
+						// AF is bit 4 of the result after SHL, cleared by SHR and SAR
+						case 0x00: do { prev = m_dst; ROL_BYTE();  c--; } while (c>0); PutbackRMByte(m_dst); m_OverVal = (prev ^ m_dst) & 0x80; break;
+						case 0x08: do { prev = m_dst; ROR_BYTE();  c--; } while (c>0); PutbackRMByte(m_dst); m_OverVal = (prev ^ m_dst) & 0x80; break;
+						case 0x10: do { prev = m_dst; ROLC_BYTE(); c--; } while (c>0); PutbackRMByte(m_dst); m_OverVal = (prev ^ m_dst) & 0x80; break;
+						case 0x18: do { prev = m_dst; RORC_BYTE(); c--; } while (c>0); PutbackRMByte(m_dst); m_OverVal = (prev ^ m_dst) & 0x80; break;
+						case 0x30: SETMO_BYTE(); break; // SETMOC: all ones if CL isn't 0
+						case 0x20: prev = m_dst; for (int i = 1; i < c; i++) prev <<= 1; SHL_BYTE(c); m_OverVal = (prev ^ m_dst) & 0x80; m_AuxVal = m_dst & 0x10; break;
+						case 0x28: prev = m_dst; for (int i = 1; i < c; i++) prev >>= 1; SHR_BYTE(c); m_OverVal = (prev ^ m_dst) & 0x80; m_AuxVal = 0; break;
+						case 0x38: SHRA_BYTE(c); m_OverVal = 0; m_AuxVal = 0; break;
 						}
 					}
 				}
@@ -550,6 +588,7 @@ void i8086_cpu_device::execute_run()
 			case 0xd3: // i_rotshft_wcl
 				{
 					uint8_t c;
+					uint32_t prev;
 
 					m_modrm = fetch();
 					m_src = GetRMWord();
@@ -557,18 +596,25 @@ void i8086_cpu_device::execute_run()
 					c = m_regs.b[CL];
 					CLKM(ROT_REG_BASE,ROT_M16_BASE);
 					m_icount -= m_timing[ROT_REG_BIT] * c;
-					if (c)
+					if (!c)
+					{
+						// a memory operand is written back unchanged
+						PutbackRMWord(m_dst);
+					}
+					else
 					{
 						switch ( m_modrm & 0x38 )
 						{
-							case 0x00: do { ROL_WORD();  c--; } while (c>0); PutbackRMWord(m_dst); break;
-							case 0x08: do { ROR_WORD();  c--; } while (c>0); PutbackRMWord(m_dst); break;
-							case 0x10: do { ROLC_WORD(); c--; } while (c>0); PutbackRMWord(m_dst); break;
-							case 0x18: do { RORC_WORD(); c--; } while (c>0); PutbackRMWord(m_dst); break;
-							case 0x30:
-							case 0x20: SHL_WORD(c); break;
-							case 0x28: SHR_WORD(c); break;
-							case 0x38: SHRA_WORD(c); break;
+							// OF is the change of the top bit in the last step, also for counts above 1;
+							// AF is bit 4 of the result after SHL, cleared by SHR and SAR
+							case 0x00: do { prev = m_dst; ROL_WORD();  c--; } while (c>0); PutbackRMWord(m_dst); m_OverVal = (prev ^ m_dst) & 0x8000; break;
+							case 0x08: do { prev = m_dst; ROR_WORD();  c--; } while (c>0); PutbackRMWord(m_dst); m_OverVal = (prev ^ m_dst) & 0x8000; break;
+							case 0x10: do { prev = m_dst; ROLC_WORD(); c--; } while (c>0); PutbackRMWord(m_dst); m_OverVal = (prev ^ m_dst) & 0x8000; break;
+							case 0x18: do { prev = m_dst; RORC_WORD(); c--; } while (c>0); PutbackRMWord(m_dst); m_OverVal = (prev ^ m_dst) & 0x8000; break;
+							case 0x30: SETMO_WORD(); break; // SETMOC: all ones if CL isn't 0
+							case 0x20: prev = m_dst; for (int i = 1; i < c; i++) prev <<= 1; SHL_WORD(c); m_OverVal = (prev ^ m_dst) & 0x8000; m_AuxVal = m_dst & 0x10; break;
+							case 0x28: prev = m_dst; for (int i = 1; i < c; i++) prev >>= 1; SHR_WORD(c); m_OverVal = (prev ^ m_dst) & 0x8000; m_AuxVal = 0; break;
+							case 0x38: SHRA_WORD(c); m_OverVal = 0; m_AuxVal = 0; break;
 						}
 					}
 				}
@@ -585,7 +631,12 @@ void i8086_cpu_device::execute_run()
 				m_esc_opcode_handler(m_pc);
 				m_modrm = fetch();
 				if(m_modrm < 0xc0)
-					m_esc_data_handler(get_ea(1, I8086_READ));
+				{
+					// the CPU reads the operand word for the coprocessor, which picks up the address
+					uint32_t const ea = get_ea(2, I8086_READ);
+					read_word(ea);
+					m_esc_data_handler(ea);
+				}
 				else
 					m_esc_data_handler(0);
 				CLK(NOP);
@@ -848,16 +899,31 @@ void i8086_common_cpu_device::device_reset()
 
 void i8086_common_cpu_device::interrupt(int int_num, int trap)
 {
-	PUSH(CompressFlags());
-	m_TF = m_IF = 0;
+	uint16_t dest_off, dest_seg;
+	uint16_t const flags = CompressFlags();
+	if (m_8086_undocumented && (int_num != -1))
+	{
+		// the 8086/8088 microcode reads the vector before it pushes the flags
+		m_easeg = CS;
+		dest_off = read_word(int_num * 4 + 0);
+		dest_seg = read_word(int_num * 4 + 2);
+		debugger_exception_hook(int_num);
+		PUSH(flags);
+		m_TF = m_IF = 0;
+	}
+	else
+	{
+		PUSH(flags);
+		m_TF = m_IF = 0;
 
-	if (int_num == -1)
-		int_num = standard_irq_callback(0, (m_sregs[CS] << 4) + m_ip);
-	debugger_exception_hook(int_num);
+		if (int_num == -1)
+			int_num = standard_irq_callback(0, (m_sregs[CS] << 4) + m_ip);
+		debugger_exception_hook(int_num);
 
-	m_easeg = CS;
-	uint16_t dest_off = read_word(int_num * 4 + 0);
-	uint16_t dest_seg = read_word(int_num * 4 + 2);
+		m_easeg = CS;
+		dest_off = read_word(int_num * 4 + 0);
+		dest_seg = read_word(int_num * 4 + 2);
+	}
 
 	PUSH(m_sregs[CS]);
 	PUSH(m_ip);
@@ -950,7 +1016,7 @@ uint32_t i8086_common_cpu_device::calc_addr(int seg, uint16_t offset, int size, 
 {
 	if ( m_seg_prefix && (seg==DS || seg==SS) && override )
 	{
-		m_easeg = m_seg_prefix;
+		m_easeg = m_prefix_seg;
 		return (m_sregs[m_prefix_seg] << 4) + offset;
 	}
 	else
@@ -1337,7 +1403,7 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 			break;
 
 		case 0x37: // i_aaa
-			ADJB(6, (m_regs.b[AL] > 0xf9) ? 2 : 1);
+			ADJB(6, (!m_8086_undocumented && (m_regs.b[AL] > 0xf9)) ? 2 : 1); // the 8086 adds no carry from AL into AH
 			CLK(AAA);
 			break;
 
@@ -1385,7 +1451,7 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 			break;
 
 		case 0x3f: // i_aas
-			ADJB(-6, (m_regs.b[AL] < 6) ? -2 : -1);
+			ADJB(-6, (!m_8086_undocumented && (m_regs.b[AL] < 6)) ? -2 : -1);
 			CLK(AAS);
 			break;
 
@@ -1694,7 +1760,7 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 			uint32_t tmpcf;
 			m_modrm = fetch();
 			m_dst = GetRMByte();
-			m_src = (int8_t)fetch();
+			m_src = fetch(); // same as 80: the immediate is not sign extended for byte operations
 			if (m_modrm >= 0xc0)             { CLK(ALU_RI8); }
 			else if ((m_modrm & 0x38)==0x38) { CLK(ALU_MI8_RO); }
 			else                             { CLK(ALU_MI8); }
@@ -2189,9 +2255,15 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 			case 0x10: ROLC_BYTE(); PutbackRMByte(m_dst); m_OverVal = (m_src ^ m_dst) & 0x80; break;
 			case 0x18: RORC_BYTE(); PutbackRMByte(m_dst); m_OverVal = (m_src ^ m_dst) & 0x80; break;
 			case 0x30:
-			case 0x20: SHL_BYTE(1); m_OverVal = (m_src ^ m_dst) & 0x80; break;
-			case 0x28: SHR_BYTE(1); m_OverVal = (m_src ^ m_dst) & 0x80; break;
-			case 0x38: SHRA_BYTE(1); m_OverVal = 0; break;
+				if (m_8086_undocumented)
+				{
+					SETMO_BYTE();
+					break;
+				}
+				[[fallthrough]];
+			case 0x20: SHL_BYTE(1); m_OverVal = (m_src ^ m_dst) & 0x80; if (m_8086_undocumented) m_AuxVal = m_dst & 0x10; break;
+			case 0x28: SHR_BYTE(1); m_OverVal = (m_src ^ m_dst) & 0x80; if (m_8086_undocumented) m_AuxVal = 0; break;
+			case 0x38: SHRA_BYTE(1); m_OverVal = 0; if (m_8086_undocumented) m_AuxVal = 0; break;
 			}
 			break;
 
@@ -2207,9 +2279,15 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 			case 0x10: ROLC_WORD(); PutbackRMWord(m_dst); m_OverVal = (m_src ^ m_dst) & 0x8000; break;
 			case 0x18: RORC_WORD(); PutbackRMWord(m_dst); m_OverVal = (m_src ^ m_dst) & 0x8000; break;
 			case 0x30:
-			case 0x20: SHL_WORD(1); m_OverVal = (m_src ^ m_dst) & 0x8000;  break;
-			case 0x28: SHR_WORD(1); m_OverVal = (m_src ^ m_dst) & 0x8000;  break;
-			case 0x38: SHRA_WORD(1); m_OverVal = 0; break;
+				if (m_8086_undocumented)
+				{
+					SETMO_WORD();
+					break;
+				}
+				[[fallthrough]];
+			case 0x20: SHL_WORD(1); m_OverVal = (m_src ^ m_dst) & 0x8000; if (m_8086_undocumented) m_AuxVal = m_dst & 0x10; break;
+			case 0x28: SHR_WORD(1); m_OverVal = (m_src ^ m_dst) & 0x8000; if (m_8086_undocumented) m_AuxVal = 0; break;
+			case 0x38: SHRA_WORD(1); m_OverVal = 0; if (m_8086_undocumented) m_AuxVal = 0; break;
 			}
 			break;
 
@@ -2223,7 +2301,9 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 			}
 			m_regs.b[AH] = m_regs.b[AL] / base;
 			m_regs.b[AL] %= base;
-			set_SZPF_Word(m_regs.w[AX]);
+			set_SZPF_Byte(m_regs.b[AL]);
+			if (m_8086_undocumented)
+				m_CarryVal = m_AuxVal = m_OverVal = 0;
 			CLK(AAM);
 			break;
 		}
@@ -2231,6 +2311,13 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 		case 0xd5: // i_aad
 		{
 			uint8_t base = fetch();
+			if (m_8086_undocumented)
+			{
+				// CF, AF and OF are those of the final byte addition
+				m_dst = m_regs.b[AL];
+				m_src = uint8_t(m_regs.b[AH] * base);
+				set_CFB(ADDB());
+			}
 			m_regs.b[AL] = m_regs.b[AH] * base + m_regs.b[AL];
 			m_regs.b[AH] = 0;
 			set_SZPF_Byte(m_regs.b[AL]);
@@ -2501,6 +2588,11 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 					// Decrement IP so the normal instruction will be executed next
 					m_ip--;
 					invalid = true;
+					// the 8086/8088 microcode keeps the prefix in a flag that IDIV uses as the sign of the quotient
+					m_rep_negate_next = m_8086_undocumented;
+					// a segment override before the REP still applies to the instruction
+					if (m_seg_prefix)
+						m_seg_prefix_next = true;
 					break;
 				}
 				if(c && !invalid)
@@ -2540,6 +2632,11 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 					// Decrement IP so the normal instruction will be executed next
 					m_ip--;
 					invalid = true;
+					// the 8086/8088 microcode keeps the prefix in a flag that IDIV uses as the sign of the quotient
+					m_rep_negate_next = m_8086_undocumented;
+					// a segment override before the REP still applies to the instruction
+					if (m_seg_prefix)
+						m_seg_prefix_next = true;
 					break;
 				}
 				if(c && !invalid)
@@ -2580,7 +2677,7 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 				case 0x00:  /* TEST */
 				case 0x08:  /* TEST (alias) */
 					tmp &= fetch();
-					m_CarryVal = m_OverVal = 0;
+					m_CarryVal = m_OverVal = m_AuxVal = 0;
 					set_SZPF_Byte(tmp);
 					CLKM(ALU_RI8,ALU_MI8_RO);
 					break;
@@ -2599,13 +2696,21 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 					uresult = m_regs.b[AL] * tmp;
 					m_regs.w[AX] = (uint16_t)uresult;
 					m_CarryVal = m_OverVal = (m_regs.b[AH]!=0) ? 1 : 0;
-					set_ZF(m_regs.w[AX]);
+					if (m_8086_undocumented)
+					{
+						// the 8086/8088 leaves SF, ZF and PF as for the high half, AF clear
+						set_SZPF_Byte(m_regs.b[AH]);
+						m_AuxVal = 0;
+					}
+					else
+						set_ZF(m_regs.w[AX]);
 					CLKM(MUL_R8,MUL_M8);
 					break;
 				case 0x28:  /* IMUL */
 					result = (int16_t)((int8_t)m_regs.b[AL])*(int16_t)((int8_t)tmp);
 					m_regs.w[AX] = (uint16_t)result;
-					m_CarryVal = m_OverVal = (m_regs.b[AH]!=0) ? 1 : 0;
+					// set when the product doesn't fit in AL (AH isn't the sign extension of AL)
+					m_CarryVal = m_OverVal = (result != (int8_t)m_regs.b[AL]) ? 1 : 0;
 					set_ZF(m_regs.w[AX]);
 					CLKM(IMUL_R8,IMUL_M8);
 					break;
@@ -2638,6 +2743,8 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 						result = (int16_t)m_regs.w[AX];
 						result2 = result % (int16_t)((int8_t)tmp);
 						result /= (int16_t)((int8_t)tmp);
+						if (m_rep_negate)
+							result = -result;
 						int32_t lower_bound = m_MF ? -0x7f : -0x80;
 						if (result > 0x7f || result < lower_bound)
 						{
@@ -2675,7 +2782,7 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 				case 0x08:  /* TEST (alias) */
 					tmp2 = fetch_word();
 					tmp &= tmp2;
-					m_CarryVal = m_OverVal = 0;
+					m_CarryVal = m_OverVal = m_AuxVal = 0;
 					set_SZPF_Word(tmp);
 					CLKM(ALU_RI16,ALU_MI16_RO);
 					break;
@@ -2695,14 +2802,21 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 					m_regs.w[AX] = uresult & 0xffff;
 					m_regs.w[DX] = ((uint32_t)uresult)>>16;
 					m_CarryVal = m_OverVal = (m_regs.w[DX] != 0) ? 1 : 0;
-					set_ZF(m_regs.w[AX] | m_regs.w[DX]);
+					if (m_8086_undocumented)
+					{
+						set_SZPF_Word(m_regs.w[DX]);
+						m_AuxVal = 0;
+					}
+					else
+						set_ZF(m_regs.w[AX] | m_regs.w[DX]);
 					CLKM(MUL_R16,MUL_M16);
 					break;
 				case 0x28:  /* IMUL */
 					result = (int32_t)((int16_t)m_regs.w[AX]) * (int32_t)((int16_t)tmp);
 					m_regs.w[AX] = result & 0xffff;
 					m_regs.w[DX] = result >> 16;
-					m_CarryVal = m_OverVal = (m_regs.w[DX] != 0) ? 1 : 0;
+					// set when the product doesn't fit in AX (DX isn't the sign extension of AX)
+					m_CarryVal = m_OverVal = (result != (int16_t)m_regs.w[AX]) ? 1 : 0;
 					set_ZF(m_regs.w[AX] | m_regs.w[DX]);
 					CLKM(IMUL_R16,IMUL_M16);
 					break;
@@ -2735,6 +2849,8 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 						result = ((uint32_t)m_regs.w[DX] << 16) + m_regs.w[AX];
 						result2 = result % (int32_t)((int16_t)tmp);
 						result /= (int32_t)((int16_t)tmp);
+						if (m_rep_negate)
+							result = -result;
 						int32_t lower_bound = m_MF ? -0x7fff : -0x8000;
 						if (result > 0x7fff || result < lower_bound)
 						{
@@ -2864,7 +2980,17 @@ bool i8086_common_cpu_device::common_op(uint8_t op)
 					m_sregs[CS] = GetnextRMWord();
 					CLK(JMP_M32);
 					break;
+				case 0x38:
+					if (!m_8086_undocumented)
+					{
+						m_icount -= 10;
+						logerror("%06x: FF Pre with unimplemented mod\n", m_pc);
+						break;
+					}
+					[[fallthrough]]; // the 8086/8088 decodes FF /7 as PUSH
 				case 0x30:
+					if (m_8086_undocumented && (m_modrm == 0xf4 || m_modrm == 0xfc))
+						tmp -= 2; // PUSH SP pushes the decremented value on the 8086/8088
 					PUSH(tmp);
 					CLKM(PUSH_R16,PUSH_M16);
 					break;

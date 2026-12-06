@@ -235,6 +235,8 @@ protected:
 	inline void RORC_WORD();
 	inline void SHL_BYTE(uint8_t c);
 	inline void SHL_WORD(uint8_t c);
+	inline void SETMO_BYTE();
+	inline void SETMO_WORD();
 	inline void SHR_BYTE(uint8_t c);
 	inline void SHR_WORD(uint8_t c);
 	inline void SHRA_BYTE(uint8_t c);
@@ -341,6 +343,9 @@ protected:
 	bool m_halt;
 
 	bool m_lock;
+	bool m_rep_negate = false;      // a REP prefix before IDIV negates the quotient (8086/8088)
+	bool m_rep_negate_next = false;
+	bool m_8086_undocumented = false; // 8086/8088 decoding of undocumented opcodes and microcode order
 	devcb_write_line m_lock_handler;
 };
 
@@ -381,7 +386,14 @@ protected:
 	virtual void write_port_byte_al(uint16_t port) override;
 	virtual void write_port_word(uint16_t port, uint16_t data) override;
 
-	// bus interface unit (prefetch queue) timing, only modelled for the 8088
+	virtual uint32_t calc_addr(int seg, uint16_t offset, int size, int op, bool override = true) override;
+
+	// a word at offset FFFF wraps around within its segment
+	static constexpr uint32_t NO_WRAP = ~uint32_t(0);
+	uint32_t m_wrap_addr = NO_WRAP;   // linear address of the word's first byte
+	uint32_t m_wrap_next = 0;         // linear address of its second byte
+
+		// bus interface unit (prefetch queue) timing, only modelled for the 8088
 	void biu_sync();
 	void biu_bus(int bytes);
 	void biu_io(int bytes);
