@@ -271,6 +271,9 @@ void mc6845_device::register_w(uint8_t data)
 		default: break;
 	}
 
+	if (m_live_horizontal && (m_register_address_latch <= 0x02))
+		live_horizontal_w(m_register_address_latch);
+
 	/* display message if the Mode Control register is not zero */
 	if ((m_register_address_latch == 0x08) && (m_mode_control != 0))
 		if (!m_supports_transparent)
@@ -417,14 +420,57 @@ void mc6845_device::recompute_parameters(bool postload)
 		if (m_line_timer && !m_line_timer->enabled() && m_has_valid_parameters)
 		{
 			m_line_timer->adjust(cclks_to_attotime(m_horiz_char_total + 1));
+			m_line_start_time = machine().time();
 		}
+	}
+}
+
+
+void mc6845_device::live_horizontal_w(int reg)
+{
+	// The horizontal counter is compared with R0-R2 at every character clock, so a new
+	// value counts from the character being scanned on.  Once the counter has passed
+	// the new value it only meets it again after wrapping around at 256.  (The real
+	// chip has no notion of invalid settings: R1 > R0 happens on the way in Area 5150.)
+	if (!m_line_timer->enabled())
+		return;
+
+	attotime const elapsed = machine().time() - m_line_start_time;
+	auto const until = [this, &elapsed] (int chars) { return cclks_to_attotime(chars) - elapsed; };
+	auto const ahead = [this, &elapsed] (int chars) { return cclks_to_attotime(chars) > elapsed; };
+
+	switch (reg)
+	{
+	case 0x00: // horizontal total: the line ends after character R0
+		if (ahead(m_horiz_char_total + 1))
+			m_line_timer->adjust(until(m_horiz_char_total + 1));
+		else
+			m_line_timer->adjust(until(256 + m_horiz_char_total + 1));
+		break;
+
+	case 0x01: // horizontal displayed: display enable goes off at character R1
+		if (m_de_off_timer->enabled())
+		{
+			if (ahead(m_horiz_disp))
+				m_de_off_timer->adjust(until(m_horiz_disp));
+			else
+				m_de_off_timer->reset(); // stays on to the end of the line
+		}
+		break;
+
+	case 0x02: // horizontal sync position
+		if (ahead(m_horiz_sync_pos))
+			m_hsync_on_timer->adjust(until(m_horiz_sync_pos));
+		else
+			m_hsync_on_timer->reset();
+		break;
 	}
 }
 
 
 void mc6845_device::update_counters()
 {
-	m_character_counter = attotime_to_cclks(m_line_timer->elapsed());
+	m_character_counter = attotime_to_cclks(m_live_horizontal ? (machine().time() - m_line_start_time) : m_line_timer->elapsed());
 
 	if (m_hsync_off_timer->enabled())
 	{
@@ -604,6 +650,8 @@ bool mc6845_device::is_row_end() const
 TIMER_CALLBACK_MEMBER(mc6845_device::handle_line_timer)
 {
 	bool new_vsync = m_vsync;
+
+	m_line_start_time = machine().time();
 
 	m_character_counter = 0;
 	m_cursor_x = -1;
@@ -1100,6 +1148,7 @@ void mc6845_device::device_reset()
 	if (!m_line_timer->enabled() && m_has_valid_parameters)
 	{
 		m_line_timer->adjust(cclks_to_attotime(m_horiz_char_total + 1));
+		m_line_start_time = machine().time();
 	}
 
 	m_light_pen_latched = false;

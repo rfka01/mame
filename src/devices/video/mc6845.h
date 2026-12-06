@@ -68,6 +68,11 @@ public:
 
 	// HACK: show the full screen_device htotal/vtotal if true (regulate with UI slider controls)
 	void set_show_border_area(bool show) { m_show_border_area = show; }
+
+	// Writes to R0-R2 take effect in the character line being scanned, as on the
+	// real chip, which compares its horizontal counter with them at every character
+	// clock (software that reprograms them within a line, e.g. on the IBM CGA)
+	void set_live_horizontal(bool live) { m_live_horizontal = live; }
 	// HACK: a static alternative of above, potentially unsafe.
 	void set_visarea_adjust(int min_x, int max_x, int min_y, int max_y)
 	{
@@ -208,6 +213,9 @@ protected:
 
 	/* timers */
 	emu_timer *m_line_timer;
+	attotime m_line_start_time;     /* when the character line being scanned started */
+	bool m_live_horizontal = false;
+	void live_horizontal_w(int reg);
 	emu_timer *m_de_off_timer;
 	emu_timer *m_cursor_on_timer;
 	emu_timer *m_cursor_off_timer;

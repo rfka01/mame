@@ -114,6 +114,10 @@ public:
 	int beam_position() const;
 	void beam_catch_up();
 	void beam_scanline();
+	device_execute_interface *m_cpu = nullptr;
+	void vram_wait();
+	uint8_t vram_r(offs_t offset);
+	void vram_w(offs_t offset, uint8_t data);
 	void beam_char(int index, int char_hdots);
 	void beam_line_out(int y);
 	void de_changed(int state);

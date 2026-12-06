@@ -374,9 +374,20 @@ void isa8_cga_device::device_start()
 	set_isa_device();
 	m_vram.resize(m_vram_size);
 	m_isa->install_device(0x3d0, 0x3df, read8sm_delegate(*this, FUNC(isa8_cga_device::io_read)), write8sm_delegate(*this, FUNC(isa8_cga_device::io_write)));
-	m_isa->install_bank(0xb8000, 0xb8000 + (std::min<size_t>)(0x8000, m_vram_size) - 1, &m_vram[0]);
-	if (m_vram_size == 0x4000)
-		m_isa->install_bank(0xbc000, 0xbffff, &m_vram[0]);
+	if (type() == ISA8_CGA)
+	{
+		// through handlers, for the wait states of the IBM card
+		m_isa->install_memory(0xb8000, 0xbffff,
+				read8sm_delegate(*this, FUNC(isa8_cga_device::vram_r)),
+				write8sm_delegate(*this, FUNC(isa8_cga_device::vram_w)));
+		m_cpu = dynamic_cast<device_execute_interface *>(&m_isa->memspace().device());
+	}
+	else
+	{
+		m_isa->install_bank(0xb8000, 0xb8000 + (std::min<size_t>)(0x8000, m_vram_size) - 1, &m_vram[0]);
+		if (m_vram_size == 0x4000)
+			m_isa->install_bank(0xbc000, 0xbffff, &m_vram[0]);
+	}
 
 	/* Initialise the CGA palette */
 
@@ -444,6 +455,7 @@ void isa8_cga_device::device_reset()
 
 	m_beam = beam_mode();
 	m_dot_clock = BIT(m_cga_config->read(), 9);
+	m_crtc->set_live_horizontal(m_beam && m_dot_clock);
 	m_line_start = machine().time();
 	m_h_done = 0;
 	m_seg_h0 = 0;
@@ -811,6 +823,17 @@ void isa8_cga_device::vsync_changed(int state)
 		// the software builds out of several CRTC frames (8088 MPH) appear
 		// where they do on a real monitor.
 		m_y = -VSYNC_TO_DISPLAY;
+
+		// raster setting changes take effect from the next frame
+		if (m_beam)
+		{
+			bool const dot_clock = BIT(m_cga_config->read(), 9);
+			if (dot_clock != m_dot_clock)
+			{
+				m_dot_clock = dot_clock;
+				m_crtc->set_live_horizontal(dot_clock);
+			}
+		}
 	}
 	m_vsync = state ? 9 : 0;
 }
@@ -862,6 +885,35 @@ void isa8_cga_device::de_changed(int state)
 		}
 	}
 	m_de = state;
+}
+
+//-------------------------------------------------
+//  video memory access (IBM CGA)
+//-------------------------------------------------
+
+void isa8_cga_device::vram_wait()
+{
+	// The IBM CGA shares its memory with the display fetches and lets the CPU in at one
+	// point of each low resolution character clock (16 dot clocks, 5 1/3 CPU clocks), so an
+	// access waits for that slot and then some: 3 to 8 wait states depending on the phase.
+	if (!m_beam || !m_cpu)
+		return;
+	u64 const dot = machine().time().as_ticks(XTAL(14'318'181).value());
+	int const to_slot = int((16 - (dot & 15)) & 15);
+	m_cpu->adjust_icount(-(3 + to_slot / 3));
+}
+
+uint8_t isa8_cga_device::vram_r(offs_t offset)
+{
+	if (!machine().side_effects_disabled())
+		vram_wait();
+	return m_vram[offset & 0x3fff];
+}
+
+void isa8_cga_device::vram_w(offs_t offset, uint8_t data)
+{
+	vram_wait();
+	m_vram[offset & 0x3fff] = data;
 }
 
 void isa8_cga_device::beam_scanline()
