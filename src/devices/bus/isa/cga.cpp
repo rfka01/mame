@@ -87,6 +87,8 @@ TODO:
 #include "cga.h"
 #include "video/cgapal.h"
 
+#include <algorithm>
+
 #define VERBOSE_CGA 0       /* CGA (Color Graphics Adapter) */
 
 #define CGA_SCREEN_NAME "screen"
@@ -140,6 +142,12 @@ static INPUT_PORTS_START( cga )
 	PORT_CONFSETTING(0x40, "Amstrad PPC512")
 	PORT_CONFSETTING(0x60, "ATI")
 	PORT_CONFSETTING(0x80, "Paradise")
+	PORT_CONFNAME( 0x100, 0x000, "CGA composite output")
+	PORT_CONFSETTING(0x000, "Old (1981, chroma and intensity only)")
+	PORT_CONFSETTING(0x100, "New (1983, adds R, G and B to luma)")
+	PORT_CONFNAME( 0x200, 0x000, "CGA raster")
+	PORT_CONFSETTING(0x000, "Scanline (CRTC state at HSYNC)")
+	PORT_CONFSETTING(0x200, "Dot clock (changes within a line)")
 INPUT_PORTS_END
 
 
@@ -184,8 +192,35 @@ MC6845_UPDATE_ROW( isa8_cga_device::crtc_update_row )
 		return;
 
 	y = m_y;
-	if (m_y >= bitmap.height())
+	if (m_y < 0 || m_y >= bitmap.height())
 		return;
+
+	// The row is drawn when the CRTC scans it (the screen is updated at every
+	// HSYNC, see hsync_changed), so take the address, raster line and display
+	// enable from the CRTC's own counters instead of working them out from the
+	// screen line.  Software that restarts the CRTC frame several times per
+	// monitor frame and reloads the start address each time (the 1K colour
+	// modes in 8088 MPH: R4 = 1, R9 = 0, a new start address every two lines)
+	// is shown as on a real CGA.
+	{
+		uint16_t line_ma;
+		uint8_t line_ra;
+		bool line_de;
+		int line_cursor;
+		m_crtc->get_line_state(line_ma, line_ra, line_de, line_cursor);
+		if (!line_de)
+		{
+			// border (overscan) colour outside the displayed area, black in 640 dot graphics
+			uint32_t const border = m_palette->pen(BIT(m_mode_control, 4) ? 0 : (m_color_select & 0x0f));
+			uint32_t *const p = &bitmap.pix(y);
+			for (int x = cliprect.left(); x <= cliprect.right(); x++)
+				p[x] = border;
+			return;
+		}
+		ma = line_ma;
+		ra = line_ra;
+		cursor_x = line_cursor;
+	}
 
 	switch (m_update_row_type)
 	{
@@ -282,6 +317,7 @@ void isa8_cga_device::device_add_mconfig(machine_config &config)
 	m_crtc->set_update_row_callback(FUNC(isa8_cga_device::crtc_update_row));
 	m_crtc->out_hsync_callback().set(FUNC(isa8_cga_device::hsync_changed));
 	m_crtc->out_vsync_callback().set(FUNC(isa8_cga_device::vsync_changed));
+	m_crtc->out_de_callback().set(FUNC(isa8_cga_device::de_changed));
 	m_crtc->set_reconfigure_callback(FUNC(isa8_cga_device::reconfigure));
 }
 
@@ -372,6 +408,20 @@ void isa8_cga_device::device_start()
 	save_item(NAME(m_update_row_type));
 	save_item(NAME(m_vsync));
 	save_item(NAME(m_hsync));
+	save_item(NAME(m_de));
+
+	m_linebuf.resize(LINE_HDOTS + 8, 0);
+	m_composite_line.resize(LINE_HDOTS + 16);
+	m_bitmap.allocate(VISIBLE_W, VISIBLE_H);
+	m_bitmap.fill(rgb_t::black());
+	save_item(NAME(m_line_start));
+	save_item(NAME(m_h_done));
+	save_item(NAME(m_line_phase));
+	save_item(NAME(m_seg_h0));
+	save_item(NAME(m_seg_ma));
+	save_item(NAME(m_seg_ra));
+	save_item(NAME(m_seg_cursor));
+	save_item(NAME(m_linebuf));
 	save_item(NAME(m_vram));
 	save_item(NAME(m_plantronics));
 	save_item(NAME(m_y));
@@ -391,6 +441,15 @@ void isa8_cga_device::device_reset()
 	m_color_select = 0;
 	m_y = 0;
 	memset(m_palette_lut_2bpp, 0, sizeof(m_palette_lut_2bpp));
+
+	m_beam = beam_mode();
+	m_dot_clock = BIT(m_cga_config->read(), 9);
+	m_line_start = machine().time();
+	m_h_done = 0;
+	m_seg_h0 = 0;
+	m_char_index = -1;
+	if (m_beam)
+		m_screen->set_visible_area(0, VISIBLE_W - 1, 0, VISIBLE_H - 1);
 }
 
 /***************************************************************************
@@ -402,7 +461,10 @@ void isa8_cga_device::device_reset()
 
 uint32_t isa8_cga_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
-	m_crtc->screen_update( screen, bitmap, cliprect);
+	if (m_beam)
+		copybitmap(bitmap, m_bitmap, 0, 0, 0, 0, cliprect);
+	else
+		m_crtc->screen_update( screen, bitmap, cliprect);
 
 	/* Check for changes in font dipsetting */
 	switch (CGA_FONT)
@@ -701,8 +763,33 @@ MC6845_UPDATE_ROW( isa8_cga_device::cga_gfx_1bpp_update_row )
 void isa8_cga_device::hsync_changed(int state)
 {
 	m_hsync = state ? 1 : 0;
+	if (!state && m_beam)
+		m_hsync_width = beam_position();
+	if (state && m_beam)
+	{
+		// the monitor starts a new scanline: hand over the one just scanned
+		if (m_dot_clock)
+			beam_catch_up();
+		else
+			beam_scanline();
+		if (!m_vsync && m_y >= 0 && m_y < VISIBLE_H)
+			beam_line_out(m_y);
+		int const h = beam_position();
+		m_line_start = machine().time();
+		m_line_phase = (m_line_phase + h) & 3;
+		m_seg_h0 -= h;
+		m_h_done = 0;
+
+	}
 	if (state && !m_vsync)
 	{
+		if (m_y < 0)
+		{
+			// blanked lines between the end of VSYNC and the top of the picture
+			if (++m_y == 0)
+				m_screen->reset_origin();
+			return;
+		}
 		m_screen->update_now();
 		m_y++;
 	}
@@ -717,17 +804,228 @@ void isa8_cga_device::vsync_changed(int state)
 	}
 	else
 	{
-		m_screen->reset_origin();
-		m_y = 0;
+		// The monitor starts the picture a fixed time after the vertical
+		// retrace: in the BIOS modes (VSYNC for 16 lines from line 224 of 262)
+		// the first displayed line comes 22 lines after the end of VSYNC.
+		// Line 0 of the screen is put there (see hsync_changed), so that frames
+		// the software builds out of several CRTC frames (8088 MPH) appear
+		// where they do on a real monitor.
+		m_y = -VSYNC_TO_DISPLAY;
 	}
 	m_vsync = state ? 9 : 0;
 }
 
 MC6845_RECONFIGURE( isa8_cga_device::reconfigure )
 {
+	if (m_beam)
+	{
+		// the monitor's raster does not follow the CRTC programming
+		m_screen->set_visible_area(0, VISIBLE_W - 1, 0, VISIBLE_H - 1);
+		return;
+	}
 	rectangle curvisarea = m_screen->visible_area();
 	m_screen->set_visible_area(visarea.left(), visarea.right(), curvisarea.top(), curvisarea.bottom());
 }
+
+//-------------------------------------------------
+//  raster beam renderer (IBM CGA)
+//-------------------------------------------------
+
+bool isa8_cga_device::beam_mode() const
+{
+	if (type() != ISA8_CGA || CGA_CHIPSET != CGA_CHIPSET_IBM)
+		return false;
+	return CGA_MONITOR != CGA_MONITOR_LCD;
+}
+
+int isa8_cga_device::beam_position() const
+{
+	// dot clocks since the last HSYNC
+	attotime const half_dot = attotime::from_ticks(1, XTAL(14'318'181).value() * 2);
+	u64 const h = (machine().time() - m_line_start + half_dot).as_ticks(XTAL(14'318'181).value());
+	return int(std::min<u64>(h, 0x7fffffff));
+}
+
+void isa8_cga_device::de_changed(int state)
+{
+	if (m_beam && m_dot_clock)
+	{
+		beam_catch_up();
+		if (state)
+		{
+			// a CRTC line starts its displayed characters here
+			bool de;
+			m_crtc->get_line_state(m_seg_ma, m_seg_ra, de, m_seg_cursor);
+			m_seg_h0 = beam_position();
+			m_char_index = -1;
+
+		}
+	}
+	m_de = state;
+}
+
+void isa8_cga_device::beam_scanline()
+{
+	// Scanline raster: the line is drawn from the state of the CRTC line that holds HSYNC,
+	// with the register contents valid at HSYNC.  This keeps lines in register when
+	// software reprograms the horizontal registers within a line (Area 5150), which MAME's
+	// CRTC only evaluates at the start of each character line.
+	uint8_t const border = m_color_select & 0x0f;
+	std::fill_n(&m_linebuf[0], LINE_HDOTS, border);
+	if (!BIT(m_mode_control, 3))
+		return;
+
+	bool de;
+	m_crtc->get_line_state(m_seg_ma, m_seg_ra, de, m_seg_cursor);
+	if (!de)
+		return;
+
+	int const char_hdots = BIT(m_mode_control, 0) ? 8 : 16;
+	int const columns = std::min<int>(m_crtc->get_horiz_disp(), (LINE_HDOTS - HSYNC_TO_DISPLAY) / char_hdots);
+	m_char_index = -1;
+	for (int i = 0; i < columns; i++)
+	{
+		beam_char(i, char_hdots);
+		std::copy_n(m_char_pixels, char_hdots, &m_linebuf[HSYNC_TO_DISPLAY + i * char_hdots]);
+	}
+	m_char_index = -1;
+}
+
+void isa8_cga_device::beam_catch_up()
+{
+	// draw everything the beam has passed since the last call with the
+	// register contents valid until now
+	int const h = std::min(beam_position(), LINE_HDOTS);
+	if (h <= m_h_done)
+		return;
+
+	uint8_t const border = m_color_select & 0x0f;
+	bool const active = m_de && BIT(m_mode_control, 3);
+	int const char_hdots = BIT(m_mode_control, 0) ? 8 : 16;
+
+	for (int x = m_h_done; x < h; x++)
+	{
+		uint8_t c = border;
+		if (active)
+		{
+			int const rel = x - m_seg_h0;
+			if (rel >= 0)
+			{
+				int const index = rel / char_hdots;
+				if (index != m_char_index)
+					beam_char(index, char_hdots);
+				c = m_char_pixels[rel % char_hdots];
+			}
+		}
+		m_linebuf[x] = c;
+	}
+	m_h_done = h;
+}
+
+void isa8_cga_device::beam_char(int index, int char_hdots)
+{
+	// RGBI colours of one character clock, one entry per dot clock
+	m_char_index = index;
+	uint16_t const ma = m_seg_ma + index;
+	uint8_t *const p = m_char_pixels;
+
+	if (!BIT(m_mode_control, 1))
+	{
+		// text: 8 pixels from the character ROM (RA0-RA2), 16 dot clocks per character in 40 column mode
+		offs_t const offset = (ma << 1) & 0x3fff;
+		uint8_t const chr = m_vram[offset];
+		uint8_t const attr = m_vram[offset + 1];
+		uint8_t data = m_chr_gen[chr * 8 + (m_seg_ra & 7)];
+		uint8_t const fg = attr & 0x0f;
+		uint8_t bg = attr >> 4;
+		if (BIT(m_mode_control, 5))
+		{
+			bg &= 0x07;
+			if (BIT(attr, 7) && (m_framecnt & 0x10))
+				data = 0x00;
+		}
+		if ((index == m_seg_cursor) && (m_framecnt & 0x08))
+			data = 0xff;
+		for (int i = 0; i < 8; i++)
+		{
+			uint8_t const c = BIT(data, 7 - i) ? fg : bg;
+			if (char_hdots == 16)
+				p[2 * i] = p[2 * i + 1] = c;
+			else
+				p[i] = c;
+		}
+	}
+	else
+	{
+		// graphics: two bytes per character, RA0 selects the odd scanline bank
+		offs_t const offset = (((ma & 0x0fff) << 1) | ((m_seg_ra & 1) << 13)) & 0x3fff;
+		uint16_t const data = (m_vram[offset] << 8) | m_vram[offset + 1];
+		if (BIT(m_mode_control, 4))
+		{
+			// 640 dots: one bit per pixel in the foreground colour
+			uint8_t const fg = m_color_select & 0x0f;
+			for (int i = 0; i < char_hdots; i++)
+				p[i] = BIT(data, 15 - (i * 16 / char_hdots)) ? fg : 0;
+		}
+		else
+		{
+			// 320 dots: two bits per pixel through the palette
+			for (int i = 0; i < 8; i++)
+			{
+				uint8_t const c = m_palette_lut_2bpp[(data >> (14 - 2 * i)) & 3];
+				if (char_hdots == 16)
+					p[2 * i] = p[2 * i + 1] = c;
+				else
+					p[i] = c;
+			}
+		}
+	}
+}
+
+void isa8_cga_device::beam_line_out(int y)
+{
+	uint32_t *const dst = &m_bitmap.pix(y);
+	uint8_t const *const src = &m_linebuf[HSYNC_TO_DISPLAY];
+
+	switch (CGA_MONITOR)
+	{
+	case CGA_MONITOR_COMPOSITE:
+	case CGA_MONITOR_TELEVISION:
+		{
+			// No colour burst with the B/W bit set.  The burst is gated from HSYNC: in 80 column
+			// text mode the BIOS HSYNC (10 characters) is too short for it, and only a border
+			// colour seen in its place or an HSYNC of 15 or 16 characters (R3 = 15 or 0) gives the
+			// monitor a colour reference.
+			bool const hires_text = (m_mode_control & 0x03) == 0x01;
+			bool const hires_gfx = (m_mode_control & 0x12) == 0x12;
+			bool const burst = !BIT(m_mode_control, 2) && (!hires_text || (m_color_select & 0x0f) || (m_hsync_width >= 120));
+			m_composite.update(m_mode_control, burst, BIT(m_cga_config->read(), 8));
+
+			// the filter counts carrier phases from its first dot: start it on phase 0
+			int const lead = 8 + (m_line_phase & 3);
+			int const count = VISIBLE_W + 16 + 4;
+			m_composite.process(&m_linebuf[HSYNC_TO_DISPLAY - lead], count, hires_gfx ? 0 : (m_color_select & 0x0f), &m_composite_line[0]);
+			std::copy_n(&m_composite_line[lead], VISIBLE_W, dst);
+		}
+		break;
+
+	case CGA_MONITOR_MONO:
+		for (int x = 0; x < VISIBLE_W; x++)
+		{
+			rgb_t const c = m_palette->pen_color(src[x]);
+			uint8_t const l = uint8_t((c.r() * 299 + c.g() * 587 + c.b() * 114) / 1000);
+			dst[x] = rgb_t(l, l, l);
+		}
+		break;
+
+	default:
+		for (int x = 0; x < VISIBLE_W; x++)
+			dst[x] = m_palette->pen(src[x]);
+		break;
+	}
+}
+
+
 
 void isa8_cga_device::set_palette_luts(void)
 {
@@ -917,7 +1215,10 @@ uint8_t isa8_cga_device::io_read(offs_t offset)
 		data = m_crtc->register_r();
 		break;
 	case 10:
-		data = m_vsync | ((data & 0x40) >> 4) | m_hsync;
+		// bit 0 is set whenever the CRTC's display enable is inactive, during
+		// horizontal and vertical blanking (programs wait for it to find the
+		// start of the displayed area), bit 3 during vertical sync
+		data = (m_vsync & 0x08) | ((data & 0x40) >> 4) | (m_de ? 0x00 : 0x01);
 		break;
 	}
 	return data;
@@ -927,6 +1228,9 @@ uint8_t isa8_cga_device::io_read(offs_t offset)
 
 void isa8_cga_device::io_write(offs_t offset, uint8_t data)
 {
+	if (m_beam && m_dot_clock)
+		beam_catch_up(); // the change shows from the current beam position on
+
 	switch (offset)
 	{
 	case 0: case 2: case 4: case 6:

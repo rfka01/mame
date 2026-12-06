@@ -120,6 +120,12 @@ public:
 	/* return the current value on the RA0-RA4 pins */
 	uint8_t get_ra();
 
+	/* state of the character line being scanned: line start address, raster
+	   address, display enable and cursor column (-1 if none), for drivers that
+	   draw each line when it is scanned instead of the whole frame at once */
+	void get_line_state(uint16_t &ma, uint8_t &ra, bool &de, int &cursor_x);
+	uint8_t get_horiz_disp() const { return m_horiz_disp; }
+
 	/* simulates the LO->HI clocking of the light pen pin (pin 3) */
 	void assert_light_pen_input();
 	void assert_light_pen_input(u16);

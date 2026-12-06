@@ -782,6 +782,15 @@ uint8_t mc6845_device::get_ra()
 }
 
 
+void mc6845_device::get_line_state(uint16_t &ma, uint8_t &ra, bool &de, int &cursor_x)
+{
+	ma = m_line_address;
+	ra = m_raster_counter;
+	de = m_line_enable_ff;
+	cursor_x = check_cursor_visible(ra, ma) ? (m_cursor_addr - ma) : -1;
+}
+
+
 void mc6845_device::assert_light_pen_input()
 {
 	/* compute the pixel coordinate of the NEXT character -- this is when the light pen latches */
