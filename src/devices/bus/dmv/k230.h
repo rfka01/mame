@@ -22,6 +22,15 @@
 //  TYPE DEFINITIONS
 //**************************************************************************
 
+// device type definition
+DECLARE_DEVICE_TYPE(DMV_K230, dmv_k230_device)
+DECLARE_DEVICE_TYPE(DMV_K231, dmv_k231_device)
+DECLARE_DEVICE_TYPE(DMV_K234, dmv_k234_device)
+DECLARE_DEVICE_TYPE(DMV_K235, dmv_k235_device)
+DECLARE_DEVICE_TYPE(DMV_K235_8088, dmv_k235_8088_device)
+DECLARE_DEVICE_TYPE(DMV_K235P, dmv_k235p_device)
+DECLARE_DEVICE_TYPE(DMV_K235P_8088, dmv_k235p_8088_device)
+
 // ======================> dmv_k230_device
 
 class dmv_k230_device :
@@ -154,9 +163,28 @@ protected:
 
 	required_device<pic8259_device> m_pic;
 
-	dmv_k235_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
+	dmv_k235_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, bool v20);
 
 	void k235_io(address_map &map) ATTR_COLD;
+
+	// What sits in the CPU socket. The 8088 and the V20 are pin compatible,
+	// and both populations have been seen in the field, so it is a variant
+	// of the card rather than a property of it.
+	const bool m_v20;
+};
+
+
+// ======================> dmv_k235_8088_device
+
+class dmv_k235_8088_device :
+		public dmv_k235_device
+{
+public:
+	// construction/destruction
+	dmv_k235_8088_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
+
+	// the two populations share one set of firmware
+	static auto parent_rom_device_type() { return &DMV_K235; }
 };
 
 
@@ -175,6 +203,9 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
+protected:
+	dmv_k235p_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, bool v20);
+
 private:
 	required_ioport             m_eprom;
 
@@ -184,11 +215,18 @@ private:
 	void k235p_mem(address_map &map) ATTR_COLD;
 };
 
-// device type definition
-DECLARE_DEVICE_TYPE(DMV_K230, dmv_k230_device)
-DECLARE_DEVICE_TYPE(DMV_K231, dmv_k231_device)
-DECLARE_DEVICE_TYPE(DMV_K234, dmv_k234_device)
-DECLARE_DEVICE_TYPE(DMV_K235, dmv_k235_device)
-DECLARE_DEVICE_TYPE(DMV_K235P, dmv_k235p_device)
+
+// ======================> dmv_k235p_8088_device
+
+class dmv_k235p_8088_device :
+		public dmv_k235p_device
+{
+public:
+	// construction/destruction
+	dmv_k235p_8088_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
+
+	// the two populations share one set of firmware
+	static auto parent_rom_device_type() { return &DMV_K235P; }
+};
 
 #endif // MAME_BUS_DMV_K230_H
