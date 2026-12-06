@@ -1216,9 +1216,14 @@ static void dmv_slot2a(device_slot_interface &device)
 
 static void dmv_slot7a(device_slot_interface &device)
 {
-	device.option_add("k230", DMV_K230);        // K230 Internal 8088 module without interrupt controller
-	device.option_add("k235", DMV_K235);        // K235 Internal 8088 module with interrupt controller
-	device.option_add("k235p", DMV_K235P);      // K235+ Internal 8088 module with interrupt controller and 1MB (homebrew, VzEkC)
+	device.option_add("k230", DMV_K230);                 // K230 Internal 8088 module without interrupt controller
+	// The CPU socket of the K235 takes an 8088 or a pin compatible V20, and
+	// both populations turn up in the field. The plain names keep the V20 the
+	// boards are usually found with, so existing command lines are unchanged.
+	device.option_add("k235", DMV_K235);                 // K235 Internal module with interrupt controller, V20
+	device.option_add("k2358088", DMV_K235_8088);        // K235 Internal module with interrupt controller, 8088
+	device.option_add("k235p", DMV_K235P);               // K235+ Internal module with interrupt controller and 1MB, V20 (homebrew, VzEkC)
+	device.option_add("k235p8088", DMV_K235P_8088);      // K235+ Internal module with interrupt controller and 1MB, 8088 (homebrew, VzEkC)
 }
 
 void dmv_state::dmv(machine_config &config)

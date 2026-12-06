@@ -255,8 +255,10 @@ INPUT_PORTS_END
 DEFINE_DEVICE_TYPE(DMV_K230, dmv_k230_device, "dmv_k230", "K230 8088 without interrupt controller")
 DEFINE_DEVICE_TYPE(DMV_K231, dmv_k231_device, "dmv_k231", "K231 8088 without interrupt controller")
 DEFINE_DEVICE_TYPE(DMV_K234, dmv_k234_device, "dmv_k234", "K234 68008")
-DEFINE_DEVICE_TYPE(DMV_K235, dmv_k235_device, "dmv_k235", "K235 8088 with interrupt controller")
-DEFINE_DEVICE_TYPE(DMV_K235P, dmv_k235p_device, "dmv_k235p", "K235+ 8088 with interrupt controller and 1MB (homebrew)")
+DEFINE_DEVICE_TYPE(DMV_K235, dmv_k235_device, "dmv_k235", "K235 V20 with interrupt controller")
+DEFINE_DEVICE_TYPE(DMV_K235_8088, dmv_k235_8088_device, "dmv_k235_8088", "K235 8088 with interrupt controller")
+DEFINE_DEVICE_TYPE(DMV_K235P, dmv_k235p_device, "dmv_k235p", "K235+ V20 with interrupt controller and 1MB (homebrew)")
+DEFINE_DEVICE_TYPE(DMV_K235P_8088, dmv_k235p_8088_device, "dmv_k235p_8088", "K235+ 8088 with interrupt controller and 1MB (homebrew)")
 
 //**************************************************************************
 //  LIVE DEVICE
@@ -306,12 +308,21 @@ dmv_k234_device::dmv_k234_device(const machine_config &mconfig, const char *tag,
 //-------------------------------------------------
 
 dmv_k235_device::dmv_k235_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: dmv_k235_device(mconfig, DMV_K235, tag, owner, clock)
+	: dmv_k235_device(mconfig, DMV_K235, tag, owner, clock, true)
 {
 }
 
-dmv_k235_device::dmv_k235_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
-	: dmv_k230_device(mconfig, type, tag, owner, clock), m_pic(*this, "pic8259")
+dmv_k235_device::dmv_k235_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, bool v20)
+	: dmv_k230_device(mconfig, type, tag, owner, clock), m_pic(*this, "pic8259"), m_v20(v20)
+{
+}
+
+//-------------------------------------------------
+//  dmv_k235_8088_device - constructor
+//-------------------------------------------------
+
+dmv_k235_8088_device::dmv_k235_8088_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: dmv_k235_device(mconfig, DMV_K235_8088, tag, owner, clock, false)
 {
 }
 
@@ -320,7 +331,21 @@ dmv_k235_device::dmv_k235_device(const machine_config &mconfig, device_type type
 //-------------------------------------------------
 
 dmv_k235p_device::dmv_k235p_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: dmv_k235_device(mconfig, DMV_K235P, tag, owner, clock), m_eprom(*this, "EPROM")
+	: dmv_k235p_device(mconfig, DMV_K235P, tag, owner, clock, true)
+{
+}
+
+dmv_k235p_device::dmv_k235p_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, bool v20)
+	: dmv_k235_device(mconfig, type, tag, owner, clock, v20), m_eprom(*this, "EPROM")
+{
+}
+
+//-------------------------------------------------
+//  dmv_k235p_8088_device - constructor
+//-------------------------------------------------
+
+dmv_k235p_8088_device::dmv_k235p_8088_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: dmv_k235p_device(mconfig, DMV_K235P_8088, tag, owner, clock, false)
 {
 }
 
@@ -402,12 +427,24 @@ void dmv_k234_device::device_add_mconfig(machine_config &config)
 
 void dmv_k235_device::device_add_mconfig(machine_config &config)
 {
-	v20_device &maincpu(V20(config, m_maincpu, XTAL(15'000'000) / 3));
-	maincpu.set_addrmap(AS_PROGRAM, &dmv_k235_device::k230_mem);
-	maincpu.set_addrmap(AS_IO, &dmv_k235_device::k235_io);
-	maincpu.set_irq_acknowledge_callback("pic8259", FUNC(pic8259_device::inta_cb));
-	maincpu.esc_opcode_handler().set(FUNC(dmv_k235_device::esc_opcode_w));
-	maincpu.esc_data_handler().set(FUNC(dmv_k235_device::esc_data_w));
+	// D1 is an 8088 on the schematic and the boards have been found with
+	// either part fitted; the socket takes both. Only the ESC handlers need
+	// the concrete type, everything else is set through the finder.
+	if (m_v20)
+	{
+		v20_device &maincpu(V20(config, m_maincpu, XTAL(15'000'000) / 3));
+		maincpu.esc_opcode_handler().set(FUNC(dmv_k235_device::esc_opcode_w));
+		maincpu.esc_data_handler().set(FUNC(dmv_k235_device::esc_data_w));
+	}
+	else
+	{
+		i8088_cpu_device &maincpu(I8088(config, m_maincpu, XTAL(15'000'000) / 3));
+		maincpu.esc_opcode_handler().set(FUNC(dmv_k235_device::esc_opcode_w));
+		maincpu.esc_data_handler().set(FUNC(dmv_k235_device::esc_data_w));
+	}
+	m_maincpu->set_addrmap(AS_PROGRAM, &dmv_k235_device::k230_mem);
+	m_maincpu->set_addrmap(AS_IO, &dmv_k235_device::k235_io);
+	m_maincpu->set_irq_acknowledge_callback("pic8259", FUNC(pic8259_device::inta_cb));
 
 	PIC8259(config, m_pic);
 	m_pic->out_int_callback().set_inputline(m_maincpu, 0);
@@ -420,7 +457,6 @@ void dmv_k235p_device::device_add_mconfig(machine_config &config)
 {
 	dmv_k235_device::device_add_mconfig(config);
 
-	// D1 is an 8088 on the schematic, the boards are built with a V20 as on the K235
 	m_maincpu->set_addrmap(AS_PROGRAM, &dmv_k235p_device::k235p_mem);
 }
 
