@@ -820,10 +820,10 @@ void isa8_cga_device::vsync_changed(int state)
 		// The monitor starts the picture a fixed time after the vertical
 		// retrace: in the BIOS modes (VSYNC for 16 lines from line 224 of 262)
 		// the first displayed line comes 22 lines after the end of VSYNC.
-		// Line 0 of the screen is put there (see hsync_changed), so that frames
-		// the software builds out of several CRTC frames (8088 MPH) appear
-		// where they do on a real monitor.
-		m_y = -VSYNC_TO_DISPLAY;
+		// Line 0 of the picture is put there, below BORDER_H lines of overscan
+		// (see hsync_changed), so that frames the software builds out of several
+		// CRTC frames (8088 MPH) appear where they do on a real monitor.
+		m_y = BORDER_H - VSYNC_TO_DISPLAY;
 
 		// raster setting changes take effect from the next frame
 		if (m_beam)
@@ -917,13 +917,20 @@ void isa8_cga_device::vram_w(offs_t offset, uint8_t data)
 	m_vram[offset & 0x3fff] = data;
 }
 
+uint8_t isa8_cga_device::beam_border() const
+{
+	// the colour register gives the border in text and 320 dot graphics; in 640 dot
+	// graphics it is the foreground colour and the border stays black
+	return BIT(m_mode_control, 4) ? 0 : (m_color_select & 0x0f);
+}
+
 void isa8_cga_device::beam_scanline()
 {
 	// Scanline raster: the line is drawn from the state of the CRTC line that holds HSYNC,
 	// with the register contents valid at HSYNC.  This keeps lines in register when
 	// software reprograms the horizontal registers within a line (Area 5150), which MAME's
 	// CRTC only evaluates at the start of each character line.
-	uint8_t const border = m_color_select & 0x0f;
+	uint8_t const border = beam_border();
 	std::fill_n(&m_linebuf[0], LINE_HDOTS, border);
 	if (!BIT(m_mode_control, 3))
 		return;
@@ -952,7 +959,7 @@ void isa8_cga_device::beam_catch_up()
 	if (h <= m_h_done)
 		return;
 
-	uint8_t const border = m_color_select & 0x0f;
+	uint8_t const border = beam_border();
 	bool const active = m_de && BIT(m_mode_control, 3);
 	int const char_hdots = BIT(m_mode_control, 0) ? 8 : 16;
 
@@ -1038,7 +1045,7 @@ void isa8_cga_device::beam_char(int index, int char_hdots)
 void isa8_cga_device::beam_line_out(int y)
 {
 	uint32_t *const dst = &m_bitmap.pix(y);
-	uint8_t const *const src = &m_linebuf[HSYNC_TO_DISPLAY];
+	uint8_t const *const src = &m_linebuf[HSYNC_TO_DISPLAY - BORDER_W];
 
 	switch (CGA_MONITOR)
 	{
@@ -1057,7 +1064,7 @@ void isa8_cga_device::beam_line_out(int y)
 			// the filter counts carrier phases from its first dot: start it on phase 0
 			int const lead = 8 + (m_line_phase & 3);
 			int const count = VISIBLE_W + 16 + 4;
-			m_composite.process(&m_linebuf[HSYNC_TO_DISPLAY - lead], count, hires_gfx ? 0 : (m_color_select & 0x0f), &m_composite_line[0]);
+			m_composite.process(&m_linebuf[HSYNC_TO_DISPLAY - BORDER_W - lead], count, hires_gfx ? 0 : (m_color_select & 0x0f), &m_composite_line[0]);
 			std::copy_n(&m_composite_line[lead], VISIBLE_W, dst);
 		}
 		break;

@@ -92,8 +92,10 @@ public:
 	// signals like an NTSC monitor would.
 	static constexpr int LINE_HDOTS = 1024;      // dot clocks kept per scanline (912 in the BIOS modes)
 	static constexpr int HSYNC_TO_DISPLAY = 192; // dot clocks from HSYNC to the first displayed character in the BIOS modes
-	static constexpr int VISIBLE_W = 640;
-	static constexpr int VISIBLE_H = 200;
+	static constexpr int BORDER_W = 40;          // overscan shown left and right of the BIOS picture, in dot clocks
+	static constexpr int BORDER_H = 20;          // and above and below it, in lines
+	static constexpr int VISIBLE_W = 640 + 2 * BORDER_W;
+	static constexpr int VISIBLE_H = 200 + 2 * BORDER_H;
 	bool    m_beam = false;
 	bool    m_dot_clock = false;
 	attotime m_line_start;
@@ -114,6 +116,7 @@ public:
 	int beam_position() const;
 	void beam_catch_up();
 	void beam_scanline();
+	uint8_t beam_border() const;
 	device_execute_interface *m_cpu = nullptr;
 	void vram_wait();
 	uint8_t vram_r(offs_t offset);
