@@ -1057,7 +1057,11 @@ void i8088cx_device::biu_bus_begin_fetch()
 // become Tw states between T3 and T4
 void i8088cx_device::biu_do_bus_transfer()
 {
-	int const icount = m_icount;
+	// A device asking for wait states takes them from the cycle counter
+	// (adjust_icount), which advances total_cycles(); a timer adjusted during the
+	// access may abort the timeslice instead, which zeroes the counter but leaves
+	// total_cycles() alone.  Only the former become wait states.
+	u64 const total = total_cycles();
 	switch (m_bus_latch)
 	{
 	case BS_CODE:
@@ -1076,10 +1080,11 @@ void i8088cx_device::biu_do_bus_transfer()
 	default:
 		break;
 	}
-	if (m_icount < icount)
+	int const waits = int(total_cycles() - total);
+	if (waits > 0)
 	{
-		m_wait_states += icount - m_icount;
-		m_icount = icount;
+		m_wait_states += waits;
+		m_icount += waits;
 	}
 }
 
