@@ -68,4 +68,23 @@ HP LaserJet IIIP: paper and control panel
 		<screen tag="paper"><bounds x="0" y="0" width="637" height="877" /></screen>
 		<group ref="panel"><bounds x="0" y="887" width="637" height="200" /></group>
 	</view>
+
+	<!-- the computer's first screen (4:3 assumed; the index is filled in by the driver) beside the printer -->
+	<view name="Computer, Paper and Control Panel">
+		<screen index="0"><bounds x="0" y="0" width="1449" height="1087" /></screen>
+		<screen tag="paper"><bounds x="1459" y="0" width="637" height="877" /></screen>
+		<group ref="panel"><bounds x="1459" y="887" width="637" height="200" /></group>
+	</view>
+
+	<!-- seen from the front: the control panel at the top, the page turned by 180 degrees -->
+	<view name="Paper and Control Panel, Upside Down">
+		<group ref="panel"><bounds x="0" y="0" width="637" height="200" /></group>
+		<screen tag="paper"><bounds x="0" y="210" width="637" height="877" /><orientation rotate="180" /></screen>
+	</view>
+
+	<view name="Computer, Paper and Control Panel, Upside Down">
+		<screen index="0"><bounds x="0" y="0" width="1449" height="1087" /></screen>
+		<group ref="panel"><bounds x="1459" y="0" width="637" height="200" /></group>
+		<screen tag="paper"><bounds x="1459" y="210" width="637" height="877" /><orientation rotate="180" /></screen>
+	</view>
 </mamelayout>

@@ -15,6 +15,7 @@
 #include "bus/hp_djp_card/slot.h"
 #include "machine/bitmap_printer.h"
 #include "machine/eepromser.h"
+#include "machine/printer_host_layout.h"
 
 #include <vector>
 
@@ -119,8 +120,7 @@ private:
 	bool m_pen_sense;
 	bool m_nozzle_sense;                 // a fired nozzle answered (nozzle test)
 	int m_pf_phase;
-	internal_layout m_layout;            // the layout with the host's screen filled in
-	std::vector<u8> m_layout_data;
+	printer_host_layout m_layout;        // the layout with the host's screen filled in
 	bool m_sheet;
 	int m_sheet_lead;
 	int m_sheet_len;

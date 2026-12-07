@@ -6,7 +6,7 @@
 
     The printers with their Centronics parallel interface; see
     bus/centronics/hp_lj4.h for the devices that plug into a computer's
-    port, and hp/laserjet4p.cpp for the printers on their own.
+    port, and hp/laserjet4.cpp for the printers on their own.
 
 ***************************************************************************/
 
@@ -19,6 +19,7 @@
 #include "cpu/i960/i960.h"
 #include "imagedev/pdfprinter.h"
 #include "machine/eepromser.h"
+#include "machine/printer_host_layout.h"
 
 #include "diserial.h"
 #include "screen.h"
@@ -56,9 +57,12 @@ public:
 	auto dtr_cb() { return m_dtr_cb.bind(); }
 
 protected:
+	printer_host_layout m_layout;   // the layout with the computer's screen filled in
+
 	hp_lj4_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, bool lj4);
 
 	// device_t implementation
+	virtual void device_config_complete() override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 	virtual void device_post_load() override ATTR_COLD;
@@ -87,9 +91,9 @@ private:
 	// sheet's top edge); the LaserJet 4 sends 116, its PCL pages then land where those of
 	// the 4 Plus do
 	static constexpr int PAGE_X0 = 112;
-	static constexpr int PAGE_Y0_LJ4P = -230;
+	static constexpr int PAGE_Y0_LJ4PLUS = -230;
 	static constexpr int PAGE_Y0_LJ4 = -116;
-	int page_y0() const { return m_lj4 ? PAGE_Y0_LJ4 : PAGE_Y0_LJ4P; }
+	int page_y0() const { return m_lj4 ? PAGE_Y0_LJ4 : PAGE_Y0_LJ4PLUS; }
 	static constexpr int VIEW_W = (PAGE_W + 7) / 8;           // paper view, 1/8 scale
 	static constexpr int VIEW_H = PAGE_H / 8;
 
@@ -218,13 +222,13 @@ private:
 };
 
 
-class hp_lj4p_device : public hp_lj4_device
+class hp_lj4plus_device : public hp_lj4_device
 {
 public:
-	hp_lj4p_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
+	hp_lj4plus_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
 
 protected:
-	hp_lj4p_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock);
+	hp_lj4plus_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock);
 
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
@@ -232,7 +236,7 @@ protected:
 
 
 // the 4 Plus with the PostScript SIMM (and 6 MB)
-class hp_lj4mp_device : public hp_lj4p_device
+class hp_lj4mp_device : public hp_lj4plus_device
 {
 public:
 	hp_lj4mp_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
@@ -244,7 +248,7 @@ protected:
 
 
 DECLARE_DEVICE_TYPE(HP_LJ4, hp_lj4_device)
-DECLARE_DEVICE_TYPE(HP_LJ4P, hp_lj4p_device)
-DECLARE_DEVICE_TYPE(HP_LJ4MP, hp_lj4mp_device)
+DECLARE_DEVICE_TYPE(HP_LJ4PLUS, hp_lj4plus_device)
+DECLARE_DEVICE_TYPE(HP_LJ4MPLUS, hp_lj4mp_device)
 
 #endif // MAME_MACHINE_HP_LJ4_H

@@ -66,33 +66,33 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4(config, m_printer); printer_lines(); }
 };
 
-class rs232_hp_lj4p_device : public rs232_hp_lj4_device_base<hp_lj4p_device>
+class rs232_hp_lj4plus_device : public rs232_hp_lj4_device_base<hp_lj4plus_device>
 {
 public:
-	rs232_hp_lj4p_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-		rs232_hp_lj4_device_base<hp_lj4p_device>(mconfig, RS232_HP_LJ4P, tag, owner, clock)
+	rs232_hp_lj4plus_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
+		rs232_hp_lj4_device_base<hp_lj4plus_device>(mconfig, RS232_HP_LJ4PLUS, tag, owner, clock)
 	{
 	}
 
 protected:
-	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4P(config, m_printer); printer_lines(); }
+	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4PLUS(config, m_printer); printer_lines(); }
 };
 
 class rs232_hp_lj4mp_device : public rs232_hp_lj4_device_base<hp_lj4mp_device>
 {
 public:
 	rs232_hp_lj4mp_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-		rs232_hp_lj4_device_base<hp_lj4mp_device>(mconfig, RS232_HP_LJ4MP, tag, owner, clock)
+		rs232_hp_lj4_device_base<hp_lj4mp_device>(mconfig, RS232_HP_LJ4MPLUS, tag, owner, clock)
 	{
 	}
 
 protected:
-	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4MP(config, m_printer); printer_lines(); }
+	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4MPLUS(config, m_printer); printer_lines(); }
 };
 
 } // anonymous namespace
 
 
 DEFINE_DEVICE_TYPE_PRIVATE(RS232_HP_LJ4, device_rs232_port_interface, rs232_hp_lj4_device, "rs232_hplj4", "HP LaserJet 4 (RS-232)")
-DEFINE_DEVICE_TYPE_PRIVATE(RS232_HP_LJ4P, device_rs232_port_interface, rs232_hp_lj4p_device, "rs232_hplj4p", "HP LaserJet 4 Plus (RS-232)")
-DEFINE_DEVICE_TYPE_PRIVATE(RS232_HP_LJ4MP, device_rs232_port_interface, rs232_hp_lj4mp_device, "rs232_hplj4mp", "HP LaserJet 4M Plus (RS-232)")
+DEFINE_DEVICE_TYPE_PRIVATE(RS232_HP_LJ4PLUS, device_rs232_port_interface, rs232_hp_lj4plus_device, "rs232_hplj4plus", "HP LaserJet 4 Plus (RS-232)")
+DEFINE_DEVICE_TYPE_PRIVATE(RS232_HP_LJ4MPLUS, device_rs232_port_interface, rs232_hp_lj4mp_device, "rs232_hplj4mplus", "HP LaserJet 4M Plus (RS-232)")

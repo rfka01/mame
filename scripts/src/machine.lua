@@ -1673,6 +1673,18 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/printer_host_layout.h,MACHINES["PRINTER_HOST_LAYOUT"] = true
+---------------------------------------------------
+
+if MACHINES["PRINTER_HOST_LAYOUT"] then
+	files {
+		MAME_DIR .. "src/devices/machine/printer_host_layout.cpp",
+		MAME_DIR .. "src/devices/machine/printer_host_layout.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/hp_dj320.h,MACHINES["HP_DJ320"] = true
 ---------------------------------------------------
 
@@ -1744,12 +1756,10 @@ if MACHINES["HP_LJ3P"] then
 
 	dependency {
 		{ MAME_DIR .. "src/devices/machine/hp_lj3p.cpp", GEN_DIR .. "emu/layout/hplj3p.lh" },
-		{ MAME_DIR .. "src/devices/machine/hp_lj3p.cpp", GEN_DIR .. "emu/layout/hplj3p_host.lh" },
 	}
 
 	custombuildtask {
 		layoutbuildtask("emu/layout", "hplj3p"),
-		layoutbuildtask("emu/layout", "hplj3p_host"),
 	}
 end
 
@@ -1766,12 +1776,12 @@ if MACHINES["HP_LJ4"] then
 
 	dependency {
 		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4.lh" },
-		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4p.lh" },
+		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4plus.lh" },
 	}
 
 	custombuildtask {
 		layoutbuildtask("emu/layout", "hplj4"),
-		layoutbuildtask("emu/layout", "hplj4p"),
+		layoutbuildtask("emu/layout", "hplj4plus"),
 	}
 end
 

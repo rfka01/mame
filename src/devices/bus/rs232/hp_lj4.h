@@ -14,7 +14,7 @@
 #include "rs232.h"
 
 DECLARE_DEVICE_TYPE(RS232_HP_LJ4, device_rs232_port_interface)
-DECLARE_DEVICE_TYPE(RS232_HP_LJ4P, device_rs232_port_interface)
-DECLARE_DEVICE_TYPE(RS232_HP_LJ4MP, device_rs232_port_interface)
+DECLARE_DEVICE_TYPE(RS232_HP_LJ4PLUS, device_rs232_port_interface)
+DECLARE_DEVICE_TYPE(RS232_HP_LJ4MPLUS, device_rs232_port_interface)
 
 #endif // MAME_BUS_RS232_HP_LJ4_H

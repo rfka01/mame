@@ -84,33 +84,33 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4(config, m_printer); printer_lines(); }
 };
 
-class centronics_hp_lj4p_device : public centronics_hp_lj4_device_base<hp_lj4p_device>
+class centronics_hp_lj4plus_device : public centronics_hp_lj4_device_base<hp_lj4plus_device>
 {
 public:
-	centronics_hp_lj4p_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-		centronics_hp_lj4_device_base<hp_lj4p_device>(mconfig, CENTRONICS_HP_LJ4P, tag, owner, clock)
+	centronics_hp_lj4plus_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
+		centronics_hp_lj4_device_base<hp_lj4plus_device>(mconfig, CENTRONICS_HP_LJ4PLUS, tag, owner, clock)
 	{
 	}
 
 protected:
-	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4P(config, m_printer); printer_lines(); }
+	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4PLUS(config, m_printer); printer_lines(); }
 };
 
 class centronics_hp_lj4mp_device : public centronics_hp_lj4_device_base<hp_lj4mp_device>
 {
 public:
 	centronics_hp_lj4mp_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-		centronics_hp_lj4_device_base<hp_lj4mp_device>(mconfig, CENTRONICS_HP_LJ4MP, tag, owner, clock)
+		centronics_hp_lj4_device_base<hp_lj4mp_device>(mconfig, CENTRONICS_HP_LJ4MPLUS, tag, owner, clock)
 	{
 	}
 
 protected:
-	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4MP(config, m_printer); printer_lines(); }
+	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD { HP_LJ4MPLUS(config, m_printer); printer_lines(); }
 };
 
 } // anonymous namespace
 
 
 DEFINE_DEVICE_TYPE_PRIVATE(CENTRONICS_HP_LJ4, device_centronics_peripheral_interface, centronics_hp_lj4_device, "centronics_hplj4", "HP LaserJet 4 (Centronics)")
-DEFINE_DEVICE_TYPE_PRIVATE(CENTRONICS_HP_LJ4P, device_centronics_peripheral_interface, centronics_hp_lj4p_device, "centronics_hplj4p", "HP LaserJet 4 Plus (Centronics)")
-DEFINE_DEVICE_TYPE_PRIVATE(CENTRONICS_HP_LJ4MP, device_centronics_peripheral_interface, centronics_hp_lj4mp_device, "centronics_hplj4mp", "HP LaserJet 4M Plus (Centronics)")
+DEFINE_DEVICE_TYPE_PRIVATE(CENTRONICS_HP_LJ4PLUS, device_centronics_peripheral_interface, centronics_hp_lj4plus_device, "centronics_hplj4plus", "HP LaserJet 4 Plus (Centronics)")
+DEFINE_DEVICE_TYPE_PRIVATE(CENTRONICS_HP_LJ4MPLUS, device_centronics_peripheral_interface, centronics_hp_lj4mp_device, "centronics_hplj4mplus", "HP LaserJet 4M Plus (Centronics)")

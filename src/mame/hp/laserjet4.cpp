@@ -10,8 +10,8 @@
     default a null modem takes print jobs from a file or a network
     socket, e.g.
 
-        mame laserjet4mp -bitb page.ps
-        mame laserjet4p -bitb socket.127.0.0.1:2000
+        mame laserjet4mplus -bitb page.ps
+        mame laserjet4plus -bitb socket.127.0.0.1:2000
 
     Set the same baud rate in the printer's SERIAL MENU and in the null
     modem (9600 by default); the null modem stops on the printer's DTR.
@@ -24,7 +24,7 @@
     Plus and 4M Plus PostScript) are slot options, e.g.
     -printer:simm1 ram8m.
     On a computer's Centronics or RS-232 port the printers are the
-    options hplj4, hplj4p and hplj4mp.
+    options hplj4, hplj4plus and hplj4mplus.
     The 4M Plus is the 4 Plus with the PostScript SIMM and 6 MB.
     Test files for PostScript: the examples by Ivan Sostarko,
     https://github.com/ivansostarko/postscript-examples
@@ -50,8 +50,8 @@ public:
 	}
 
 	void laserjet4(machine_config &config) ATTR_COLD { HP_LJ4(config, m_printer); host(config); }
-	void laserjet4p(machine_config &config) ATTR_COLD { HP_LJ4P(config, m_printer); host(config); }
-	void laserjet4mp(machine_config &config) ATTR_COLD { HP_LJ4MP(config, m_printer); host(config); }
+	void laserjet4plus(machine_config &config) ATTR_COLD { HP_LJ4PLUS(config, m_printer); host(config); }
+	void laserjet4mplus(machine_config &config) ATTR_COLD { HP_LJ4MPLUS(config, m_printer); host(config); }
 
 private:
 	required_device<hp_lj4_device> m_printer;
@@ -78,10 +78,10 @@ void laserjet4_state::host(machine_config &config)
 ROM_START( laserjet4 )
 ROM_END
 
-ROM_START( laserjet4p )
+ROM_START( laserjet4plus )
 ROM_END
 
-ROM_START( laserjet4mp )
+ROM_START( laserjet4mplus )
 ROM_END
 
 } // anonymous namespace
@@ -89,5 +89,5 @@ ROM_END
 
 //    YEAR  NAME         PARENT      COMPAT  MACHINE      INPUT  CLASS            INIT        COMPANY            FULLNAME           FLAGS
 SYST( 1992, laserjet4,   0,          0,      laserjet4,   0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4",      MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )
-SYST( 1994, laserjet4p,  0,          0,      laserjet4p,  0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4 Plus", MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )
-SYST( 1994, laserjet4mp, laserjet4p, 0,      laserjet4mp, 0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4M Plus", MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )
+SYST( 1994, laserjet4plus,  0,          0,      laserjet4plus,  0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4 Plus", MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )
+SYST( 1994, laserjet4mplus, laserjet4plus, 0,      laserjet4mplus, 0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4M Plus", MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )

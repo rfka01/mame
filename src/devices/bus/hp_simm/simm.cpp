@@ -50,7 +50,7 @@ void hp_lj4_simms(device_slot_interface &device)
 	device.option_add("92286x702", HP_SIMM_92286X702);
 }
 
-void hp_lj4p_simms(device_slot_interface &device)
+void hp_lj4plus_simms(device_slot_interface &device)
 {
 	device.option_add("ram4m", HP_SIMM_RAM4M);
 	device.option_add("ram8m", HP_SIMM_RAM8M);

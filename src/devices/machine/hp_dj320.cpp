@@ -160,8 +160,6 @@ Custom Slot for additional font carts
 
 #include "hpdj320.lh"
 
-#include <zlib.h>
-
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -257,8 +255,8 @@ void hp_dj320_device::device_add_mconfig(machine_config &config)
 
 	EEPROM_93C46_16BIT(config, m_eeprom);
 
-	m_layout = layout_hpdj320;   // device_config_complete fills in the host's screen
-	config.set_default_layout(m_layout);
+	m_layout.set(layout_hpdj320);   // device_config_complete fills in the host's screen
+	config.set_default_layout(m_layout.layout());
 
 	HP_DJP_CARD_SLOT(config, m_card, hp_djp_cards, nullptr);
 
@@ -296,50 +294,11 @@ void hp_dj320_device::io_map(address_map &map)
 }
 
 
-// The view "Computer, Paper and Control Panel" shows the host's screen.  A
-// layout can only name a screen by its index among all screens of the system,
-// and the printer's own paper screen may come first (an ISA host with the video
-// card in a later slot), so the index is filled in here: the first screen that
-// does not belong to the printer.  Without such a screen the view is dropped.
+// The views with the computer's screen name it as screen 0; the index of the
+// host's first screen is filled in here (see machine/printer_host_layout.h).
 void hp_dj320_device::device_config_complete()
 {
-	int host = -1, i = 0;
-	std::string const own = std::string(tag()) + ":";
-	for (device_video_output_interface &screen : video_output_interface_enumerator(mconfig().root_device()))
-	{
-		if (std::strncmp(screen.device().tag(), own.c_str(), own.size()))
-		{
-			host = i;
-			break;
-		}
-		i++;
-	}
-	if (host == 0)
-		return;     // the layout as built names screen 0
-
-	std::string xml(layout_hpdj320.decompressed_size, '\0');
-	uLongf xmllen = uLongf(xml.size());
-	if (uncompress(reinterpret_cast<Bytef *>(xml.data()), &xmllen, layout_hpdj320.data, uLong(layout_hpdj320.compressed_size)) != Z_OK)
-		return;
-	xml.resize(xmllen);
-	// every view with the computer's screen; an index without a screen drops the view
-	static char const marker[] = "<screen index=\"0\">";
-	std::string const screen = util::string_format("<screen index=\"%d\">", (host < 0) ? 999 : host);
-	std::string::size_type pos = xml.find(marker);
-	if (pos == std::string::npos)
-		return;
-	for ( ; pos != std::string::npos; pos = xml.find(marker, pos + screen.size()))
-		xml.replace(pos, std::strlen(marker), screen);
-
-	uLongf len = compressBound(uLong(xml.size()));
-	m_layout_data.resize(len);
-	if (compress2(m_layout_data.data(), &len, reinterpret_cast<Bytef const *>(xml.data()), uLong(xml.size()), 6) != Z_OK)
-		return;
-	m_layout_data.resize(len);
-	m_layout.decompressed_size = xml.size();
-	m_layout.compressed_size = len;
-	m_layout.compression_type = internal_layout::compression::ZLIB;
-	m_layout.data = m_layout_data.data();
+	m_layout.complete(*this);
 }
 
 void hp_dj320_device::device_start()

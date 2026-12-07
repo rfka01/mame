@@ -57,13 +57,12 @@ Additional notes
     Printed pages go to the "printout" device (PDF, or PNG files in the
     snapshot directory) and to a paper view; the layout "Paper and Control
     Panel" puts the control panel (display, six keys, On Line and Form Feed
-    indicators) under the paper.  Connected to a computer, the view
-    "Computer, Paper and Control Panel" adds the computer's screen on the
-    left: the screen tagged "screen" at the root of the machine, assumed
-    4:3 (the order of the screens depends on the computer, so it is not
-    taken by index); without such a screen MAME leaves this view out.  The
-    computer's own views stay selectable; as the only view with all
-    screens, MAME selects it by default.
+    indicators) under the paper.  Connected to a computer, the views
+    "Computer, Paper and Control Panel" (and Upside Down) add the
+    computer's first screen on the left, assumed 4:3 (its index is filled
+    in when the machine is configured, see machine/printer_host_layout.h);
+    without a computer these views are left out.  "Paper and Control
+    Panel, Upside Down" shows the page as seen from the front.
 
     Implementation notes:
     - serial port: MC6850 compatible ACIA at 300000 on IRQ 6; the baud rate
@@ -99,7 +98,6 @@ Additional notes
 #include <iterator>
 
 #include "hplj3p.lh"
-#include "hplj3p_host.lh"
 
 #define VERBOSE 0
 #include "logmacro.h"
@@ -904,7 +902,8 @@ void hp_lj3p_device::device_add_mconfig(machine_config &config)
 	paper.set_visarea_full();
 	paper.set_screen_update(FUNC(hp_lj3p_device::paper_update));
 
-	config.set_default_layout(layout_hplj3p);
+	m_layout.set(layout_hplj3p);   // device_config_complete fills in the computer's screen
+	config.set_default_layout(m_layout.layout());
 
 	screen_device &screen(SCREEN(config, "lcd").set_lcd());
 	screen.set_refresh_hz(60);
@@ -920,9 +919,9 @@ void hp_lj3p_device::device_add_mconfig(machine_config &config)
 	m_lcdc->set_pixel_update_cb(FUNC(hp_lj3p_device::lcd_pixel_update));
 }
 
-void hp_lj3p_device::host_layout(machine_config &config)
+// The views with the computer's screen name it as screen 0; the index of the
+// computer's first screen is filled in here (see machine/printer_host_layout.h).
+void hp_lj3p_device::device_config_complete()
 {
-	// added to the computer's views; it shows all screens, so MAME selects it
-	// by default
-	config.set_default_layout(layout_hplj3p_host);
+	m_layout.complete(*this);
 }

@@ -50,7 +50,9 @@ Additional notes
 
     Front panel: LEDs Ready, Data, Paper and Error (outputs hplj4l_ready_led,
     hplj4l_data_led, hplj4l_paper_led, hplj4l_error_led), one button; the
-    layout shows it next to the paper view of the page being printed.
+    layout shows it next to the paper view of the page being printed, also
+    upside down (the page as seen from the front) and with the computer's
+    first screen, assumed 4:3 (see machine/printer_host_layout.h).
 
     As in the IIIP, the merger's x position register (900008) moves the
     write pointer within the current row, the band registers are double
@@ -98,6 +100,7 @@ Additional notes
 
 #include "cpu/m68000/m68000.h"
 #include "imagedev/pdfprinter.h"
+#include "machine/printer_host_layout.h"
 
 #include "screen.h"
 
@@ -134,6 +137,7 @@ public:
 
 protected:
 	// device_t implementation
+	virtual void device_config_complete() override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
@@ -141,6 +145,7 @@ protected:
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
 private:
+	printer_host_layout m_layout;   // the layout with the computer's screen filled in
 	required_device<m68000_device> m_maincpu;
 	required_ioport m_config;
 	output_finder<> m_ready_led;
@@ -1135,7 +1140,15 @@ void hp_lj4l_device::device_add_mconfig(machine_config &config)
 	paper.set_visarea_full();
 	paper.set_screen_update(FUNC(hp_lj4l_device::paper_update));
 
-	config.set_default_layout(layout_hplj4l);
+	m_layout.set(layout_hplj4l);   // device_config_complete fills in the computer's screen
+	config.set_default_layout(m_layout.layout());
+}
+
+// The views with the computer's screen name it as screen 0; the index of the
+// computer's first screen is filled in here (see machine/printer_host_layout.h).
+void hp_lj4l_device::device_config_complete()
+{
+	m_layout.complete(*this);
 }
 
 } // anonymous namespace

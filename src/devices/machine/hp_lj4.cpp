@@ -142,7 +142,11 @@ Additional notes
     reactions, not from a real engine.
     Printed pages go to the "printout" image (PDF) or, without one, to
     PNG files in the snapshot directory, at 600 dpi; the paper view
-    shows the page being printed.
+    shows the page being printed.  Views: Paper and Control Panel, the
+    same Upside Down (the page as seen from the front), Control Panel;
+    connected to a computer also Computer, Paper and Control Panel (and
+    Upside Down) with the computer's first screen, assumed 4:3 (see
+    machine/printer_host_layout.h).
 
     Front panel: 16 character VFD, Ready indicator, keys On Line, Form
     Feed, MP Paper Size, Enter, Shift, Menu (Shift: Reset), Item (Shift:
@@ -155,7 +159,7 @@ Additional notes
 #include "hp_lj4.h"
 
 #include "hplj4.lh"
-#include "hplj4p.lh"
+#include "hplj4plus.lh"
 
 #define LOG_REGS    (1U << 1)
 #define LOG_POST    (1U << 2)
@@ -171,8 +175,8 @@ Additional notes
 
 
 DEFINE_DEVICE_TYPE(HP_LJ4, hp_lj4_device, "hplj4", "HP LaserJet 4")
-DEFINE_DEVICE_TYPE(HP_LJ4P, hp_lj4p_device, "hplj4p", "HP LaserJet 4 Plus")
-DEFINE_DEVICE_TYPE(HP_LJ4MP, hp_lj4mp_device, "hplj4mp", "HP LaserJet 4M Plus")
+DEFINE_DEVICE_TYPE(HP_LJ4PLUS, hp_lj4plus_device, "hplj4plus", "HP LaserJet 4 Plus")
+DEFINE_DEVICE_TYPE(HP_LJ4MPLUS, hp_lj4mp_device, "hplj4mplus", "HP LaserJet 4M Plus")
 
 
 // engine codes found by printing PostScript's InputAttributes for each code; 03, 05, 09 and
@@ -187,18 +191,18 @@ const hp_lj4_device::paper hp_lj4_device::PAPERS[4] = {
 
 namespace {
 
-ROM_START( hp_lj4p )
+ROM_START( hp_lj4plus )
 	ROM_REGION32_LE( 0x400000, "maincpu", 0 )
-	ROM_LOAD32_WORD( "1818-5813.u260", 0x000000, 0x200000, CRC(e4659172) SHA1(c0f01adae6642406729a9e23d686a7ceb63176ee) )
+	ROM_LOAD32_WORD( "1818-5813.u250", 0x000000, 0x200000, CRC(e4659172) SHA1(c0f01adae6642406729a9e23d686a7ceb63176ee) )
 	ROM_LOAD32_WORD( "1818-5812.u260", 0x000002, 0x200000, CRC(0525b900) SHA1(dda826a399b2b6165a4551dd6beee24fdc46bde8) )
 
 	ROM_REGION16_LE( 0x100, "eeprom", 0 )
 	ROM_LOAD( "93c56.u370", 0x000, 0x100, CRC(0c38dba7) SHA1(002f51490fc7c02076c8654b3ec2acd12b821472) )
 ROM_END
 
-ROM_START( hp_lj4mp )
+ROM_START( hp_lj4mplus )
 	ROM_REGION32_LE( 0x400000, "maincpu", 0 )
-	ROM_LOAD32_WORD( "1818-5813.u260", 0x000000, 0x200000, CRC(e4659172) SHA1(c0f01adae6642406729a9e23d686a7ceb63176ee) )
+	ROM_LOAD32_WORD( "1818-5813.u250", 0x000000, 0x200000, CRC(e4659172) SHA1(c0f01adae6642406729a9e23d686a7ceb63176ee) )
 	ROM_LOAD32_WORD( "1818-5812.u260", 0x000002, 0x200000, CRC(0525b900) SHA1(dda826a399b2b6165a4551dd6beee24fdc46bde8) )
 
 	// the settings of the 4M Plus, with those of the PS MENU
@@ -269,18 +273,18 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 {
 }
 
-hp_lj4p_device::hp_lj4p_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-	hp_lj4p_device(mconfig, HP_LJ4P, tag, owner, clock)
+hp_lj4plus_device::hp_lj4plus_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
+	hp_lj4plus_device(mconfig, HP_LJ4PLUS, tag, owner, clock)
 {
 }
 
-hp_lj4p_device::hp_lj4p_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock) :
+hp_lj4plus_device::hp_lj4plus_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock) :
 	hp_lj4_device(mconfig, type, tag, owner, clock, false)
 {
 }
 
 hp_lj4mp_device::hp_lj4mp_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-	hp_lj4p_device(mconfig, HP_LJ4MP, tag, owner, clock)
+	hp_lj4plus_device(mconfig, HP_LJ4MPLUS, tag, owner, clock)
 {
 }
 
@@ -289,14 +293,14 @@ const tiny_rom_entry *hp_lj4_device::device_rom_region() const
 	return ROM_NAME(hp_lj4);
 }
 
-const tiny_rom_entry *hp_lj4p_device::device_rom_region() const
+const tiny_rom_entry *hp_lj4plus_device::device_rom_region() const
 {
-	return ROM_NAME(hp_lj4p);
+	return ROM_NAME(hp_lj4plus);
 }
 
 const tiny_rom_entry *hp_lj4mp_device::device_rom_region() const
 {
-	return ROM_NAME(hp_lj4mp);
+	return ROM_NAME(hp_lj4mplus);
 }
 
 ioport_constructor hp_lj4_device::device_input_ports() const
@@ -1268,33 +1272,42 @@ void hp_lj4_device::common_config(machine_config &config)
 	paper.set_screen_update(FUNC(hp_lj4_device::paper_update));
 }
 
+// The views with the computer's screen name it as screen 0; the index of the
+// computer's first screen is filled in here (see machine/printer_host_layout.h).
+void hp_lj4_device::device_config_complete()
+{
+	m_layout.complete(*this);
+}
+
 void hp_lj4_device::device_add_mconfig(machine_config &config)
 {
 	I80960KA(config, m_maincpu, 40'000'000 / 2);
 	m_maincpu->set_addrmap(AS_PROGRAM, &hp_lj4_device::mem_map);
 	common_config(config);
-	config.set_default_layout(layout_hplj4);
+	m_layout.set(layout_hplj4);   // device_config_complete fills in the computer's screen
+	config.set_default_layout(m_layout.layout());
 
 	// four 72 pin SIMM sockets
 	for (auto &socket : m_sockets)
 		HP_SIMM_SLOT(config, socket, hp_lj4_simms, nullptr);
 }
 
-void hp_lj4p_device::device_add_mconfig(machine_config &config)
+void hp_lj4plus_device::device_add_mconfig(machine_config &config)
 {
 	I80960KB(config, m_maincpu, 49'867'000 / 2);
-	m_maincpu->set_addrmap(AS_PROGRAM, &hp_lj4p_device::mem_map);
+	m_maincpu->set_addrmap(AS_PROGRAM, &hp_lj4plus_device::mem_map);
 	common_config(config);
-	config.set_default_layout(layout_hplj4p);
+	m_layout.set(layout_hplj4plus);
+	config.set_default_layout(m_layout.layout());
 
 	// four 72 pin SIMM sockets
 	for (auto &socket : m_sockets)
-		HP_SIMM_SLOT(config, socket, hp_lj4p_simms, nullptr);
+		HP_SIMM_SLOT(config, socket, hp_lj4plus_simms, nullptr);
 }
 
 void hp_lj4mp_device::device_add_mconfig(machine_config &config)
 {
-	hp_lj4p_device::device_add_mconfig(config);
+	hp_lj4plus_device::device_add_mconfig(config);
 
 	// the 4M Plus comes with a 4 MB RAM SIMM (6 MB) and the PostScript SIMM
 	m_sockets[0]->set_default_option("ram4m");

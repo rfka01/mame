@@ -51,7 +51,6 @@ protected:
 		m_printer->dtr_cb().set(FUNC(rs232_hp_lj3p_device::output_dsr));
 		m_printer->dtr_cb().append(FUNC(rs232_hp_lj3p_device::output_cts));
 
-		hp_lj3p_device::host_layout(config);
 	}
 
 private:

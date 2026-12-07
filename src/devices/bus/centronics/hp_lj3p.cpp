@@ -59,7 +59,6 @@ protected:
 		m_printer->fault_cb().set(FUNC(centronics_hp_lj3p_device::output_fault));
 		m_printer->select_cb().set(FUNC(centronics_hp_lj3p_device::output_select));
 
-		hp_lj3p_device::host_layout(config);
 	}
 
 private:

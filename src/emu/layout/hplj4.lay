@@ -186,6 +186,28 @@ colour red (assumed from the dot on the Shift key)
 		<group ref="panel"><bounds x="668" y="620" width="560" height="430" /></group>
 	</view>
 
+	<!-- the computer's first screen (4:3 assumed; the index is filled in by the driver) beside the printer -->
+	<view name="Computer, Paper and Control Panel">
+		<screen index="0"><bounds x="0" y="0" width="1400" height="1050" /></screen>
+		<element ref="rect"><bounds x="1410" y="0" width="1238" height="1050" /><color red="0.25" green="0.25" blue="0.25" /></element>
+		<screen tag="paper"><bounds x="1410" y="0" width="638" height="1050" /></screen>
+		<group ref="panel"><bounds x="2078" y="620" width="560" height="430" /></group>
+	</view>
+
+	<!-- seen from the front: the control panel at the top, the page turned by 180 degrees -->
+	<view name="Paper and Control Panel, Upside Down">
+		<element ref="rect"><bounds x="0" y="0" width="1238" height="1050" /><color red="0.25" green="0.25" blue="0.25" /></element>
+		<screen tag="paper"><bounds x="600" y="0" width="638" height="1050" /><orientation rotate="180" /></screen>
+		<group ref="panel"><bounds x="10" y="0" width="560" height="430" /></group>
+	</view>
+
+	<view name="Computer, Paper and Control Panel, Upside Down">
+		<screen index="0"><bounds x="0" y="0" width="1400" height="1050" /></screen>
+		<element ref="rect"><bounds x="1410" y="0" width="1238" height="1050" /><color red="0.25" green="0.25" blue="0.25" /></element>
+		<screen tag="paper"><bounds x="2010" y="0" width="638" height="1050" /><orientation rotate="180" /></screen>
+		<group ref="panel"><bounds x="1420" y="0" width="560" height="430" /></group>
+	</view>
+
 	<view name="Control Panel">
 		<group ref="panel"><bounds x="0" y="0" width="560" height="430" /></group>
 	</view>

@@ -66,6 +66,6 @@ DECLARE_DEVICE_TYPE(HP_SIMM_SLOT, hp_simm_slot_device)
 
 // the SIMMs of the LaserJet 4, of the LaserJet 4 Plus and 4M Plus
 void hp_lj4_simms(device_slot_interface &device);
-void hp_lj4p_simms(device_slot_interface &device);
+void hp_lj4plus_simms(device_slot_interface &device);
 
 #endif // MAME_BUS_HP_SIMM_SIMM_H

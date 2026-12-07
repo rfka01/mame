@@ -21,6 +21,7 @@
 #include "machine/6850acia.h"
 #include "machine/clock.h"
 #include "machine/eepromser.h"
+#include "machine/printer_host_layout.h"
 #include "video/hd44780.h"
 
 #include "emupal.h"
@@ -57,10 +58,10 @@ public:
 
 	// for the bus adapters: the view with the computer's screen (tag "screen") next to
 	// the paper and the control panel
-	static void host_layout(machine_config &config) ATTR_COLD;
 
 protected:
 	// device_t implementation
+	virtual void device_config_complete() override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
@@ -68,6 +69,7 @@ protected:
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
 private:
+	printer_host_layout m_layout;   // the layout with the computer's screen filled in
 	// the page: 8.5 x 11.69 inches (Letter width, A4 length) at 300 dpi
 	static constexpr int PAGE_W = 2550;
 	static constexpr int PAGE_H = 3508;

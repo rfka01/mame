@@ -45,6 +45,28 @@ HP LaserJet 4L: paper and control panel
 		<element ref="t_model"><bounds x="650" y="270" width="200" height="24" /></element>
 	</view>
 
+	<!-- the computer's first screen (4:3 assumed; the index is filled in by the driver) beside the printer -->
+	<view name="Computer, Paper and Control Panel">
+		<screen index="0"><bounds x="0" y="0" width="1169" height="877" /></screen>
+		<screen tag="paper"><bounds x="1179" y="0" width="637" height="877" /></screen>
+		<group ref="panel"><bounds x="1829" y="0" width="160" height="260" /></group>
+		<element ref="t_model"><bounds x="1829" y="270" width="200" height="24" /></element>
+	</view>
+
+	<!-- seen from the front: the page turned by 180 degrees -->
+	<view name="Paper and Control Panel, Upside Down">
+		<screen tag="paper"><bounds x="0" y="0" width="637" height="877" /><orientation rotate="180" /></screen>
+		<group ref="panel"><bounds x="650" y="0" width="160" height="260" /></group>
+		<element ref="t_model"><bounds x="650" y="270" width="200" height="24" /></element>
+	</view>
+
+	<view name="Computer, Paper and Control Panel, Upside Down">
+		<screen index="0"><bounds x="0" y="0" width="1169" height="877" /></screen>
+		<screen tag="paper"><bounds x="1179" y="0" width="637" height="877" /><orientation rotate="180" /></screen>
+		<group ref="panel"><bounds x="1829" y="0" width="160" height="260" /></group>
+		<element ref="t_model"><bounds x="1829" y="270" width="200" height="24" /></element>
+	</view>
+
 	<view name="Control Panel">
 		<group ref="panel"><bounds x="0" y="0" width="160" height="260" /></group>
 	</view>
