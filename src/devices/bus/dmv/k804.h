@@ -21,6 +21,11 @@ public:
 	// construction/destruction
 	dmv_k804_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
+	// GPIB cable to another K804 (set up before device_start)
+	ieee488_device &own_bus() const { return *m_ieee; }
+	bool linked() const { return m_link != nullptr; }
+	void link_to(ieee488_device &bus) { m_link = &bus; }
+
 protected:
 	// device_t implementation
 	virtual void device_start() override ATTR_COLD;
@@ -55,6 +60,8 @@ private:
 	required_ioport m_dsw;
 	required_ioport m_config;
 
+	ieee488_device *m_bus;          // the GPIB the uPD7210 is on
+	ieee488_device *m_link;         // GPIB of another K804, through a cable
 	int m_drq;
 };
 

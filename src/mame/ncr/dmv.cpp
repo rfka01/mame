@@ -38,7 +38,6 @@
 #include "bus/dmv/k804.h"
 #include "bus/dmv/k806.h"
 #include "bus/dmv/ram.h"
-#include "bus/ieee488/ieee488.h"
 
 #include "screen.h"
 #include "softlist.h"
@@ -1192,14 +1191,6 @@ static void dmv_slot2_6(device_slot_interface &device)
 	// K223 DLC inhouse interface, K600 Omninet transporter (Decision Net)
 }
 
-// devices on the GPIB cable of a K804
-static void dmv_ieee488_devices(device_slot_interface &device)
-{
-	hp_ieee488_devices(device);
-	cbm_ieee488_devices(device);
-	remote488_devices(device);
-}
-
 static void dmv_slot7(device_slot_interface &device)
 {
 	device.option_add("k220", DMV_K220);        // K220 Diagnostic Module
@@ -1360,14 +1351,6 @@ void dmv_state::dmv(machine_config &config)
 	/* sound hardware */
 	SPEAKER(config, "mono").front_center();
 	SPEAKER_SOUND(config, m_speaker).add_route(ALL_OUTPUTS, "mono", 0.50);
-
-	// GPIB of the K804: every K804 in the machine hangs on the same bus,
-	// together with the devices in these slots
-	IEEE488(config, IEEE488_TAG);
-	IEEE488_SLOT(config, "ieee1", 1, dmv_ieee488_devices, nullptr);
-	IEEE488_SLOT(config, "ieee2", 2, dmv_ieee488_devices, nullptr);
-	IEEE488_SLOT(config, "ieee3", 3, dmv_ieee488_devices, nullptr);
-	IEEE488_SLOT(config, "ieee4", 4, dmv_ieee488_devices, nullptr);
 
 	DMVCART_SLOT(config, m_slot1, dmv_slot1, nullptr);
 	m_slot1->set_memspace(m_maincpu, AS_PROGRAM);
