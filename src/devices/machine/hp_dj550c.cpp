@@ -316,6 +316,13 @@ hp_dj550c_device::hp_dj550c_device(const machine_config &mconfig, const char *ta
 {
 }
 
+// The views with the computer's screen name it as screen 0; the index of the
+// computer's first screen is filled in here (see machine/printer_host_layout.h).
+void hp_dj550c_device::device_config_complete()
+{
+	m_layout.complete(*this);
+}
+
 void hp_dj550c_device::device_add_mconfig(machine_config &config)
 {
 	Z80(config, m_maincpu, 15.9744_MHz_XTAL / 2);   // crystal marked 15.975
@@ -345,7 +352,8 @@ void hp_dj550c_device::device_add_mconfig(machine_config &config)
 	HP_DJ_CART_SLOT(config, m_slot[0], hp_dj_cartridges, nullptr);
 	HP_DJ_CART_SLOT(config, m_slot[1], hp_dj_cartridges, nullptr);
 
-	config.set_default_layout(layout_hpdj550c);
+	m_layout.set(layout_hpdj550c);   // device_config_complete fills in the computer's screen
+	config.set_default_layout(m_layout.layout());
 }
 
 void hp_dj550c_device::device_start()

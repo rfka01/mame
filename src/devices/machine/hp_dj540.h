@@ -13,6 +13,7 @@
 
 #include "cpu/m68000/m68000.h"
 #include "machine/bitmap_printer.h"
+#include "machine/printer_host_layout.h"
 #include "machine/i2cmem.h"
 
 
@@ -34,6 +35,7 @@ public:
 	DECLARE_INPUT_CHANGED_MEMBER(cartridge_changed);
 
 protected:
+	virtual void device_config_complete() override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
@@ -41,6 +43,7 @@ protected:
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
 private:
+	printer_host_layout m_layout;   // the layout with the computer's screen filled in
 	static constexpr int IRQ_LEVEL = 4;     // all chip interrupts share one level (assumed)
 	static constexpr XTAL TIMER_CLOCK = XTAL(2'000'000);   // gives the specified 167 cps (full line passes at 16.7 inches per second)
 

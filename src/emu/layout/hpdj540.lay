@@ -77,6 +77,47 @@ with its lamp at the upper right)
 		<group ref="panel"><bounds x="1050" y="549" width="136" height="204" /></group>
 	</view>
 
+	<!-- the computer's first screen (4:3 assumed; the index is filled in by the driver) beside the printer -->
+	<view name="Computer, Paper and Control Panel">
+		<screen index="0"><bounds x="0" y="0" width="1040" height="780" /></screen>
+		<screen tag="bitmap_printer:screen"><bounds x="1148" y="0" width="1140" height="760" /></screen>
+		<element ref="case"><bounds x="1080" y="539" width="1276" height="224" /></element>
+		<element ref="case_edge"><bounds x="1080" y="539" width="1276" height="4" /></element>
+		<element ref="badge"><bounds x="1118" y="569" width="330" height="60" /></element>
+		<element ref="hp_logo"><bounds x="1128" y="585" width="34" height="28" /></element>
+		<element ref="t_hp1"><bounds x="1170" y="581" width="100" height="18" /></element>
+		<element ref="t_hp2"><bounds x="1170" y="599" width="100" height="18" /></element>
+		<element ref="t_model"><bounds x="1278" y="577" width="160" height="40" /></element>
+		<group ref="panel"><bounds x="2198" y="549" width="136" height="204" /></group>
+	</view>
+
+	<!-- seen from the front: the printer at the top, the sheet comes out towards the viewer, the print
+	     upside down.  The paper screen turned by 180 degrees, the case moved to the top edge -->
+	<view name="Paper and Control Panel, Upside Down">
+		<screen tag="bitmap_printer:screen"><bounds x="0" y="0" width="1140" height="760" /><orientation rotate="180" /></screen>
+		<element ref="case"><bounds x="-68" y="-3" width="1276" height="224" /></element>
+		<element ref="case_edge"><bounds x="-68" y="217" width="1276" height="4" /></element>
+		<element ref="badge"><bounds x="-30" y="27" width="330" height="60" /></element>
+		<element ref="hp_logo"><bounds x="-20" y="43" width="34" height="28" /></element>
+		<element ref="t_hp1"><bounds x="22" y="39" width="100" height="18" /></element>
+		<element ref="t_hp2"><bounds x="22" y="57" width="100" height="18" /></element>
+		<element ref="t_model"><bounds x="130" y="35" width="160" height="40" /></element>
+		<group ref="panel"><bounds x="1050" y="7" width="136" height="204" /></group>
+	</view>
+
+	<view name="Computer, Paper and Control Panel, Upside Down">
+		<screen index="0"><bounds x="0" y="0" width="1040" height="780" /></screen>
+		<screen tag="bitmap_printer:screen"><bounds x="1148" y="0" width="1140" height="760" /><orientation rotate="180" /></screen>
+		<element ref="case"><bounds x="1080" y="-3" width="1276" height="224" /></element>
+		<element ref="case_edge"><bounds x="1080" y="217" width="1276" height="4" /></element>
+		<element ref="badge"><bounds x="1118" y="27" width="330" height="60" /></element>
+		<element ref="hp_logo"><bounds x="1128" y="43" width="34" height="28" /></element>
+		<element ref="t_hp1"><bounds x="1170" y="39" width="100" height="18" /></element>
+		<element ref="t_hp2"><bounds x="1170" y="57" width="100" height="18" /></element>
+		<element ref="t_model"><bounds x="1278" y="35" width="160" height="40" /></element>
+		<group ref="panel"><bounds x="2198" y="7" width="136" height="204" /></group>
+	</view>
+
 	<view name="Control Panel">
 		<element ref="case"><bounds x="0" y="0" width="660" height="300" /></element>
 		<element ref="badge"><bounds x="30" y="30" width="330" height="60" /></element>

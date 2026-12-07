@@ -18,6 +18,7 @@
 #include "bus/hp_dj_cart/slot.h"
 #include "cpu/z80/z80.h"
 #include "machine/bitmap_printer.h"
+#include "machine/printer_host_layout.h"
 #include "machine/eepromser.h"
 
 #include "diserial.h"
@@ -55,6 +56,7 @@ public:
 
 protected:
 	// device_t implementation
+	virtual void device_config_complete() override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
@@ -67,6 +69,7 @@ protected:
 	virtual void rcv_complete() override;
 
 private:
+	printer_host_layout m_layout;   // the layout with the computer's screen filled in
 	// free running 16 bit counter, which times the steppers; its overflow is the system
 	// tick (37.5 Hz, the firmware counts 38 to a second).  The rate is fitted to a video
 	// of a real printer: the service station motor sings at 600 and 300 Hz and the paper

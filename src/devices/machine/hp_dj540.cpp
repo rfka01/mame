@@ -137,9 +137,17 @@ void hp_dj540_device::cpu_space_map(address_map &map)
 	map(0xfffff1 + 2 * IRQ_LEVEL, 0xfffff1 + 2 * IRQ_LEVEL).r(FUNC(hp_dj540_device::irq_vector_r));
 }
 
+// The views with the computer's screen name it as screen 0; the index of the
+// computer's first screen is filled in here (see machine/printer_host_layout.h).
+void hp_dj540_device::device_config_complete()
+{
+	m_layout.complete(*this);
+}
+
 void hp_dj540_device::device_add_mconfig(machine_config &config)
 {
-	config.set_default_layout(layout_hpdj540);
+	m_layout.set(layout_hpdj540);   // device_config_complete fills in the computer's screen
+	config.set_default_layout(m_layout.layout());
 
 	M68000(config, m_maincpu, 15'000'000);    // crystal marked 15CKSS5BT (assumed 15 MHz)
 	m_maincpu->set_addrmap(AS_PROGRAM, &hp_dj540_device::mem_map);
