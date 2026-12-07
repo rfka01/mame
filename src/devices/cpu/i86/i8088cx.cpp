@@ -503,7 +503,7 @@ void i8088cx_device::device_start()
 	m_clock = 0;
 	m_refresh_line = false;
 	m_refresh_on = false;
-	m_refresh_period = 0;
+	m_refresh_period = m_refresh_candidate = 0;
 	m_refresh_next = m_refresh_last_edge = m_refresh_last_trigger = 0;
 	m_wait_states = m_io_wait = m_dma_wait = 0;
 	m_dma_state = m_dma_count = 0;
@@ -557,6 +557,7 @@ void i8088cx_device::device_start()
 	save_item(NAME(m_refresh_line));
 	save_item(NAME(m_refresh_on));
 	save_item(NAME(m_refresh_period));
+	save_item(NAME(m_refresh_candidate));
 	save_item(NAME(m_refresh_next));
 	save_item(NAME(m_refresh_last_edge));
 	save_item(NAME(m_refresh_last_trigger));
@@ -899,7 +900,9 @@ void i8088cx_device::tick_dma()
 		else
 		{
 			m_refresh_last_trigger = m_refresh_next;
-			m_refresh_next += m_refresh_period;
+			do
+				m_refresh_next += m_refresh_period;
+			while (m_refresh_next <= m_clock);
 			if (!m_dma_holda)
 				m_dma_req = true;
 		}
@@ -947,32 +950,44 @@ void i8088cx_device::refresh_w(int state)
 	if (!rising)
 		return;
 
-	// the clock of the edge: this core may have run ahead of the machine time by an instruction
-	attotime const ahead = local_time() - machine().time();
-	uint64_t const back = (ahead.is_never() || ahead < attotime::zero) ? 0 : attotime_to_cycles(ahead);
-	uint64_t const edge = (m_clock > back) ? (m_clock - back) : 0;
-
+	// The clock of the edge, counted from the start of the machine like m_clock.  This
+	// core may have run ahead of the machine time by an instruction; the edge may also
+	// be reported late, when the timer is brought up to date by an access to it, so a
+	// changed period is only taken once two edges agree on it.
+	uint64_t const edge = attotime_to_cycles(machine().time() + attotime::from_ticks(1, clock() * 2));
 	uint64_t const period = edge - m_refresh_last_edge;
-	bool const known = m_refresh_last_edge && period && (period < 0x40000);
+	bool const known = m_refresh_last_edge && (edge > m_refresh_last_edge) && (period < 0x40000);
 	m_refresh_last_edge = edge;
 	if (!known)
 		return;
 
 	if (m_refresh_on && (period == m_refresh_period))
 	{
-		// the prediction holds if this edge falls on its schedule
-		uint64_t const off = (m_refresh_next - edge) % period;
-		if (off <= 4 || off >= period - 4)
+		uint64_t const off = (m_refresh_next + 4 * period - edge) % period;
+		if (!off)
+			return; // on schedule
+	}
+
+	if (period != m_refresh_candidate)
+	{
+		// a single edge does not change the schedule yet
+		m_refresh_candidate = uint32_t(period);
+		if (m_refresh_on)
 			return;
 	}
 
-	// (re)start the schedule; the request for this edge is late by the clocks run ahead
-	if (!m_dma_holda)
+	// (re)start the schedule; if the request for this edge has passed already, it is late
+	// by the clocks run ahead
+	if (!m_refresh_on && !m_dma_holda)
 		m_dma_req = true;
 	m_refresh_period = uint32_t(period);
 	m_refresh_next = edge + period;
 	while (m_refresh_next <= m_clock)
+	{
 		m_refresh_next += period;
+		if (!m_dma_holda)
+			m_dma_req = true;
+	}
 	m_refresh_last_trigger = edge;
 	m_refresh_on = true;
 }
@@ -3326,6 +3341,9 @@ void i8088cx_device::step_finish()
 
 void i8088cx_device::execute_run()
 {
+	// clocks since the start of the machine, for the refresh schedule
+	m_clock = attotime_to_cycles(local_time() + attotime::from_ticks(1, clock() * 2));
+
 	while (m_icount > 0)
 	{
 		if (m_halted)

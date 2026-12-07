@@ -145,7 +145,7 @@ private:
 	bool m_dma_req, m_dma_holda;
 	bool m_refresh_line;
 	bool m_refresh_on;
-	uint32_t m_refresh_period;
+	uint32_t m_refresh_period, m_refresh_candidate;
 	uint64_t m_refresh_next;
 	uint64_t m_refresh_last_edge;
 	uint64_t m_refresh_last_trigger;
