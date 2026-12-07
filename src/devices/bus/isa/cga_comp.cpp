@@ -159,7 +159,12 @@ void cga_composite_filter::process(const uint8_t *rgbi, int count, uint8_t borde
 		float const luma = (y - m_black) * m_scale;
 		if (!m_burst)
 		{
-			*out++ = pack(luma, luma, luma);
+			// without a colour burst the monitor's colour killer also drops the chroma trap,
+			// so the picture keeps the full bandwidth: each dot from its own two edges
+			float const *const e = &m_signal[x + 2];
+			float const sharp = 0.5f * (e[-1] + e[0]);
+			float const l = (sharp - m_black) * m_scale;
+			*out++ = pack(l, l, l);
 			continue;
 		}
 
