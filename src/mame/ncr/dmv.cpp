@@ -33,6 +33,7 @@
 #include "bus/dmv/k230.h"
 #include "bus/dmv/k233.h"
 #include "bus/dmv/k238.h"
+#include "bus/dmv/k386.h"
 #include "bus/dmv/k801.h"
 #include "bus/dmv/k803.h"
 #include "bus/dmv/k804.h"
@@ -1215,6 +1216,7 @@ static void dmv_slot7a(device_slot_interface &device)
 	device.option_add("k2358088", DMV_K235_8088);        // K235 Internal module with interrupt controller, 8088
 	device.option_add("k235p", DMV_K235P);               // K235+ Internal module with interrupt controller and 1MB, V20 (homebrew, VzEkC)
 	device.option_add("k235p8088", DMV_K235P_8088);      // K235+ Internal module with interrupt controller and 1MB, 8088 (homebrew, VzEkC)
+	device.option_add("k386", DMV_K386);                 // K386 386SX module with 16MB, needs the 8203 removed and no memory card (homebrew)
 }
 
 void dmv_state::dmv(machine_config &config)
