@@ -456,6 +456,7 @@ void isa8_cga_device::device_reset()
 	m_beam = beam_mode();
 	m_dot_clock = BIT(m_cga_config->read(), 9);
 	m_crtc->set_live_horizontal(m_beam && m_dot_clock);
+	m_crtc->set_char_grid(XTAL(14'318'181).value());
 	m_line_start = machine().time();
 	m_h_done = 0;
 	m_seg_h0 = 0;
@@ -787,7 +788,7 @@ void isa8_cga_device::hsync_changed(int state)
 		if (!m_vsync && m_y >= 0 && m_y < VISIBLE_H)
 			beam_line_out(m_y);
 		int const h = beam_position();
-		m_line_start = machine().time();
+		m_line_start = m_crtc->event_time();
 		m_line_phase = (m_line_phase + h) & 3;
 		m_seg_h0 -= h;
 		m_h_done = 0;
@@ -865,7 +866,7 @@ int isa8_cga_device::beam_position() const
 {
 	// dot clocks since the last HSYNC
 	attotime const half_dot = attotime::from_ticks(1, XTAL(14'318'181).value() * 2);
-	u64 const h = (machine().time() - m_line_start + half_dot).as_ticks(XTAL(14'318'181).value());
+	u64 const h = (m_crtc->event_time() - m_line_start + half_dot).as_ticks(XTAL(14'318'181).value());
 	return int(std::min<u64>(h, 0x7fffffff));
 }
 
@@ -1270,6 +1271,8 @@ uint8_t isa8_cga_device::io_read(offs_t offset)
 		// bit 0 is set whenever the CRTC's display enable is inactive, during
 		// horizontal and vertical blanking (programs wait for it to find the
 		// start of the displayed area), bit 3 during vertical sync
+		if (!machine().side_effects_disabled())
+			m_crtc->catch_up(); // CRTC signal changes the CPU has run past come first
 		data = (m_vsync & 0x08) | ((data & 0x40) >> 4) | (m_de ? 0x00 : 0x01);
 		break;
 	}
@@ -1281,7 +1284,10 @@ uint8_t isa8_cga_device::io_read(offs_t offset)
 void isa8_cga_device::io_write(offs_t offset, uint8_t data)
 {
 	if (m_beam && m_dot_clock)
+	{
+		m_crtc->catch_up(); // CRTC signal changes the CPU has run past come first
 		beam_catch_up(); // the change shows from the current beam position on
+	}
 
 	switch (offset)
 	{

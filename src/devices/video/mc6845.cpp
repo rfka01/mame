@@ -217,6 +217,7 @@ uint8_t mc6845_device::register_r()
 
 void mc6845_device::register_w(uint8_t data)
 {
+	catch_up();
 	LOGREGS("%s:M6845 reg 0x%02x = 0x%02x\n", machine().describe_context(), m_register_address_latch, data);
 
 	/* Omits LOGSETUP logs of cursor registers as they tend to be spammy */
@@ -649,9 +650,32 @@ bool mc6845_device::is_row_end() const
 
 TIMER_CALLBACK_MEMBER(mc6845_device::handle_line_timer)
 {
+	if (!m_live_horizontal || !m_char_grid)
+	{
+		handle_line_body();
+		return;
+	}
+
+	// On a card that derives the character clock from its dot clock (the CGA) the
+	// character clock edges keep their phase to that dot clock, and so to the CPU
+	// clock from the same crystal.  Start the line at the last edge of that grid, as
+	// a clock change or the first start may have put the timer between two edges.
+	u64 const period = std::max<u64>(1, m_char_grid / clock());
+	attotime const t = event_time();
+	u64 const dot = (t + attotime::from_ticks(1, m_char_grid * 4)).as_ticks(m_char_grid);
+	bool const restore = m_event_time.is_never();
+	m_event_time = std::min(t, attotime::from_ticks(dot - (dot % period), m_char_grid));
+	handle_line_body();
+	if (restore)
+		m_event_time = attotime::never;
+}
+
+
+void mc6845_device::handle_line_body()
+{
 	bool new_vsync = m_vsync;
 
-	m_line_start_time = machine().time();
+	m_line_start_time = event_time();
 
 	m_character_counter = 0;
 	m_cursor_x = -1;
@@ -727,7 +751,7 @@ TIMER_CALLBACK_MEMBER(mc6845_device::handle_line_timer)
 	if (m_line_enable_ff)
 	{
 		/* Schedule DE off signal change */
-		m_de_off_timer->adjust(cclks_to_attotime(m_horiz_disp));
+		m_de_off_timer->adjust(from_event(cclks_to_attotime(m_horiz_disp)));
 
 		/* Is cursor visible on this line? */
 		if (check_cursor_visible(m_raster_counter, m_line_address))
@@ -735,21 +759,65 @@ TIMER_CALLBACK_MEMBER(mc6845_device::handle_line_timer)
 			m_cursor_x = m_cursor_addr - m_line_address;
 
 			/* Schedule CURSOR ON signal */
-			m_cursor_on_timer->adjust(cclks_to_attotime(m_cursor_x));
+			m_cursor_on_timer->adjust(from_event(cclks_to_attotime(m_cursor_x)));
 		}
 	}
 
 	m_row_end = is_row_end();
 
 	/* Schedule HSYNC on signal */
-	m_hsync_on_timer->adjust(cclks_to_attotime(m_horiz_sync_pos));
+	m_hsync_on_timer->adjust(from_event(cclks_to_attotime(m_horiz_sync_pos)));
 
 	/* Schedule our next callback */
-	m_line_timer->adjust(cclks_to_attotime(m_horiz_char_total + 1));
+	m_line_timer->adjust(from_event(cclks_to_attotime(m_horiz_char_total + 1)));
 
 	/* Set VSYNC and DE signals */
 	set_vsync(new_vsync);
 	set_de(m_line_enable_ff ? true : false);
+}
+
+
+attotime mc6845_device::from_event(const attotime &delay) const
+{
+	attotime const now = machine().time();
+	attotime const when = event_time() + delay;
+	return (when > now) ? (when - now) : attotime::zero;
+}
+
+
+void mc6845_device::catch_up()
+{
+	// Only with the live horizontal registers (the CGA's dot clock raster): a CPU
+	// that runs whole instructions may access the CRTC some clocks after one of its
+	// timers was due.  Handle those signal changes first, each at its own time.
+	if (!m_live_horizontal || !m_event_time.is_never())
+		return;
+	attotime const now = machine().time();
+	for (int guard = 0; guard < 16; guard++)
+	{
+		emu_timer *const timers[] = { m_line_timer, m_de_off_timer, m_hsync_on_timer, m_hsync_off_timer, m_cursor_on_timer, m_cursor_off_timer };
+		emu_timer *first = nullptr;
+		for (emu_timer *t : timers)
+			if (t->enabled() && (t->expire() <= now) && (!first || (t->expire() < first->expire())))
+				first = t;
+		if (!first)
+			break;
+		m_event_time = first->expire();
+		first->reset();
+		if (first == m_line_timer)
+			handle_line_timer(0);
+		else if (first == m_de_off_timer)
+			de_off_tick(0);
+		else if (first == m_hsync_on_timer)
+			hsync_on(0);
+		else if (first == m_hsync_off_timer)
+			hsync_off(0);
+		else if (first == m_cursor_on_timer)
+			cursor_on(0);
+		else
+			cursor_off(0);
+		m_event_time = attotime::never;
+	}
 }
 
 
@@ -763,7 +831,7 @@ TIMER_CALLBACK_MEMBER(mc6845_device::cursor_on)
 	set_cur(true);
 
 	/* Schedule CURSOR off signal */
-	m_cursor_off_timer->adjust(cclks_to_attotime(1));
+	m_cursor_off_timer->adjust(from_event(cclks_to_attotime(1)));
 }
 
 TIMER_CALLBACK_MEMBER(mc6845_device::cursor_off)
@@ -779,7 +847,7 @@ TIMER_CALLBACK_MEMBER(mc6845_device::hsync_on)
 	set_hsync(true);
 
 	/* Schedule HSYNC off signal */
-	m_hsync_off_timer->adjust(cclks_to_attotime(hsync_width));
+	m_hsync_off_timer->adjust(from_event(cclks_to_attotime(hsync_width)));
 }
 
 TIMER_CALLBACK_MEMBER(mc6845_device::hsync_off)
@@ -837,8 +905,6 @@ void mc6845_device::get_line_state(uint16_t &ma, uint8_t &ra, bool &de, int &cur
 	de = m_line_enable_ff;
 	cursor_x = check_cursor_visible(ra, ma) ? (m_cursor_addr - ma) : -1;
 }
-
-
 void mc6845_device::assert_light_pen_input()
 {
 	/* compute the pixel coordinate of the NEXT character -- this is when the light pen latches */

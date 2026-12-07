@@ -131,6 +131,14 @@ public:
 	void get_line_state(uint16_t &ma, uint8_t &ra, bool &de, int &cursor_x);
 	uint8_t get_horiz_disp() const { return m_horiz_disp; }
 
+	/* when the signal change being handled happened: a timer the CPU has run past
+	   (it runs whole instructions) is caught up with at its own time */
+	attotime event_time() const { return m_event_time.is_never() ? machine().time() : m_event_time; }
+	void catch_up();
+
+	// dot clock the character clock is divided from: its edges stay on that grid
+	void set_char_grid(u32 dot_clock) { m_char_grid = dot_clock; }
+
 	/* simulates the LO->HI clocking of the light pen pin (pin 3) */
 	void assert_light_pen_input();
 	void assert_light_pen_input(u16);
@@ -216,6 +224,10 @@ protected:
 	attotime m_line_start_time;     /* when the character line being scanned started */
 	bool m_live_horizontal = false;
 	void live_horizontal_w(int reg);
+	attotime m_event_time = attotime::never;
+	u32 m_char_grid = 0;
+	void handle_line_body();
+	attotime from_event(const attotime &delay) const;
 	emu_timer *m_de_off_timer;
 	emu_timer *m_cursor_on_timer;
 	emu_timer *m_cursor_off_timer;
