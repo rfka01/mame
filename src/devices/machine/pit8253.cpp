@@ -1038,7 +1038,13 @@ TIMER_CALLBACK_MEMBER(pit_counter_device::count_w_deferred)
 {
 	update();
 	uint8_t data = (uint8_t)param;
-	bool middle_of_a_cycle = (machine().time() > m_last_updated && m_clockin != 0);
+	// A count written in the middle of a clock cycle takes effect from the next clock
+	// edge.  A rate generator or square wave counter already counting goes on
+	// with its current period and takes the new count at the end of it, so its
+	// clock edges must not be shifted.
+	int const mode = CTRL_MODE(m_control);
+	bool middle_of_a_cycle = (machine().time() > m_last_updated && m_clockin != 0)
+			&& !((mode == 2 || mode == 3) && (m_phase >= 2));
 
 	switch (CTRL_ACCESS(m_control))
 	{
