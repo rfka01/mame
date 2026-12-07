@@ -81,10 +81,8 @@ Additional notes
     1 and 2 MB, PostScript on the LaserJet 4 (the C3129 is code for the 4
     Plus), the lower cassette, the MP tray, envelopes, the IEEE 1284 modes
     of the parallel port.
-    The EEPROM dumps hold the settings of the printers they come from:
-    COPIES=2 on the 4 Plus, COPIES=3 on the LaserJet 4, so every page
-    comes out two or three times until COPIES is changed in the PRINTING
-    MENU.
+    The EEPROMs hold settings made by Guru (COPIES=1); the 4M Plus has
+    its own with the settings of the PS MENU.
 
     Memory map (from the firmware):
     - 00000000-003fffff: firmware ROM (two 16 bit ROMs, 32 bit wide)
@@ -195,7 +193,17 @@ ROM_START( hp_lj4p )
 	ROM_LOAD32_WORD( "1818-5812.u260", 0x000002, 0x200000, CRC(0525b900) SHA1(dda826a399b2b6165a4551dd6beee24fdc46bde8) )
 
 	ROM_REGION16_LE( 0x100, "eeprom", 0 )
-	ROM_LOAD( "93c56.u370", 0x000, 0x100, CRC(3d140dd3) SHA1(93c34f8c4010a86744258f3abe3dadd7f4f64f03) )
+	ROM_LOAD( "93c56.u370", 0x000, 0x100, CRC(0c38dba7) SHA1(002f51490fc7c02076c8654b3ec2acd12b821472) )
+ROM_END
+
+ROM_START( hp_lj4mp )
+	ROM_REGION32_LE( 0x400000, "maincpu", 0 )
+	ROM_LOAD32_WORD( "1818-5813.u260", 0x000000, 0x200000, CRC(e4659172) SHA1(c0f01adae6642406729a9e23d686a7ceb63176ee) )
+	ROM_LOAD32_WORD( "1818-5812.u260", 0x000002, 0x200000, CRC(0525b900) SHA1(dda826a399b2b6165a4551dd6beee24fdc46bde8) )
+
+	// the settings of the 4M Plus, with those of the PS MENU
+	ROM_REGION16_LE( 0x100, "eeprom", 0 )
+	ROM_LOAD( "93c56.u370", 0x000, 0x100, CRC(aa862793) SHA1(83bdde947f72c27f49bed2f7801d6f5635303594) )
 ROM_END
 
 ROM_START( hp_lj4 )
@@ -204,7 +212,7 @@ ROM_START( hp_lj4 )
 	ROM_LOAD32_WORD( "1818-5429.u260", 0x000002, 0x200000, CRC(4c02738a) SHA1(1db9973fd79cb4913e552036037d07b43e4dca67) )
 
 	ROM_REGION16_LE( 0x100, "eeprom", 0 )
-	ROM_LOAD( "93c56.bin", 0x000, 0x100, CRC(5c6f61c9) SHA1(d141c1810d13ae46a25c4bbda24d8d1c13e19f61) )
+	ROM_LOAD( "93c56.bin", 0x000, 0x100, CRC(e056c39f) SHA1(a642c5fe32c6e5babbffd7b75a0f4f721c7d842d) )
 ROM_END
 
 
@@ -284,6 +292,11 @@ const tiny_rom_entry *hp_lj4_device::device_rom_region() const
 const tiny_rom_entry *hp_lj4p_device::device_rom_region() const
 {
 	return ROM_NAME(hp_lj4p);
+}
+
+const tiny_rom_entry *hp_lj4mp_device::device_rom_region() const
+{
+	return ROM_NAME(hp_lj4mp);
 }
 
 ioport_constructor hp_lj4_device::device_input_ports() const
