@@ -87,6 +87,8 @@ private:
 	uint8_t m_prio;
 	uint8_t m_imr;
 	uint8_t m_irq_lines;
+	uint8_t m_ack_mask = 0;     // the line acknowledged last, and when
+	attotime m_ack_time;
 
 	uint8_t m_input;
 	uint8_t m_ocw3;
