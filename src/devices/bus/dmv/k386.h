@@ -78,6 +78,7 @@ private:
 	uint8_t port_r(uint8_t port);
 	void port_w(uint8_t port, uint8_t data);
 
+	void bus_cycle();
 	void ramsel_tap(offs_t offset);
 	void set_a20(int state);
 	void update_halt();
@@ -94,6 +95,7 @@ private:
 	required_region_ptr<uint16_t>       m_flash;
 	required_ioport                     m_dsw;
 	required_ioport                     m_rtc_dsw;
+	required_ioport                     m_clk;
 	memory_view                         m_lowview;
 
 	std::unique_ptr<uint16_t[]> m_ram;
@@ -109,6 +111,7 @@ private:
 	int     m_rtc_int;
 	int     m_scl;
 	int     m_sda;
+	int     m_bus_cycles;   // CPU clocks per cycle on the DMV bus
 };
 
 // device type definition

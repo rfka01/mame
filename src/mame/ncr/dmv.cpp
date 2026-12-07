@@ -903,7 +903,7 @@ INPUT_PORTS_START( dmv )
 	PORT_CONFSETTING( 0x02, "Active (K235 pull-ups, as hardware)" )
 	PORT_CONFNAME( 0x04, 0x04, "DRAM controller 8203" )
 	PORT_CONFSETTING( 0x04, "Fitted" )
-	PORT_CONFSETTING( 0x00, "Removed, XACK/ bridged (only with K0815)" )
+	PORT_CONFSETTING( 0x00, "Removed, XACK/ bridged (only with K0815 or K386)" )
 INPUT_PORTS_END
 
 void dmv_state::machine_start()
