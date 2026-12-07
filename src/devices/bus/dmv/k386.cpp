@@ -90,13 +90,17 @@ constexpr uint8_t CTRL_A20 = 0x02;
 
 ROM_START( dmv_k386 )
 	ROM_REGION16_LE(0x20000, "flash", ROMREGION_ERASEFF)
-	ROM_DEFAULT_BIOS("fw25_1m")
-	// bring-up: the K235+ firmware 2.5/1M in the top 4 KB of the flash; the
+	ROM_DEFAULT_BIOS("fw01")
+	// K386 firmware 0.1 (dmv_hardware/K386/K386FW): extension at F000:0000,
+	// K235 core 2.5/1M at FF00:0000 whose reset vector enters the extension
+	ROM_SYSTEM_BIOS(0, "fw01", "K386 firmware 0.1 (homebrew)")
+	ROMX_LOAD( "k386_fw01.bin", 0x00000, 0x20000, CRC(616dcdd9) SHA1(7fd04a0ef9c0988f966c1922f295f0528235c26f), ROM_BIOS(0) )
+	// bring-up: the K235+ firmware alone in the top 4 KB of the flash; the
 	// reset vector FFFFF0 and FF000-FFFFF in the real mode window both hit it
-	ROM_SYSTEM_BIOS(0, "fw25_1m", "K235+ firmware 2.5/1M (homebrew, bring-up)")
-	ROMX_LOAD( "k235_fw25_1m.bin", 0x1f000, 0x1000, CRC(bebd156a) SHA1(324638579c11f49c26eb074606d4e58c7f464d5b), ROM_BIOS(0) )
-	ROM_SYSTEM_BIOS(1, "33473f", "K235+ 33473, 1 MB patch (bring-up)")
-	ROMX_LOAD( "k235p_33473f.bin", 0x1f000, 0x1000, CRC(eade560f) SHA1(1b56ad4a205bda83e1c95b8dd21c8ae6c9d0b0c4), ROM_BIOS(1) )
+	ROM_SYSTEM_BIOS(1, "fw25_1m", "K235+ firmware 2.5/1M (homebrew, bring-up)")
+	ROMX_LOAD( "k235_fw25_1m.bin", 0x1f000, 0x1000, CRC(bebd156a) SHA1(324638579c11f49c26eb074606d4e58c7f464d5b), ROM_BIOS(1) )
+	ROM_SYSTEM_BIOS(2, "33473f", "K235+ 33473, 1 MB patch (bring-up)")
+	ROMX_LOAD( "k235p_33473f.bin", 0x1f000, 0x1000, CRC(eade560f) SHA1(1b56ad4a205bda83e1c95b8dd21c8ae6c9d0b0c4), ROM_BIOS(2) )
 ROM_END
 
 static INPUT_PORTS_START( dmv_k386 )
