@@ -363,7 +363,9 @@ inline void am9517a_device::dma_advance()
 		case MODE_DEMAND:
 			if (!is_request_active(m_current_channel))
 			{
+				// DACK goes inactive with the end of the transfer
 				set_hreq(0);
+				m_current_channel = -1;
 				set_dack();
 				m_state = STATE_SI;
 			}
@@ -374,7 +376,9 @@ inline void am9517a_device::dma_advance()
 			break;
 
 		case MODE_SINGLE:
+			// DACK goes inactive with the end of the transfer
 			set_hreq(0);
+			m_current_channel = -1;
 			set_dack();
 			m_state = STATE_SI;
 			break;
@@ -572,189 +576,214 @@ void am9517a_device::execute_run()
 {
 	do
 	{
-		switch (m_state)
+		if (!state_clock())
 		{
-		case STATE_SI:
-			if (!COMMAND_DISABLE)
-			{
-				int priority[] = { 0, 1, 2, 3 };
-
-				if (COMMAND_ROTATING_PRIORITY)
-				{
-					int last_channel = m_last_channel;
-
-					for (int channel = 3; channel >= 0; channel--)
-					{
-						priority[channel] = last_channel;
-						last_channel--;
-						if (last_channel < 0) last_channel = 3;
-					}
-				}
-
-				for (int channel = 0; channel < 4; channel++)
-				{
-					if (is_request_active(priority[channel]) || is_software_request_active(priority[channel]))
-					{
-						m_current_channel = m_last_channel = priority[channel];
-						m_state = STATE_S0;
-						break;
-					}
-					else if (COMMAND_MEM_TO_MEM && BIT(m_request, channel) && ((m_channel[channel].m_mode & 0xc0) == MODE_SINGLE))
-					{
-						m_current_channel = m_last_channel = priority[channel];
-						m_state = STATE_S0;
-						break;
-					}
-				}
-			}
-			if(m_state == STATE_SI)
-			{
-				suspend_until_trigger(1, true);
-				m_icount = 0;
-			}
-			break;
-
-		case STATE_S0:
-			set_hreq(1);
-
-			if (m_hack)
-			{
-				m_state = (MODE_MASK == MODE_CASCADE) ? STATE_SC : get_state1(true);
-			}
-			else
-			{
-				suspend_until_trigger(1, true);
-				m_icount = 0;
-			}
-			break;
-
-		case STATE_SC:
-			if (!is_request_active(m_current_channel))
-			{
-				set_hreq(0);
-				m_current_channel = -1;
-				m_state = STATE_SI;
-			}
-			else
-			{
-				suspend_until_trigger(1, true);
-				m_icount = 0;
-			}
-
-			set_dack();
-			break;
-
-		case STATE_S1:
-			m_state = STATE_S2;
-			break;
-
-		case STATE_S2:
-			set_dack();
-			if (COMMAND_COMPRESSED_TIMING)
-			{
-				// signal end of process during last cycle
-				if (m_channel[m_current_channel].m_count == 0)
-					set_eop(ASSERT_LINE);
-
-				m_state = STATE_S4;
-			}
-			else
-				m_state = STATE_S3;
-			break;
-
-		case STATE_S3:
-			// signal end of process during last cycle
-			if (m_channel[m_current_channel].m_count == 0)
-				set_eop(ASSERT_LINE);
-
-			dma_read();
-
-			if (COMMAND_EXTENDED_WRITE)
-			{
-				dma_write();
-			}
-
-			m_state = m_ready ? STATE_S4 : STATE_SW;
-			break;
-
-		case STATE_SW:
-			m_state = m_ready ? STATE_S4 : STATE_SW;
-			break;
-
-		case STATE_S4:
-			if (COMMAND_COMPRESSED_TIMING)
-			{
-				dma_read();
-				dma_write();
-			}
-			else if (!COMMAND_EXTENDED_WRITE)
-			{
-				dma_write();
-			}
-
-			dma_advance();
-			break;
-
-		case STATE_S11:
-			m_current_channel = 0;
-
-			m_state = STATE_S12;
-			break;
-
-		case STATE_S12:
-			m_state = STATE_S13;
-			break;
-
-		case STATE_S13:
-			m_state = STATE_S14;
-			break;
-
-		case STATE_S14:
-			dma_read();
-
-			m_state = STATE_S21;
-			break;
-
-		case STATE_S21:
-			m_current_channel = 1;
-
-			m_state = STATE_S22;
-			break;
-
-		case STATE_S22:
-			m_state = STATE_S23;
-			break;
-
-		case STATE_S23:
-			// signal end of process during last cycle
-			if (m_channel[m_current_channel].m_count == 0)
-				set_eop(ASSERT_LINE);
-
-			m_state = STATE_S24;
-			break;
-
-		case STATE_S24:
-			dma_write();
-			dma_advance();
-
-			m_current_channel = 0;
-			m_channel[m_current_channel].m_count--;
-			if (MODE_ADDRESS_DECREMENT)
-			{
-				m_channel[m_current_channel].m_address -= transfer_size(m_current_channel);
-				m_channel[m_current_channel].m_address &= m_address_mask;
-			}
-			else
-			{
-				m_channel[m_current_channel].m_address += transfer_size(m_current_channel);
-				m_channel[m_current_channel].m_address &= m_address_mask;
-			}
-
-			break;
+			suspend_until_trigger(1, true);
+			m_icount = 0;
 		}
 
 		m_icount--;
 	} while (m_icount > 0);
+}
+
+
+//-------------------------------------------------
+//  clock_tick - one clock, for a controller
+//  clocked by its owner
+//-------------------------------------------------
+
+void am9517a_device::clock_tick()
+{
+	state_clock();
+}
+
+
+//-------------------------------------------------
+//  state_clock - one clock of the state machine;
+//  false when it waits for a request or HLDA
+//-------------------------------------------------
+
+bool am9517a_device::state_clock()
+{
+	bool active = true;
+
+	switch (m_state)
+	{
+	case STATE_SI:
+		if (!COMMAND_DISABLE)
+		{
+			int priority[] = { 0, 1, 2, 3 };
+
+			if (COMMAND_ROTATING_PRIORITY)
+			{
+				int last_channel = m_last_channel;
+
+				for (int channel = 3; channel >= 0; channel--)
+				{
+					priority[channel] = last_channel;
+					last_channel--;
+					if (last_channel < 0) last_channel = 3;
+				}
+			}
+
+			for (int channel = 0; channel < 4; channel++)
+			{
+				if (is_request_active(priority[channel]) || is_software_request_active(priority[channel]))
+				{
+					m_current_channel = m_last_channel = priority[channel];
+					m_state = STATE_S0;
+					break;
+				}
+				else if (COMMAND_MEM_TO_MEM && BIT(m_request, channel) && ((m_channel[channel].m_mode & 0xc0) == MODE_SINGLE))
+				{
+					m_current_channel = m_last_channel = priority[channel];
+					m_state = STATE_S0;
+					break;
+				}
+			}
+		}
+		if (m_state == STATE_SI)
+			active = false;
+		break;
+
+	case STATE_S0:
+		set_hreq(1);
+
+		if (m_hack)
+		{
+			m_state = (MODE_MASK == MODE_CASCADE) ? STATE_SC : get_state1(true);
+		}
+		else
+		{
+			active = false;
+		}
+		break;
+
+	case STATE_SC:
+		if (!is_request_active(m_current_channel))
+		{
+			set_hreq(0);
+			m_current_channel = -1;
+			m_state = STATE_SI;
+		}
+		else
+		{
+			active = false;
+		}
+
+		set_dack();
+		break;
+
+	case STATE_S1:
+		m_state = STATE_S2;
+		break;
+
+	case STATE_S2:
+		set_dack();
+		if (COMMAND_COMPRESSED_TIMING)
+		{
+			// signal end of process during last cycle
+			if (m_channel[m_current_channel].m_count == 0)
+				set_eop(ASSERT_LINE);
+
+			m_state = STATE_S4;
+		}
+		else
+			m_state = STATE_S3;
+		break;
+
+	case STATE_S3:
+		// signal end of process during last cycle
+		if (m_channel[m_current_channel].m_count == 0)
+			set_eop(ASSERT_LINE);
+
+		dma_read();
+
+		if (COMMAND_EXTENDED_WRITE)
+		{
+			dma_write();
+		}
+
+		m_state = m_ready ? STATE_S4 : STATE_SW;
+		break;
+
+	case STATE_SW:
+		m_state = m_ready ? STATE_S4 : STATE_SW;
+		break;
+
+	case STATE_S4:
+		if (COMMAND_COMPRESSED_TIMING)
+		{
+			dma_read();
+			dma_write();
+		}
+		else if (!COMMAND_EXTENDED_WRITE)
+		{
+			dma_write();
+		}
+
+		dma_advance();
+		break;
+
+	case STATE_S11:
+		m_current_channel = 0;
+
+		m_state = STATE_S12;
+		break;
+
+	case STATE_S12:
+		m_state = STATE_S13;
+		break;
+
+	case STATE_S13:
+		m_state = STATE_S14;
+		break;
+
+	case STATE_S14:
+		dma_read();
+
+		m_state = STATE_S21;
+		break;
+
+	case STATE_S21:
+		m_current_channel = 1;
+
+		m_state = STATE_S22;
+		break;
+
+	case STATE_S22:
+		m_state = STATE_S23;
+		break;
+
+	case STATE_S23:
+		// signal end of process during last cycle
+		if (m_channel[m_current_channel].m_count == 0)
+			set_eop(ASSERT_LINE);
+
+		m_state = STATE_S24;
+		break;
+
+	case STATE_S24:
+		dma_write();
+		dma_advance();
+
+		m_current_channel = 0;
+		m_channel[m_current_channel].m_count--;
+		if (MODE_ADDRESS_DECREMENT)
+		{
+			m_channel[m_current_channel].m_address -= transfer_size(m_current_channel);
+			m_channel[m_current_channel].m_address &= m_address_mask;
+		}
+		else
+		{
+			m_channel[m_current_channel].m_address += transfer_size(m_current_channel);
+			m_channel[m_current_channel].m_address &= m_address_mask;
+		}
+
+		break;
+	}
+
+	return active;
 }
 
 

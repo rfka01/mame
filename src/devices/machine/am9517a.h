@@ -69,6 +69,11 @@ public:
 	virtual void write(offs_t offset, uint8_t data);
 
 	void hack_w(int state);
+
+	// One clock of CLK.  For a controller clocked in step with the bus logic of its CPU
+	// (a cycle exact 8088 on the IBM PC/XT); the controller is then not scheduled on its
+	// own, the owner suspends it.
+	void clock_tick();
 	void ready_w(int state);
 	void eop_w(int state);
 
@@ -134,6 +139,7 @@ private:
 	inline void set_eop(int state);
 	inline int get_state1(bool msb_changed);
 	inline void dma_advance();
+	bool state_clock();
 
 	devcb_write_line   m_out_hreq_cb;
 	devcb_write_line   m_out_eop_cb;
