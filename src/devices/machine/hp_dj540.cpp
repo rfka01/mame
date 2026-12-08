@@ -221,6 +221,7 @@ void hp_dj540_device::device_start()
 	m_sheet = false;
 	m_sheet_lead = 0;
 	m_sheet_len = 3300;
+	m_out_steps = 0;
 	m_paper_step_time = attotime::zero;
 	m_widen_last = 0;
 
@@ -245,6 +246,7 @@ void hp_dj540_device::device_start()
 	save_item(NAME(m_sheet));
 	save_item(NAME(m_sheet_lead));
 	save_item(NAME(m_sheet_len));
+	save_item(NAME(m_out_steps));
 	save_item(NAME(m_paper_step_time));
 	save_item(NAME(m_widen_last));
 
@@ -662,7 +664,9 @@ void hp_dj540_device::step(int motor, u8 coils)
 
 // paper path: the paper motor feeds 300 half steps per inch.  A sheet is picked
 // from the tray when the motor starts forward with the carriage at the right end
-// and no sheet in the path; the sensor sees the sheet between its edges
+// and no sheet in the path, or when it keeps feeding forward there after a sheet
+// has left (the firmware ejects a page and picks the next one in one run of the
+// motor, about 3100 half steps); the sensor sees the sheet between its edges
 void hp_dj540_device::paper_step(int dir)
 {
 	attotime const now = machine().time();
@@ -670,8 +674,11 @@ void hp_dj540_device::paper_step(int dir)
 	m_paper_step_time = now;
 	if (!m_sheet)
 	{
-		if ((dir > 0) && from_rest && !BIT(m_config->read(), 2) && (m_cr_pos > PICK_CARRIAGE))
+		m_out_steps = (dir > 0) ? (from_rest ? 0 : m_out_steps + 1) : 0;
+		if ((dir > 0) && (from_rest || (m_out_steps > EJECT_TAIL)) && !BIT(m_config->read(), 2) && (m_cr_pos > PICK_CARRIAGE))
 		{
+			m_out_steps = 0;
+			m_bitmap_printer->page_started();   // the paper view runs with the new sheet
 			m_sheet = true;
 			m_sheet_lead = -PICK_DIST;
 			m_sheet_len = ((m_bitmap_printer->ioport("PAPER")->read() & 0x07) == 3) ? 3508 : 3300;

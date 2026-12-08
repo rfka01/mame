@@ -56,6 +56,7 @@ private:
 
 	// paper path, in paper motor half steps (1/300 inch)
 	static constexpr int PICK_DIST = 450;           // tray to paper sensor (placeholder)
+	static constexpr int EJECT_TAIL = 300;          // feed after a sheet has left that is still its eject (a page ends with about 160)
 	static constexpr int SENSOR_TO_HEAD = 240;      // paper sensor to the top nozzle (fitted: 0.5 inch top margin for text)
 	static constexpr int HEAD_ROWS = 48;
 
@@ -124,6 +125,7 @@ private:
 	bool m_sheet;
 	s32 m_sheet_lead;
 	s32 m_sheet_len;
+	s32 m_out_steps;   // half steps fed forward since the sheet left
 	attotime m_paper_step_time;
 
 	// glyph engine
