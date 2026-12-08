@@ -1265,7 +1265,9 @@ void hp_lj4_device::common_config(machine_config &config)
 	PDF_PRINTER(config, m_printout);
 
 	screen_device &paper(SCREEN(config, "paper"));
-	paper.set_refresh_hz(10);
+	// 60 Hz: the paper may be the machine's first screen, whose frames MAME throttles; at
+	// 10 Hz each frame is beyond MAME's resync limit and the whole machine runs unthrottled
+	paper.set_refresh_hz(60);
 	paper.set_vblank_time(ATTOSECONDS_IN_USEC(0));
 	paper.set_size(VIEW_W, VIEW_H);
 	paper.set_visarea_full();
