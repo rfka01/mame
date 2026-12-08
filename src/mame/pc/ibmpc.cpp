@@ -348,7 +348,7 @@ void ibmpc_state::ibm5140(machine_config &config)
 void ibmpc_state::ibm5160(machine_config &config)
 {
 	/* basic machine hardware */
-	I8088(config, m_maincpu, XTAL(14'318'181)/3);
+	I8088CX(config, m_maincpu, XTAL(14'318'181)/3);
 	m_maincpu->set_addrmap(AS_PROGRAM, &ibmpc_state::pc8_map);
 	m_maincpu->set_addrmap(AS_IO, &ibmpc_state::pc8_io);
 	m_maincpu->set_irq_acknowledge_callback("mb:pic8259", FUNC(pic8259_device::inta_cb));
