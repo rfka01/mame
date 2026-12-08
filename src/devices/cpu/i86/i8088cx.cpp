@@ -23,11 +23,11 @@
     the prefetch rules.
 
     Wait states: a device that takes cycles with adjust_icount during an
-    access gets them as Tw states.  The DRAM refresh DMA of the IBM PC/XT
-    is run by the core itself (refresh_w), so it steals the bus on the
-    right clock.
+    access gets them as Tw states.  Motherboard logic that works with the
+    bus clock (the DMA arbitration of the IBM PC/XT) is called on every
+    clock with the status lines and gives back its DMA WAIT (set_bus_clock).
 
-    Not yet: other DMA, LOCK, the 8087 queue status and RQ/GT.
+    Not yet: LOCK, the 8087 queue status and RQ/GT.
 
 ***************************************************************************/
 
@@ -501,13 +501,8 @@ void i8088cx_device::device_start()
 	m_nmi = m_nmi_pending = false;
 	m_io_wait_cfg = 0;
 	m_clock = 0;
-	m_refresh_line = false;
-	m_refresh_on = false;
-	m_refresh_period = m_refresh_candidate = 0;
-	m_refresh_next = m_refresh_last_edge = m_refresh_last_trigger = 0;
-	m_wait_states = m_io_wait = m_dma_wait = 0;
-	m_dma_state = m_dma_count = 0;
-	m_dma_req = m_dma_holda = false;
+	m_wait_states = m_io_wait = 0;
+	m_dma_wait = m_dma_wait_last = false;
 
 	static char const *const names[12] = { "AX", "CX", "DX", "BX", "SP", "BP", "SI", "DI", "ES", "CS", "SS", "DS" };
 	auto const set_ip = [this] (uint16_t value) { q_flush(); m_in_rep = false; m_pc = value; };
@@ -549,18 +544,8 @@ void i8088cx_device::device_start()
 	save_item(NAME(m_io_wait));
 	save_item(NAME(m_io_wait_cfg));
 	save_item(NAME(m_dma_wait));
+	save_item(NAME(m_dma_wait_last));
 	save_item(NAME(m_clock));
-	save_item(NAME(m_dma_state));
-	save_item(NAME(m_dma_count));
-	save_item(NAME(m_dma_req));
-	save_item(NAME(m_dma_holda));
-	save_item(NAME(m_refresh_line));
-	save_item(NAME(m_refresh_on));
-	save_item(NAME(m_refresh_period));
-	save_item(NAME(m_refresh_candidate));
-	save_item(NAME(m_refresh_next));
-	save_item(NAME(m_refresh_last_edge));
-	save_item(NAME(m_refresh_last_trigger));
 	save_item(NAME(m_queue_op));
 	save_item(NAME(m_last_queue_op));
 	save_item(NAME(m_queue_byte));
@@ -611,10 +596,7 @@ void i8088cx_device::device_reset()
 	m_ale = false;
 	m_wait_states = 0;
 	m_io_wait = 0;
-	m_dma_wait = 0;
-	m_dma_state = 0;
-	m_dma_count = 0;
-	m_dma_req = m_dma_holda = false;
+	m_dma_wait = m_dma_wait_last = false;
 	m_queue_op = m_last_queue_op = QS_IDLE;
 	m_queue_byte = m_last_queue_byte = 0;
 
@@ -776,7 +758,17 @@ void i8088cx_device::cycle()
 	}
 
 	bool const ready = !have_wait_states();
-	tick_dma();
+	if (!m_bus_clock.isnull())
+	{
+		static uint8_t const s_status_lines[8] = { 7, 4, 5, 6, 1, 2, 0, 3 };
+		uint8_t status = s_status_lines[m_bus_status];
+		if (m_t == T_3 || m_t == T_W || m_t == T_4)
+			status |= BCS_DATA_PHASE;
+		if (m_wait_states < 2)
+			status |= BCS_READY_NEXT;
+		m_dma_wait_last = m_dma_wait;
+		m_dma_wait = m_bus_clock(status) != 0;
+	}
 
 	if (m_trace)
 	{
@@ -864,7 +856,8 @@ void i8088cx_device::cycle()
 		{
 			if (m_wait_states)
 				m_wait_states--;
-			if (m_io_wait && !m_dma_wait)
+			// the I/O wait state does not count while DMA WAIT holds READY
+			if (m_io_wait && !m_dma_wait && !m_dma_wait_last)
 				m_io_wait--;
 			m_t = T_W;
 		}
@@ -878,118 +871,8 @@ void i8088cx_device::cycle()
 	m_last_queue_op = m_queue_op;
 	m_last_queue_byte = m_queue_byte;
 	m_queue_op = QS_IDLE;
-	if (m_dma_wait)
-		m_dma_wait--;
 	m_clock++;
 	m_icount--;
-}
-
-// the DRAM refresh DMA of the IBM PC/XT: DREQ0, the 8237 asks for the bus (HRQ), the
-// motherboard logic grants it (HLDA) when the 8088's status is passive, and the DMA
-// cycle holds READY low for the CPU's bus cycle in the meantime
-void i8088cx_device::tick_dma()
-{
-	enum { DMA_IDLE, DMA_DREQ, DMA_HRQ, DMA_HOLDA, DMA_OPERATING };
-
-	if (m_refresh_on && m_clock >= m_refresh_next)
-	{
-		// the refresh timer is predicted from the period of the DREQ edges seen so far; it
-		// stops when the edges do
-		if (m_clock - m_refresh_last_edge > 2 * uint64_t(m_refresh_period) + 1000)
-			m_refresh_on = false;
-		else
-		{
-			m_refresh_last_trigger = m_refresh_next;
-			do
-				m_refresh_next += m_refresh_period;
-			while (m_refresh_next <= m_clock);
-			if (!m_dma_holda)
-				m_dma_req = true;
-		}
-	}
-
-	switch (m_dma_state)
-	{
-	case DMA_IDLE:
-		if (m_dma_req)
-			m_dma_state = DMA_DREQ;
-		break;
-	case DMA_DREQ:
-		m_dma_state = DMA_HRQ;
-		break;
-	case DMA_HRQ:
-		if (m_bus_status == BS_PASV || m_t == T_3 || m_t == T_W || m_t == T_4)
-		{
-			m_dma_state = DMA_HOLDA;
-			m_dma_holda = true;
-		}
-		break;
-	case DMA_HOLDA:
-		if (m_wait_states < 2)
-		{
-			m_dma_state = DMA_OPERATING;
-			m_dma_count = 0;
-		}
-		break;
-	case DMA_OPERATING:
-		switch (++m_dma_count)
-		{
-		case 1: m_dma_wait = 7; break;           // DMA WAIT after S1
-		case 2: m_dma_req = false; break;        // DACK0 after S2
-		case 4: m_dma_holda = false; break;
-		case 5: m_dma_state = DMA_IDLE; break;
-		}
-		break;
-	}
-}
-
-void i8088cx_device::refresh_w(int state)
-{
-	bool const rising = state && !m_refresh_line;
-	m_refresh_line = state;
-	if (!rising)
-		return;
-
-	// The clock of the edge, counted from the start of the machine like m_clock.  This
-	// core may have run ahead of the machine time by an instruction; the edge may also
-	// be reported late, when the timer is brought up to date by an access to it, so a
-	// changed period is only taken once two edges agree on it.
-	uint64_t const edge = attotime_to_cycles(machine().time() + attotime::from_ticks(1, clock() * 2));
-	uint64_t const period = edge - m_refresh_last_edge;
-	bool const known = m_refresh_last_edge && (edge > m_refresh_last_edge) && (period < 0x40000);
-	m_refresh_last_edge = edge;
-	if (!known)
-		return;
-
-	if (m_refresh_on && (period == m_refresh_period))
-	{
-		uint64_t const off = (m_refresh_next + 4 * period - edge) % period;
-		if (!off)
-			return; // on schedule
-	}
-
-	if (period != m_refresh_candidate)
-	{
-		// a single edge does not change the schedule yet
-		m_refresh_candidate = uint32_t(period);
-		if (m_refresh_on)
-			return;
-	}
-
-	// (re)start the schedule; if the request for this edge has passed already, it is late
-	// by the clocks run ahead
-	if (!m_refresh_on && !m_dma_holda)
-		m_dma_req = true;
-	m_refresh_period = uint32_t(period);
-	m_refresh_next = edge + period;
-	while (m_refresh_next <= m_clock)
-	{
-		m_refresh_next += period;
-		if (!m_dma_holda)
-			m_dma_req = true;
-	}
-	m_refresh_last_trigger = edge;
-	m_refresh_on = true;
 }
 
 void i8088cx_device::biu_make_fetch_decision()
@@ -3346,7 +3229,7 @@ void i8088cx_device::step_finish()
 
 void i8088cx_device::execute_run()
 {
-	// clocks since the start of the machine, for the refresh schedule
+	// clocks since the start of the machine, for the motherboard logic
 	m_clock = attotime_to_cycles(local_time() + attotime::from_ticks(1, clock() * 2));
 
 	while (m_icount > 0)

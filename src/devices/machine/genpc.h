@@ -69,6 +69,7 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
+	virtual void device_reset_after_children() override ATTR_COLD;
 
 	void pic_int_w(int state);
 
@@ -79,7 +80,7 @@ protected:
 	void pc_ppi_portb_w(uint8_t data);
 
 	required_device<cpu_device>             m_maincpu;
-	i8088cx_device *m_cx = nullptr;   // a cycle exact 8088 runs the refresh DMA itself
+	i8088cx_device *m_cx = nullptr;   // a cycle exact 8088: the DMA logic runs with its bus clock
 public:
 	required_device<pic8259_device>         m_pic8259;
 	required_device<pit8253_device>         m_pit8253;
@@ -133,6 +134,25 @@ private:
 	int8_t  m_dma_channel;
 	uint8_t m_dma_offset[4];
 	bool    m_cur_eop;
+
+	// With a cycle exact 8088, the 8237 and the logic that hands it the bus run with the
+	// clock of the 8088 (they share it on the board), from the 8088's bus clock callback.
+	int cx_bus_clock(uint8_t status);
+	void cx_out1_rising();
+	void cx_u73_set();
+
+	enum : uint8_t { CX_ARB_IDLE, CX_ARB_HOLDA, CX_ARB_DMA };
+	uint8_t m_cx_arb;           // HRQ -> HLDA sequence
+	uint8_t m_cx_arb_clocks;    // clocks of the DMA cycle, up to 1
+	uint8_t m_cx_dma_wait;      // clocks DMA WAIT stays after HLDA ends
+	bool    m_cx_hrq;           // HRQ of the 8237
+	bool    m_cx_dack0;         // DACK0 clears U73
+
+	// The 8088 runs ahead of the PIT by up to an instruction, so the edges of OUT1 that
+	// clock U73 are extrapolated from their period and are seen on the 8088's clock.
+	bool     m_cx_edges_on;
+	uint32_t m_cx_edge_period, m_cx_edge_candidate;
+	uint64_t m_cx_edge_next, m_cx_edge_last;
 };
 
 DECLARE_DEVICE_TYPE(PCNOPPI_MOTHERBOARD, pc_noppi_mb_device)

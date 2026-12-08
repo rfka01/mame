@@ -72,6 +72,13 @@ void pc_noppi_mb_device::pc_page_w(offs_t offset, uint8_t data)
 
 void pc_noppi_mb_device::pc_dma_hrq_changed(int state)
 {
+	if (m_cx)
+	{
+		// the bus is handed over on the 8088's clock (cx_bus_clock)
+		m_cx_hrq = state != 0;
+		return;
+	}
+
 	m_maincpu->set_input_line(INPUT_LINE_HALT, state ? ASSERT_LINE : CLEAR_LINE);
 
 	// Assert HLDA
@@ -148,6 +155,17 @@ void pc_noppi_mb_device::pc_dma8237_out_eop(int state)
 template <unsigned Channel>
 void pc_noppi_mb_device::pc_dack_w(int state)
 {
+	if (Channel == 0 && m_cx)
+	{
+		// DACK0 clears U73
+		m_cx_dack0 = !state;
+		if (m_cx_dack0 && m_u73_q2)
+		{
+			m_u73_q2 = 0;
+			m_dma8237->dreq0_w(m_u73_q2);
+		}
+	}
+
 	m_isabus->dack_line_w(Channel, state);
 
 	if (!state)
@@ -193,7 +211,8 @@ void pc_noppi_mb_device::pc_pit8253_out1_changed(int state)
 {
 	if (m_cx)
 	{
-		m_cx->refresh_w(state);
+		if (!m_pit_out1 && state)
+			cx_out1_rising();
 		m_pit_out1 = state ? 1 : 0;
 		return;
 	}
@@ -205,6 +224,121 @@ void pc_noppi_mb_device::pc_pit8253_out1_changed(int state)
 		m_dma8237->dreq0_w(m_u73_q2);
 	}
 	m_pit_out1 = state ? 1 : 0;
+}
+
+
+//-------------------------------------------------
+//  DMA logic with a cycle exact 8088
+//-------------------------------------------------
+
+void pc_noppi_mb_device::cx_u73_set()
+{
+	if (!m_cx_dack0 && !m_u73_q2)
+	{
+		m_u73_q2 = 1;
+		m_dma8237->dreq0_w(m_u73_q2);
+	}
+}
+
+void pc_noppi_mb_device::cx_out1_rising()
+{
+	// The clock of the edge, counted like the 8088's bus clocks.  The 8088 may have run
+	// ahead of the machine time by an instruction; the edge may also be reported late, when
+	// the PIT is brought up to date by an access to it, so a changed period is only taken
+	// once two edges agree on it.
+	uint64_t const edge = m_cx->attotime_to_cycles(machine().time() + attotime::from_ticks(1, m_cx->clock() * 2));
+	uint64_t const period = edge - m_cx_edge_last;
+	bool const known = m_cx_edge_last && (edge > m_cx_edge_last) && (period < 0x40000);
+	m_cx_edge_last = edge;
+	if (!known)
+		return;
+
+	if (m_cx_edges_on && (period == m_cx_edge_period))
+	{
+		uint64_t const off = (m_cx_edge_next + 4 * period - edge) % period;
+		if (!off)
+			return; // on schedule
+	}
+
+	if (period != m_cx_edge_candidate)
+	{
+		// a single edge does not change the schedule yet
+		m_cx_edge_candidate = uint32_t(period);
+		if (m_cx_edges_on)
+			return;
+	}
+
+	// (re)start the schedule; if this edge has passed for the 8088 already, it is late by
+	// the clocks run ahead
+	if (!m_cx_edges_on)
+		cx_u73_set();
+	m_cx_edge_period = uint32_t(period);
+	m_cx_edge_next = edge + period;
+	while (m_cx_edge_next <= m_cx->bus_clocks())
+	{
+		m_cx_edge_next += period;
+		cx_u73_set();
+	}
+	m_cx_edges_on = true;
+}
+
+int pc_noppi_mb_device::cx_bus_clock(uint8_t status)
+{
+	// U73 is set by the rising edge of OUT1 (DRAM refresh request)
+	uint64_t const clock = m_cx->bus_clocks();
+	if (m_cx_edges_on && clock >= m_cx_edge_next)
+	{
+		if (clock - m_cx_edge_last > 2 * uint64_t(m_cx_edge_period) + 1000)
+			m_cx_edges_on = false; // the timer has stopped
+		else
+		{
+			do
+				m_cx_edge_next += m_cx_edge_period;
+			while (m_cx_edge_next <= clock);
+			cx_u73_set();
+		}
+	}
+
+	// HRQ of the 8237 is granted when the 8088's status lines are passive or its bus cycle
+	// is past T2; HLDA goes to the 8237 once that bus cycle ends.  From the clock after,
+	// DMA WAIT holds the 8088's READY low, until two clocks after HLDA has gone.
+	switch (m_cx_arb)
+	{
+	case CX_ARB_IDLE:
+		if (m_cx_hrq && (((status & 7) == 7) || (status & i8088cx_device::BCS_DATA_PHASE)))
+			m_cx_arb = CX_ARB_HOLDA;
+		break;
+	case CX_ARB_HOLDA:
+		if (status & i8088cx_device::BCS_READY_NEXT)
+		{
+			m_cx_arb = CX_ARB_DMA;
+			m_cx_arb_clocks = 0;
+			m_dma8237->hack_w(1);
+		}
+		break;
+	case CX_ARB_DMA:
+		if (!m_cx_hrq)
+		{
+			m_dma8237->hack_w(0);
+			m_cx_arb = CX_ARB_IDLE;
+			m_cx_dma_wait = 2;
+		}
+		else if (!m_cx_arb_clocks)
+			m_cx_arb_clocks = 1;
+		break;
+	}
+
+	bool dma_wait = (m_cx_arb == CX_ARB_DMA) && m_cx_arb_clocks;
+	if (m_cx_dma_wait)
+	{
+		dma_wait = true;
+		m_cx_dma_wait--;
+	}
+
+	// the 8237 runs on the same clock
+	m_dma8237->clock_tick();
+
+	return dma_wait ? 1 : 0;
 }
 
 
@@ -622,8 +756,19 @@ void pc_noppi_mb_device::device_start()
 	if (i8086_cpu_device *const cpu = dynamic_cast<i8086_cpu_device *>(m_maincpu.target()))
 		cpu->set_io_wait_states(1);
 	m_cx = dynamic_cast<i8088cx_device *>(m_maincpu.target());
+	m_cx_arb = CX_ARB_IDLE;
+	m_cx_arb_clocks = 0;
+	m_cx_dma_wait = 0;
+	m_cx_hrq = false;
+	m_cx_dack0 = false;
+	m_cx_edges_on = false;
+	m_cx_edge_period = m_cx_edge_candidate = 0;
+	m_cx_edge_next = m_cx_edge_last = 0;
 	if (m_cx)
+	{
 		m_cx->set_io_wait_states(1);
+		m_cx->set_bus_clock(i8088cx_device::bus_clock_delegate([this] (uint8_t status) { return cx_bus_clock(status); }));
+	}
 
 	save_item(NAME(m_ppi_portc_switch_high));
 	save_item(NAME(m_ppi_keyboard_clear));
@@ -641,6 +786,16 @@ void pc_noppi_mb_device::device_start()
 	save_item(NAME(m_dma_channel));
 	save_item(NAME(m_dma_offset));
 	save_item(NAME(m_cur_eop));
+	save_item(NAME(m_cx_arb));
+	save_item(NAME(m_cx_arb_clocks));
+	save_item(NAME(m_cx_dma_wait));
+	save_item(NAME(m_cx_hrq));
+	save_item(NAME(m_cx_dack0));
+	save_item(NAME(m_cx_edges_on));
+	save_item(NAME(m_cx_edge_period));
+	save_item(NAME(m_cx_edge_candidate));
+	save_item(NAME(m_cx_edge_next));
+	save_item(NAME(m_cx_edge_last));
 }
 
 
@@ -670,7 +825,23 @@ void pc_noppi_mb_device::device_reset()
 	std::fill(std::begin(m_dma_offset), std::end(m_dma_offset), 0);
 	m_cur_eop = false;
 
+	m_cx_arb = CX_ARB_IDLE;
+	m_cx_arb_clocks = 0;
+	m_cx_dma_wait = 0;
+	m_cx_hrq = false;
+	m_cx_dack0 = false;
+	m_cx_edges_on = false;
+	m_cx_edge_period = m_cx_edge_candidate = 0;
+	m_cx_edge_next = m_cx_edge_last = 0;
+
 	m_speaker->level_w(0);
+}
+
+void pc_noppi_mb_device::device_reset_after_children()
+{
+	// with a cycle exact 8088 the 8237 is clocked from its bus clock, not scheduled on its own
+	if (m_cx)
+		m_dma8237->suspend(SUSPEND_REASON_DISABLE, true);
 }
 
 

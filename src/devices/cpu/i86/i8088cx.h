@@ -46,9 +46,20 @@ public:
 	// wait states the motherboard adds to every I/O bus cycle (one on the IBM PC/XT)
 	void set_io_wait_states(int n) { m_io_wait_cfg = n; }
 
-	// DREQ of the DRAM refresh DMA (PIT channel 1 output on the IBM PC/XT): the core runs
-	// the refresh DMA cycles itself, stealing the bus at the right clock
-	void refresh_w(int state);
+	// Logic on the motherboard that works with the bus clock, like the DMA arbitration of
+	// the IBM PC/XT.  It is called on every clock with what it sees of the 8088 then:
+	//   bits 0-2  the status lines S2-S0 (0 INTA, 1 IOR, 2 IOW, 3 HALT, 4 code, 5 MEMR,
+	//             6 MEMW, 7 passive)
+	//   bit 3     the bus cycle is in T3, Tw or T4
+	//   bit 4     the READY of the addressed device is up from the next clock
+	// and returns its DMA WAIT: while it is 1 the 8088's READY goes low (through the
+	// 8284, one clock later).
+	using bus_clock_delegate = delegate<int (uint8_t)>;
+	void set_bus_clock(bus_clock_delegate cb) { m_bus_clock = cb; }
+	enum : uint8_t { BCS_DATA_PHASE = 0x08, BCS_READY_NEXT = 0x10 };
+
+	// clocks since the start of the machine, of the clock running now
+	uint64_t bus_clocks() const { return m_clock; }
 
 	// register access for tests: ax cx dx bx sp bp si di es cs ss ds, then ip and flags
 	void test_setup(const uint16_t *regs, uint16_t ip, uint16_t flags, const uint8_t *queue, int queue_len);
@@ -136,19 +147,9 @@ private:
 	int m_wait_states;      // memory wait states of the current bus cycle
 	int m_io_wait;          // I/O wait states of the current bus cycle
 	int m_io_wait_cfg;
-	int m_dma_wait;         // DMA (refresh) wait: holds READY low
-
-	// DRAM refresh DMA
+	bool m_dma_wait, m_dma_wait_last;   // DMA WAIT from the motherboard, this clock and the last one
+	bus_clock_delegate m_bus_clock;
 	uint64_t m_clock;       // clocks since start
-	uint8_t m_dma_state;
-	uint8_t m_dma_count;
-	bool m_dma_req, m_dma_holda;
-	bool m_refresh_line;
-	bool m_refresh_on;
-	uint32_t m_refresh_period, m_refresh_candidate;
-	uint64_t m_refresh_next;
-	uint64_t m_refresh_last_edge;
-	uint64_t m_refresh_last_trigger;
 	uint8_t m_queue_op, m_last_queue_op;
 	uint8_t m_queue_byte, m_last_queue_byte;
 
@@ -184,8 +185,7 @@ private:
 	void cycles(int n) { while (n--) cycle(); }
 
 	// bus interface
-	bool have_wait_states() const { return m_wait_states > 0 || m_io_wait > 0 || m_dma_wait > 0; }
-	void tick_dma();
+	bool have_wait_states() const { return m_wait_states > 0 || m_io_wait > 0 || m_dma_wait; }
 	bool q_has_room() const { return m_q_len <= 3; }
 	bool q_at_policy_len() const { return m_q_len == 3; }
 	void q_push(uint8_t data);
