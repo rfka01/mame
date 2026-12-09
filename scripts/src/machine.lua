@@ -1777,11 +1777,13 @@ if MACHINES["HP_LJ4"] then
 	dependency {
 		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4.lh" },
 		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4plus.lh" },
+		{ MAME_DIR .. "src/devices/machine/hp_lj4.cpp", GEN_DIR .. "emu/layout/hplj4ml.lh" },
 	}
 
 	custombuildtask {
 		layoutbuildtask("emu/layout", "hplj4"),
 		layoutbuildtask("emu/layout", "hplj4plus"),
+		layoutbuildtask("emu/layout", "hplj4ml"),
 	}
 end
 

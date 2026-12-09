@@ -93,7 +93,14 @@ private:
 	static constexpr int PAGE_X0 = 112;
 	static constexpr int PAGE_Y0_LJ4PLUS = -230;
 	static constexpr int PAGE_Y0_LJ4 = -116;
-	int page_y0() const { return m_lj4 ? PAGE_Y0_LJ4 : PAGE_Y0_LJ4PLUS; }
+	// 4ML (300 dpi): the line count starts at 0 at the first band; the paper's top edge is
+	// line 57 and 35000000 is the left margin in 1/600 inch (x = 2 * dot + margin - 212 in
+	// 600 dpi dots), both from PostScript test pages (absolute positions on the paper) and
+	// consistent with PCL (PCL's Y origin is the top margin, 1/2 inch); not compared with a
+	// real printer
+	static constexpr int PAGE_Y0_LJ4ML = -2 * 57;
+	static constexpr int PAGE_X0_LJ4ML = -212;
+	int page_y0() const { return m_dpi300 ? 0 : m_lj4 ? PAGE_Y0_LJ4 : PAGE_Y0_LJ4PLUS; }
 	static constexpr int VIEW_W = (PAGE_W + 7) / 8;           // paper view, 1/8 scale
 	static constexpr int VIEW_H = PAGE_H / 8;
 
@@ -101,7 +108,7 @@ private:
 	struct paper { u8 code; int w, h; };
 	static const paper PAPERS[4];
 
-	struct band { u32 lines, words, src; bool blank; };
+	struct band { u32 lines, words, src; bool blank; u32 margin; };
 
 	static constexpr unsigned SIMM_PD_SHIFT[8] = { 12, 12, 8, 8, 28, 28, 24, 24 };
 
@@ -110,6 +117,7 @@ private:
 	required_ioport m_paper;
 	output_finder<16> m_vfd;
 	output_finder<3> m_leds;   // 0 Form Feed, 1 On Line, 2 Ready
+	output_finder<4> m_ml_leds;   // 4ML: 0 Ready, 1 Data, 2 Paper, 3 Error
 	required_device<pdf_printer_device> m_printout;
 
 	devcb_write_line m_busy_cb;
@@ -122,6 +130,7 @@ private:
 
 
 	bool const m_lj4;   // LaserJet 4: 1TX6 custom chip, some bits elsewhere
+	bool const m_dpi300;   // 4ML: 300 dpi engine
 
 	// front panel display: VFD controller with a write address and user defined characters
 	u8 m_vfd_addr;
@@ -139,6 +148,11 @@ private:
 	emu_timer *m_panel_timer;
 	emu_timer *m_tick_timer;
 	emu_timer *m_eng_timer;
+	emu_timer *m_ml_timer;
+	emu_timer *m_lt_timer;
+	bool m_ml_busy = false;
+	u8 m_lt_status = 0;
+	bool m_lt_enq = false;
 	emu_timer *m_ready_timer;
 	emu_timer *m_band_timer;
 	emu_timer *m_ack_timer;
@@ -189,6 +203,8 @@ private:
 	TIMER_CALLBACK_MEMBER(panel_done);
 	TIMER_CALLBACK_MEMBER(tick);
 	TIMER_CALLBACK_MEMBER(eng_reply);
+	TIMER_CALLBACK_MEMBER(ml_latch_done);
+	TIMER_CALLBACK_MEMBER(lt_sent);
 	TIMER_CALLBACK_MEMBER(eng_ready);
 	TIMER_CALLBACK_MEMBER(band_done);
 	TIMER_CALLBACK_MEMBER(ack_done);
@@ -218,7 +234,9 @@ private:
 	u32 paper_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
 
 	u32 regs_r(offs_t offset, u32 mem_mask);
+	u32 regs_r_main(offs_t offset, u32 mem_mask);
 	void regs_w(offs_t offset, u32 data, u32 mem_mask);
+	void regs_w_main(offs_t offset, u32 data, u32 mem_mask);
 };
 
 
@@ -247,8 +265,26 @@ protected:
 };
 
 
+// the LaserJet 4ML: 4L class 300 dpi printer with the 4P/4MP/4ML firmware,
+// PostScript on board and LocalTalk
+class hp_lj4ml_device : public hp_lj4_device
+{
+public:
+	hp_lj4ml_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
+
+protected:
+	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
+	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
+
+private:
+	void ml_map(address_map &map) ATTR_COLD;
+};
+
+
 DECLARE_DEVICE_TYPE(HP_LJ4, hp_lj4_device)
 DECLARE_DEVICE_TYPE(HP_LJ4PLUS, hp_lj4plus_device)
 DECLARE_DEVICE_TYPE(HP_LJ4MPLUS, hp_lj4mp_device)
+DECLARE_DEVICE_TYPE(HP_LJ4ML, hp_lj4ml_device)
 
 #endif // MAME_MACHINE_HP_LJ4_H

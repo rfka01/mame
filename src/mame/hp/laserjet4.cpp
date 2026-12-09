@@ -2,7 +2,7 @@
 // copyright-holders:rfka01
 /***************************************************************************
 
-    HP LaserJet 4 and LaserJet 4 Plus on their own
+    HP LaserJet 4, LaserJet 4 Plus and LaserJet 4ML on their own
 
     The printers (machine/hp_lj4.cpp) with a computer's RS-232 port on
     their serial interface: the control panel and the paper view; the
@@ -29,6 +29,11 @@
     Test files for PostScript: the examples by Ivan Sostarko,
     https://github.com/ivansostarko/postscript-examples
 
+    The LaserJet 4ML has only a parallel port and LocalTalk (not
+    emulated): on its own it prints its PostScript demo page (press the
+    button briefly while the Ready light is on); print jobs come from a
+    computer that has it on its Centronics port (option hplj4ml).
+
 ***************************************************************************/
 
 #include "emu.h"
@@ -49,13 +54,15 @@ public:
 	{
 	}
 
+	void laserjet4ml(machine_config &config) ATTR_COLD { HP_LJ4ML(config, m_printer); }
+
 	void laserjet4(machine_config &config) ATTR_COLD { HP_LJ4(config, m_printer); host(config); }
 	void laserjet4plus(machine_config &config) ATTR_COLD { HP_LJ4PLUS(config, m_printer); host(config); }
 	void laserjet4mplus(machine_config &config) ATTR_COLD { HP_LJ4MPLUS(config, m_printer); host(config); }
 
 private:
 	required_device<hp_lj4_device> m_printer;
-	required_device<rs232_port_device> m_host;
+	optional_device<rs232_port_device> m_host;
 
 	void host(machine_config &config) ATTR_COLD;
 };
@@ -84,6 +91,9 @@ ROM_END
 ROM_START( laserjet4mplus )
 ROM_END
 
+ROM_START( laserjet4ml )
+ROM_END
+
 } // anonymous namespace
 
 
@@ -91,3 +101,4 @@ ROM_END
 SYST( 1992, laserjet4,   0,          0,      laserjet4,   0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4",      MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )
 SYST( 1994, laserjet4plus,  0,          0,      laserjet4plus,  0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4 Plus", MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )
 SYST( 1994, laserjet4mplus, laserjet4plus, 0,      laserjet4mplus, 0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4M Plus", MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )
+SYST( 1993, laserjet4ml, 0,          0,      laserjet4ml, 0,     laserjet4_state, empty_init, "Hewlett-Packard", "LaserJet 4ML",    MACHINE_NOT_WORKING | MACHINE_NO_SOUND_HW )

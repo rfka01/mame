@@ -196,6 +196,7 @@ void centronics_devices(device_slot_interface &device)
 	device.option_add("hplj4", CENTRONICS_HP_LJ4);
 	device.option_add("hplj4plus", CENTRONICS_HP_LJ4PLUS);
 	device.option_add("hplj4mplus", CENTRONICS_HP_LJ4MPLUS);
+	device.option_add("hplj4ml", CENTRONICS_HP_LJ4ML);
 	device.option_add("hplj4l", HP_LJ4L);
 	device.option_add("mcs820", MCS820);
 	device.option_add("printer", CENTRONICS_PRINTER);

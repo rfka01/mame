@@ -50,6 +50,41 @@ Main components are....
 - Front-facing card edge slot for user-swappable font cartridges
 
 
+HP LaserJet 4ML, Hewlett Packard, May, 1993
+Hardware Info By Guru
+---------------------
+
+HP Product#: C2016
+PCB#: C2016-80001 REV A
+Sticker: C2016-60001 A-3314-46
+
+This is a Macintosh-enhanced version of the low-end 300DPI 4L laser printer. This board has a dedicated CPU, 2MB memory and Postscript Level 2 on-board.
+There are no expansion options and no expansion connectors, just like the 4L.
+
+Main components are....
+- Intel NG80960KA-20 i960 CPU. Clock likely to be 11.3846MHz [22.7692/2]
+- HP 1TZ6-0001 QFP160 custom chip
+- 8x NEC 424260-80 256kx16-bit DRAM (total=2MBx16-bit)
+- 4x 16Mbit SOP44 mask ROM (main program, Postscript Level 2 and some additional fonts)
+    ROMs are byte-wide interleaved, IC4+IC1=Postscript ROM and IC2+IC3=i960 Program.
+- Oscillator 22.7692MHz (tied directly to custom QFP160 but not to the i960 CPU. CPU CLK pin is tied to the custom QFP160)
+- HP 1TU3-0201 PLCC28. This is likely a PAL22V10 or similar. The same part is present on some other earlier LaserJet boards such as IIIP.
+- 4 LEDs
+- 1 push button
+- Zilog Z8523310VSC PLCC44 EMSCC Single-Channel Serial Communication Controller (LocalTalk Protocol Engine)
+- 2x 74HCT244 Logic
+- 74F821 Logic 10-Bit D-Type Flip-Flop
+- AM26LS30 Dual Differential EIA–422–A Drivers or Quad Single–Ended EIA–423–A Drivers
+- DS8921M RS-422 Differential Line Driver and Receiver Pair
+- LT1054CS Switched-Capacitor Voltage Converter with Regulator
+- 93C56 EEPROM (0xFF filled, probably unused as this model has no user LCD menu and no way to adjust any settings)
+- 7407 Logic
+- 74HCT573 Logic
+- 36 pin Centronics Parallel Port
+- Apple Mini-DIN Serial Port
+- 20 pin connector with pass-through on bottom side. This is for power input, sensor and motor signal I/O.
+
+
 Additional notes
 ----------------
 
@@ -153,6 +188,47 @@ Additional notes
     Continue), + (Shift: -).  Key bits from the firmware's reactions;
     Form Feed and MP Paper Size are not told apart yet (assumed).
 
+    LaserJet 4ML (hplj4ml)
+    ----------------------
+    Firmware datecode 19930331, one firmware for the 4P, 4MP and 4ML; the
+    model strap in 31000014 bit 30 selects the 4ML/4MP path (PostScript
+    ROM, the four LEDs; the 4P/4MP LCD panel is driven as well).  The 1TZ6
+    has the register layout of the 1TX6/1RJ7 with differences, found in
+    the firmware and by its reactions (no documentation):
+    - registers whose bits the LaserJet 4 has in bits 16-31 (34000080
+      timer, 340000c0 engine link, 34000100 engine lines, 340001c0) use
+      bits 0-15, the DMA modes in 33000000 bits 4-7 instead of 28-31; the
+      emulation moves them (ml_shift).  The timer step is 111 us.
+    - 34000100 input bit 10 (bit 26 in LaserJet 4 terms): the latched
+      rising edge of engine ready (source 9), output bit 10 clears it;
+      the firmware waits for input 2 before it starts a page
+    - 31000000: LEDs (bits 0-3 Ready, Data, Paper, Error) and a latch for
+      the LCD (see ml_latch_done); 31000008: keys, the button in bit 8,
+      source 6 on a change; 3100001c: EEPROM (bit 2 CS, bit 1 DI, bit 0
+      clock assumed, bit 4 DO); 31000028: a measurement at power on
+      (placeholder value)
+    - 3300000c bit 1: a byte from the computer waits; the firmware then
+      takes the data through DMA channel A
+    - 33000020-33000030 and DMA channel B: the LocalTalk controller (see
+      lt_sent, an empty network)
+    - 35000000: left margin in 1/600 inch
+    - memory: 4 MB DRAM (8x 256Kx16) in 1 MB banks at 00e00000, 00f00000,
+      01000000 and 01100000, the PostScript ROM at 0ee00000 (fixed here,
+      set by the firmware through the bank registers)
+    The engine is a Canon PX (300 dpi, 4 pages per minute, as in the
+    LaserJet 4L) on the same serial link; the emulated engine answers as
+    for the 4 Plus.  The pages are put into the 600 dpi page memory as 2x2
+    dots.  Position of the paper (top edge at line 57, 35000000 offset)
+    from PostScript test pages; PCL agrees (its Y origin is the top
+    margin).  Not compared with a real printer.
+    Working: power on (the four LEDs light, then cycle), AppleTalk start
+    without a network (Ready blinks for about 20 s), Ready, PCL and
+    PostScript jobs from the parallel port, the PostScript demo page
+    (button pressed briefly while Ready).  Not emulated: LocalTalk (an
+    empty network is assumed), the LCD the firmware writes to, IEEE 1284
+    modes.  The EEPROM dump is blank (0xff); the firmware writes its
+    settings at the first power on (08 COLD RESET).
+
 ***************************************************************************/
 
 #include "emu.h"
@@ -160,6 +236,7 @@ Additional notes
 
 #include "hplj4.lh"
 #include "hplj4plus.lh"
+#include "hplj4ml.lh"
 
 #define LOG_REGS    (1U << 1)
 #define LOG_POST    (1U << 2)
@@ -170,13 +247,14 @@ Additional notes
 #define LOG_SIMM    (1U << 7)
 #define LOG_SER     (1U << 8)
 
-#define VERBOSE 0
+#define VERBOSE (0)
 #include "logmacro.h"
 
 
 DEFINE_DEVICE_TYPE(HP_LJ4, hp_lj4_device, "hplj4", "HP LaserJet 4")
 DEFINE_DEVICE_TYPE(HP_LJ4PLUS, hp_lj4plus_device, "hplj4plus", "HP LaserJet 4 Plus")
 DEFINE_DEVICE_TYPE(HP_LJ4MPLUS, hp_lj4mp_device, "hplj4mplus", "HP LaserJet 4M Plus")
+DEFINE_DEVICE_TYPE(HP_LJ4ML, hp_lj4ml_device, "hplj4ml", "HP LaserJet 4ML")
 
 
 // engine codes found by printing PostScript's InputAttributes for each code; 03, 05, 09 and
@@ -208,6 +286,21 @@ ROM_START( hp_lj4mplus )
 	// the settings of the 4M Plus, with those of the PS MENU
 	ROM_REGION16_LE( 0x100, "eeprom", 0 )
 	ROM_LOAD( "93c56.u370", 0x000, 0x100, CRC(aa862793) SHA1(83bdde947f72c27f49bed2f7801d6f5635303594) )
+ROM_END
+
+ROM_START( hp_lj4ml )
+	// two byte wide ROMs each for the program and for PostScript
+	ROM_REGION32_LE( 0x400000, "maincpu", 0 )
+	ROM_LOAD16_BYTE( "1818-5634.ic2", 0x000000, 0x200000, CRC(c1deb1ca) SHA1(3759ac3e3c8bf6a01ffb5edacc451128768ddaf5) )
+	ROM_LOAD16_BYTE( "1818-5635.ic3", 0x000001, 0x200000, CRC(7aed7bf6) SHA1(5d61ff3f50796d4b51806847c138c64df2103683) )
+
+	ROM_REGION32_LE( 0x400000, "ps", 0 )
+	ROM_LOAD16_BYTE( "1818-5636.ic4", 0x000000, 0x200000, CRC(8a3b4acb) SHA1(986406aeebc65d61c842530aa5506085df104b29) )
+	ROM_LOAD16_BYTE( "1818-5633.ic1", 0x000001, 0x200000, CRC(77a93dc0) SHA1(9e5655f715a0d8eb77115730d8a4c454d802e071) )
+
+	// all 0xff (no settings stored, there is no control panel menu)
+	ROM_REGION16_LE( 0x100, "eeprom", 0 )
+	ROM_LOAD( "93c56.bin", 0x000, 0x100, CRC(fea8a821) SHA1(c744cac6af7621524fc3a2b0a9a135a32b33c81b) )
 ROM_END
 
 ROM_START( hp_lj4 )
@@ -242,6 +335,21 @@ static INPUT_PORTS_START( hp_lj4 )
 	PORT_CONFSETTING(    0x03, "Executive" )
 INPUT_PORTS_END
 
+static INPUT_PORTS_START( hp_lj4ml )
+	// the one front panel button (31000008 bit 8)
+	PORT_START("KEYS")
+	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Front Panel Button") PORT_CODE(KEYCODE_ENTER) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0xfffe, IP_ACTIVE_HIGH, IPT_UNUSED )
+
+	// paper in the cassette; read at reset
+	PORT_START("PAPER")
+	PORT_CONFNAME( 0x03, 0x00, "Paper (cassette)" )
+	PORT_CONFSETTING(    0x00, "A4" )
+	PORT_CONFSETTING(    0x01, "Letter" )
+	PORT_CONFSETTING(    0x02, "Legal" )
+	PORT_CONFSETTING(    0x03, "Executive" )
+INPUT_PORTS_END
+
 
 } // anonymous namespace
 
@@ -261,6 +369,7 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	m_paper(*this, "PAPER"),
 	m_vfd(*this, "hplj4_vfd%u", 0U),
 	m_leds(*this, "hplj4_led%u", 0U),
+	m_ml_leds(*this, "hplj4ml_led%u", 0U),
 	m_printout(*this, "printout"),
 	m_busy_cb(*this),
 	m_ack_cb(*this),
@@ -269,7 +378,8 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	m_select_cb(*this),
 	m_txd_cb(*this),
 	m_dtr_cb(*this),
-	m_lj4(lj4)
+	m_lj4(lj4),
+	m_dpi300(type == HP_LJ4ML)
 {
 }
 
@@ -286,6 +396,16 @@ hp_lj4plus_device::hp_lj4plus_device(const machine_config &mconfig, device_type 
 hp_lj4mp_device::hp_lj4mp_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	hp_lj4plus_device(mconfig, HP_LJ4MPLUS, tag, owner, clock)
 {
+}
+
+hp_lj4ml_device::hp_lj4ml_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
+	hp_lj4_device(mconfig, HP_LJ4ML, tag, owner, clock, false)
+{
+}
+
+const tiny_rom_entry *hp_lj4ml_device::device_rom_region() const
+{
+	return ROM_NAME(hp_lj4ml);
 }
 
 const tiny_rom_entry *hp_lj4_device::device_rom_region() const
@@ -306,6 +426,11 @@ const tiny_rom_entry *hp_lj4mp_device::device_rom_region() const
 ioport_constructor hp_lj4_device::device_input_ports() const
 {
 	return INPUT_PORTS_NAME(hp_lj4);
+}
+
+ioport_constructor hp_lj4ml_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME(hp_lj4ml);
 }
 
 void hp_lj4_device::device_start()
@@ -370,6 +495,8 @@ void hp_lj4_device::device_start()
 	m_panel_timer = timer_alloc(FUNC(hp_lj4_device::panel_done), this);
 	m_tick_timer = timer_alloc(FUNC(hp_lj4_device::tick), this);
 	m_eng_timer = timer_alloc(FUNC(hp_lj4_device::eng_reply), this);
+	m_ml_timer = timer_alloc(FUNC(hp_lj4_device::ml_latch_done), this);
+	m_lt_timer = timer_alloc(FUNC(hp_lj4_device::lt_sent), this);
 	m_band_timer = timer_alloc(FUNC(hp_lj4_device::band_done), this);
 	m_page = make_unique_clear<u8 []>(PAGE_STRIDE * PAGE_H);
 	m_view = std::make_unique<u8 []>(VIEW_W * VIEW_H);
@@ -384,6 +511,9 @@ void hp_lj4_device::device_start()
 	save_item(NAME(m_eng_ext));
 	save_item(NAME(m_eng_ready));
 	save_item(NAME(m_eng_busy));
+	save_item(NAME(m_ml_busy));
+	save_item(NAME(m_lt_status));
+	save_item(NAME(m_lt_enq));
 	save_item(NAME(m_eng_cmd));
 	save_item(NAME(m_eng_sts));
 	save_item(NAME(m_irq_pending));
@@ -419,8 +549,9 @@ void hp_lj4_device::set_irq(int source)
 // interrupt again after the firmware cleared it (34000200 bit = enabled, 340002c0 clears)
 void hp_lj4_device::update_irq()
 {
-	// source 4, the serial transmitter is empty, is a level
-	u16 const active = (m_irq_pending | (ser_tx_idle() ? (1U << 4) : 0)) & m_irq_enable;
+	// source 4, the serial transmitter is empty, is a level (4ML: the LocalTalk controller)
+	bool const txidle = (type() != HP_LJ4ML) && ser_tx_idle();
+	u16 const active = (m_irq_pending | (txidle ? (1U << 4) : 0)) & m_irq_enable;
 	u16 const fresh = active & ~m_irq_posted;
 	for (int i = 0; i < 16; i++)
 		if (BIT(fresh, i) && m_irq_vector[i])
@@ -475,10 +606,11 @@ TIMER_CALLBACK_MEMBER(hp_lj4_device::eng_reply)
 // The dots are 32-bit words, most significant bit first, and the DMA clears the band memory it
 // read (the firmware renders into cleared buffers).  The time per line is a placeholder.
 static constexpr attotime LINE_PERIOD = attotime::from_usec(760);
+static constexpr attotime LINE_PERIOD_LJ4ML = attotime::from_usec(1690);   // 4ML (Canon PX, as the 4L model)
 
 void hp_lj4_device::band_queue()
 {
-	band const bd{ m_regs[0x3200002c] >> 16, (m_regs[0x32000020] >> 8) & 0xff, m_regs[0x32000028], bool(BIT(m_regs[0x32000030], 1)) };
+	band const bd{ m_regs[0x3200002c] >> 16, (m_regs[0x32000020] >> 8) & 0xff, m_regs[0x32000028], bool(BIT(m_regs[0x32000030], 1)), m_regs[0x35000000] & 0xffff };
 	LOGMASKED(LOG_VIDEO, "band: %u lines, %u words, %08x%s\n", bd.lines, bd.words, bd.src, bd.blank ? ", blank" : "");
 	m_bands.push_back(bd);
 	if (m_bands.size() == 1)
@@ -502,22 +634,32 @@ void hp_lj4_device::band_start()
 			if (!d)
 				continue;
 			space.write_dword(a, 0);
-			if ((m_page_y < 0) || (m_page_y >= m_page_h))
-				continue;
+			// the page memory has 600 dpi; a 300 dpi engine (4ML) sets 2 by 2 dots
+			int const scale = m_dpi300 ? 2 : 1;
 			for (int b = 0; b < 32; b++)
 			{
-				int const x = PAGE_X0 + w * 32 + b;
-				if (BIT(d, 31 - b) && (x < m_page_w))
+				if (!BIT(d, 31 - b))
+					continue;
+				for (int sy = 0; sy < scale; sy++)
 				{
-					m_page[m_page_y * PAGE_STRIDE + (x >> 3)] |= 0x80 >> (x & 7);
-					u8 &v = m_view[(m_page_y / 8) * VIEW_W + x / 8];
-					v = std::max(v - 4, 0);
-					m_page_dirty = true;
+					int const y = m_page_y * scale + sy + (m_dpi300 ? PAGE_Y0_LJ4ML : 0);
+					if ((y < 0) || (y >= m_page_h))
+						continue;
+					for (int sx = 0; sx < scale; sx++)
+					{
+						int const x = m_dpi300 ? ((w * 32 + b) * 2 + sx + int(bd.margin) + PAGE_X0_LJ4ML) : (PAGE_X0 + w * 32 + b);
+						if ((x < 0) || (x >= m_page_w))
+							continue;
+						m_page[y * PAGE_STRIDE + (x >> 3)] |= 0x80 >> (x & 7);
+						u8 &v = m_view[(y / 8) * VIEW_W + x / 8];
+						v = std::max(v - 4, 0);
+						m_page_dirty = true;
+					}
 				}
 			}
 		}
 	}
-	m_band_timer->adjust(LINE_PERIOD * std::max<u32>(bd.lines, 1));
+	m_band_timer->adjust((m_dpi300 ? LINE_PERIOD_LJ4ML : LINE_PERIOD) * std::max<u32>(bd.lines, 1));
 }
 
 TIMER_CALLBACK_MEMBER(hp_lj4_device::band_done)
@@ -616,6 +758,48 @@ TIMER_CALLBACK_MEMBER(hp_lj4_device::eng_ready)
 	m_eng_ready = true;
 	m_regs[0x340001c0] |= 1U << 16;
 	set_irq(9);
+}
+
+// 4ML LocalTalk: the firmware sends its frames through DMA channel B to the LocalTalk
+// controller in the 1TZ6 (33000020-33000030, not emulated) and reads the controller's
+// status from 3300002c bits 8-15 on interrupt source 4.  At power on it acquires a node
+// address with ENQ frames (3 bytes); the Ready light blinks until it has one.  Emulated is
+// a network without other nodes: every frame is sent (status 01), an ENQ is not answered
+// (status 08, which the firmware counts).  Status values from the firmware's reactions at
+// 0x1b420; the times are placeholders.
+TIMER_CALLBACK_MEMBER(hp_lj4_device::lt_sent)
+{
+	switch (param)
+	{
+	case 0:
+		// the frame is out: the DMA channel stops (source 11)
+		m_regs[0x3200001c] &= ~1;
+		set_irq(11);
+		m_lt_timer->adjust(attotime::from_usec(20), 1);
+		break;
+	case 1:
+		// the controller reports the frame sent (status 01, source 4)
+		m_lt_status = 0x01;
+		set_irq(4);
+		if (m_lt_enq)
+			m_lt_timer->adjust(attotime::from_usec(200), 2);
+		break;
+	case 2:
+		// an ENQ that no node answers (status 08)
+		m_lt_status = 0x08;
+		set_irq(4);
+		break;
+	}
+}
+
+// 4ML panel latch (31000000): bits 0-3 the LEDs (Ready, Data, Paper, Error), bits 8-15 and
+// 7 a byte for the HD44780 LCD of the 4P/4MP panel the firmware drives as well (bit 7 RS),
+// bit 6 starts the transfer; the latch is busy (bit 6 on reads) until it raises source 2.
+// The time is a placeholder.
+TIMER_CALLBACK_MEMBER(hp_lj4_device::ml_latch_done)
+{
+	m_ml_busy = false;
+	set_irq(2);
 }
 
 TIMER_CALLBACK_MEMBER(hp_lj4_device::tick)
@@ -882,6 +1066,21 @@ void hp_lj4_device::tra_complete()
 void hp_lj4_device::ser_tx_dma()
 {
 	u32 const mode = m_regs[0x33000000];
+	if (type() == HP_LJ4ML)
+	{
+		// 4ML: channel B feeds the LocalTalk controller (33000020-33000030, not emulated);
+		// the frame goes out to an empty network at 230.4 kbit/s
+		if (BIT(mode, 30) && BIT(mode, 31) && BIT(m_regs[0x3200001c], 0))
+		{
+			u16 const count = m_regs[0x32000018] & 0xffff;
+			LOGMASKED(LOG_SER, "LocalTalk: frame of %u bytes from %08x\n", count, m_regs[0x32000014]);
+			m_regs[0x32000014] += count;
+			m_lt_enq = (count == 3);   // LLAP ENQ (address acquisition)
+			m_regs[0x32000018] &= ~0xffff;
+			m_lt_timer->adjust(attotime::from_hz(230400 / 8) * std::max<u16>(count, 1));
+		}
+		return;
+	}
 	if (!BIT(mode, 30) || !BIT(mode, 31) || !BIT(m_regs[0x3200001c], 0) || !is_transmit_register_empty() || m_stx_full)
 		return;
 	u16 const count = m_regs[0x32000018] & 0xffff;
@@ -1020,9 +1219,81 @@ void hp_lj4_device::simm_map(int slot)
 }
 
 // the custom chip (placeholder: returns what was written and logs every access)
+// 4ML (1TZ6): some registers have their bits in other places than on the LaserJet 4; they
+// are moved to the LaserJet 4 places here:
+// - timer, engine command and status, engine outputs and inputs, engine ready latch: the
+//   LaserJet 4 bits 16-31 are bits 0-15
+// - 33000000, the DMA modes of the two channels: LaserJet 4 bits 28-31 are bits 4-7
+static int ml_shift(offs_t addr)
+{
+	switch (addr)
+	{
+	case 0x34000080: case 0x340000c0: case 0x34000100: case 0x340001c0:
+		return 16;
+	case 0x33000000:
+		return 24;
+	default:
+		return 0;
+	}
+}
+
 u32 hp_lj4_device::regs_r(offs_t offset, u32 mem_mask)
 {
+	int const shift = (type() == HP_LJ4ML) ? ml_shift(0x30000000 + offset * 4) : 0;
+	return regs_r_main(offset, mem_mask << shift) >> shift;
+}
+
+void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
+{
+	int const shift = (type() == HP_LJ4ML) ? ml_shift(0x30000000 + offset * 4) : 0;
+	regs_w_main(offset, data << shift, mem_mask << shift);
+}
+
+u32 hp_lj4_device::regs_r_main(offs_t offset, u32 mem_mask)
+{
 	offs_t const addr = 0x30000000 + offset * 4;
+	if (type() == HP_LJ4ML)
+	{
+		switch (addr)
+		{
+		case 0x31000000:
+			// bit 6: the panel latch is still busy (see ml_latch_done)
+			return (m_regs[addr] & ~0x40U) | (m_ml_busy ? 0x40 : 0);
+		case 0x31000008:
+			// keys: bit 15 scan valid, bits 7-14 the keys of the LCD panel the firmware also
+			// knows (4P/4MP); the 4ML's button is bit 8
+			return 0x8000 | (BIT(m_keys->read(), 0) << 8);
+		case 0x31000014:
+			// bit 30: model strap, set selects the 4ML/4MP path of the firmware (PostScript
+			// ROM, LED panel, 111 us timer steps); clear runs the 4P path
+			return m_regs[addr] | (1U << 30);
+		case 0x3100001c:
+			// bit 4: EEPROM data out
+			return (m_regs[addr] & ~0x10U) | (m_eeprom->do_read() << 4);
+		case 0x31000028:
+			// bits 10-13 (and 26-29): a measurement the firmware averages over 16 samples at
+			// power on to select timing tables for 31000020/31000024 (placeholder: 8)
+			return (8U << 10) | (8U << 26);
+		case 0x3300000c:
+			// bit 1: a byte from the computer waits (with source 8); other bits IEEE 1284
+			return (m_regs[addr] & ~2U) | (m_pavail ? 2 : 0);
+		case 0x3300002c:
+		{
+			// bits 8-15: LocalTalk controller status, read clears (see lt_sent)
+			u8 const status = m_lt_status;
+			if (!machine().side_effects_disabled() && ACCESSING_BITS_8_15)
+				m_lt_status = 0;
+			return (m_regs[addr] & ~0xff00U) | (u32(status) << 8);
+		}
+		default:
+			// 37000000 bits 0-11: memory board slots of the 4P family (2 bits size, 2 bits
+			// speed each); all ones as no board is fitted (the firmware's memory table for
+			// the 4ML is fixed anyway)
+			if ((addr & 0xfffff000) == 0x37000000)
+				return 0xffff;
+			break;
+		}
+	}
 	if (addr == 0x34000240)
 		return m_irq_pending;
 	if (addr == 0x34000200)
@@ -1045,7 +1316,15 @@ u32 hp_lj4_device::regs_r(offs_t offset, u32 mem_mask)
 	{
 		if (m_lj4)   // LaserJet 4: the firmware waits for input 2 (bit 18) before it starts a page
 			return (m_regs[addr] & ~0x7f0000) | (1U << 16) | (1U << 17) | (m_eng_busy ? 0 : (1U << 18));
-		return (m_regs[addr] & ~0x7f0000) | (1U << 16) | (1U << 17) | (m_eng_ready ? (1U << 20) : 0);
+		u32 data = (m_regs[addr] & ~0x7f0000) | (1U << 16) | (1U << 17) | (m_eng_ready ? (1U << 20) : 0);
+		if (type() == HP_LJ4ML)
+		{
+			// 4ML: input 2 as on the LaserJet 4 (the firmware waits for it before it starts a
+			// page), the engine ready latch is input bit 26 (bit 10 as read)
+			data |= m_eng_busy ? 0 : (1U << 18);
+			data = (data & ~(1U << 26)) | (BIT(m_regs[0x340001c0], 16) << 26);
+		}
+		return data;
 	}
 	if (addr == 0x340000c0)
 		return u32(m_eng_sts) << 24;
@@ -1092,7 +1371,7 @@ u32 hp_lj4_device::regs_r(offs_t offset, u32 mem_mask)
 	return data;
 }
 
-void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
+void hp_lj4_device::regs_w_main(offs_t offset, u32 data, u32 mem_mask)
 {
 	offs_t const addr = 0x30000000 + offset * 4;
 	if (addr == 0x34000180)
@@ -1101,6 +1380,29 @@ void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
 	{
 		m_eng_cmd = data >> 24;
 		m_eng_timer->adjust(attotime::from_usec(500));   // placeholder: time for both bytes
+	}
+	else if ((type() == HP_LJ4ML) && (addr == 0x31000000))
+	{
+		COMBINE_DATA(&m_regs[addr]);
+		LOGMASKED(LOG_PANEL, "%08x: panel %04x\n", m_maincpu->pc(), m_regs[addr] & 0xffff);
+		for (int i = 0; i < 4; i++)
+			m_ml_leds[i] = BIT(m_regs[addr], i);
+		if (BIT(m_regs[addr], 6))
+		{
+			m_ml_busy = true;
+			m_ml_timer->adjust(attotime::from_usec(50));   // placeholder
+		}
+		return;
+	}
+	else if ((type() == HP_LJ4ML) && (addr == 0x3100001c))
+	{
+		// 4ML EEPROM: bit 2 chip select, bit 1 data in, bit 0 clock (assumed from the
+		// LaserJet 4 order; the firmware reads data out in bit 4)
+		COMBINE_DATA(&m_regs[addr]);
+		m_eeprom->cs_write(BIT(m_regs[addr], 2));
+		m_eeprom->di_write(BIT(m_regs[addr], 1));
+		m_eeprom->clk_write(BIT(m_regs[addr], 0));
+		return;
 	}
 	else if (addr == 0x3100001c)
 	{
@@ -1130,6 +1432,7 @@ void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
 	else if ((addr >= 0x34000300) && (addr <= 0x3400033c))
 	{
 		m_irq_vector[(addr - 0x34000300) >> 2] = data;
+		LOGMASKED(LOG_REGS, "%08x: irq vector %d = %08x\n", m_maincpu->pc(), (addr - 0x34000300) >> 2, data);
 	}
 	else if (addr == 0x34000080)
 	{
@@ -1140,7 +1443,10 @@ void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
 			m_tick_timer->adjust(attotime::never);
 		else if (!BIT(old, 24) || ((old ^ data) & 0xff0000))
 		{
-			attotime const period = attotime::from_usec(208 * std::max<u32>((data >> 16) & 0xff, 1));
+			// LaserJet 4: 208 us per step (the firmware's own conversion); 4ML: 111 us (its
+			// firmware counts 111 us with the model strap 31000014 bit 30 set, 131 us without)
+			u32 const unit = (type() == HP_LJ4ML) ? 111 : 208;
+			attotime const period = attotime::from_usec(unit * std::max<u32>((data >> 16) & 0xff, 1));
 			m_tick_timer->adjust(period, 0, period);
 		}
 	}
@@ -1202,6 +1508,12 @@ void hp_lj4_device::regs_w(offs_t offset, u32 data, u32 mem_mask)
 	{
 		u32 const old = m_regs[addr];
 		COMBINE_DATA(&m_regs[addr]);
+		if ((type() == HP_LJ4ML) && BIT(m_regs[addr], 26))
+		{
+			// 4ML: a pulse on bit 26 (bit 10 as written) clears the engine ready latch
+			m_regs[0x340001c0] &= ~(1U << 16);
+			m_regs[addr] &= ~(1U << 26);
+		}
 		eng_outputs(old, m_regs[addr]);
 	}
 	else if (addr == 0x32000008)
@@ -1258,6 +1570,17 @@ void hp_lj4_device::mem_map(address_map &map)
 	map(0x30000000, 0x3fffffff).rw(FUNC(hp_lj4_device::regs_r), FUNC(hp_lj4_device::regs_w)).flags(i960_cpu_device::BURST);
 }
 
+// 4ML: the bank registers put the PostScript ROM at 0ee00000 (30100000 = 0080ee38) and
+// the 4 MB DRAM in four 1 MB banks at 00e00000, 00f00000 (30200000/30300000) and, as the
+// firmware's memory table for this model says, 01000000 and 01100000 (slots 4 and 5);
+// the mapping is fixed here
+void hp_lj4ml_device::ml_map(address_map &map)
+{
+	mem_map(map);
+	map(0x01000000, 0x011fffff).ram().flags(i960_cpu_device::BURST);
+	map(0x0ee00000, 0x0f1fffff).rom().region("ps", 0).flags(i960_cpu_device::BURST);
+}
+
 void hp_lj4_device::common_config(machine_config &config)
 {
 	EEPROM_93C56_16BIT(config, m_eeprom);
@@ -1292,6 +1615,16 @@ void hp_lj4_device::device_add_mconfig(machine_config &config)
 	// four 72 pin SIMM sockets
 	for (auto &socket : m_sockets)
 		HP_SIMM_SLOT(config, socket, hp_lj4_simms, nullptr);
+}
+
+void hp_lj4ml_device::device_add_mconfig(machine_config &config)
+{
+	// 22.7692 MHz to the custom chip, which clocks the CPU (half assumed)
+	I80960KA(config, m_maincpu, 22'769'200 / 2);
+	m_maincpu->set_addrmap(AS_PROGRAM, &hp_lj4ml_device::ml_map);
+	common_config(config);
+	m_layout.set(layout_hplj4ml);
+	config.set_default_layout(m_layout.layout());
 }
 
 void hp_lj4plus_device::device_add_mconfig(machine_config &config)

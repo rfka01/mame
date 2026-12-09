@@ -21479,6 +21479,7 @@ laserjet3p
 
 @source:hp/laserjet4.cpp
 laserjet4
+laserjet4ml
 laserjet4mplus
 laserjet4plus
 
