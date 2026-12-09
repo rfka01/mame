@@ -257,7 +257,7 @@ XT U44 IBM.bin: IBM 5160 PC/XT Bank-selection decoding ROM (256x4 bit). Not mapp
 
 #include "emu.h"
 #include "cpu/i86/i86.h"
-#include "cpu/i86/i8088cx.h"
+#include "cpu/i86/i8088mc.h"
 #include "machine/ram.h"
 #include "bus/pc_kbd/keyboards.h"
 #include "bus/pc_kbd/pc_kbdc.h"
@@ -303,7 +303,7 @@ DEVICE_INPUT_DEFAULTS_END
 void ibmpc_state::ibm5150(machine_config &config)
 {
 	/* basic machine hardware */
-	I8088CX(config, m_maincpu, XTAL(14'318'181)/3);
+	I8088MC(config, m_maincpu, XTAL(14'318'181)/3);
 	m_maincpu->set_addrmap(AS_PROGRAM, &ibmpc_state::pc8_map);
 	m_maincpu->set_addrmap(AS_IO, &ibmpc_state::pc8_io);
 	m_maincpu->set_irq_acknowledge_callback("mb:pic8259", FUNC(pic8259_device::inta_cb));
@@ -348,7 +348,7 @@ void ibmpc_state::ibm5140(machine_config &config)
 void ibmpc_state::ibm5160(machine_config &config)
 {
 	/* basic machine hardware */
-	I8088CX(config, m_maincpu, XTAL(14'318'181)/3);
+	I8088MC(config, m_maincpu, XTAL(14'318'181)/3);
 	m_maincpu->set_addrmap(AS_PROGRAM, &ibmpc_state::pc8_map);
 	m_maincpu->set_addrmap(AS_IO, &ibmpc_state::pc8_io);
 	m_maincpu->set_irq_acknowledge_callback("mb:pic8259", FUNC(pic8259_device::inta_cb));

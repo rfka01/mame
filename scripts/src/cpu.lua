@@ -1391,8 +1391,8 @@ if CPUS["I86"] then
 		MAME_DIR .. "src/devices/cpu/i86/i286.cpp",
 		MAME_DIR .. "src/devices/cpu/i86/i286.h",
 		MAME_DIR .. "src/devices/cpu/i86/i86inline.h",
-		MAME_DIR .. "src/devices/cpu/i86/i8088cx.cpp",
-		MAME_DIR .. "src/devices/cpu/i86/i8088cx.h",
+		MAME_DIR .. "src/devices/cpu/i86/i8088mc.cpp",
+		MAME_DIR .. "src/devices/cpu/i86/i8088mc.h",
 	}
 end
 
