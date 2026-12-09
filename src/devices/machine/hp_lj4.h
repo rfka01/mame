@@ -56,6 +56,10 @@ public:
 	auto txd_cb() { return m_txd_cb.bind(); }
 	auto dtr_cb() { return m_dtr_cb.bind(); }
 
+	// 4ML LocalTalk line (the transceiver's data, see the LocalTalk notes in the source)
+	void lt_rxd_w(int state);
+	auto lt_txd_cb() { return m_lt_txd_cb.bind(); }
+
 protected:
 	printer_host_layout m_layout;   // the layout with the computer's screen filled in
 
@@ -152,7 +156,33 @@ private:
 	emu_timer *m_lt_timer;
 	bool m_ml_busy = false;
 	u8 m_lt_status = 0;
-	bool m_lt_enq = false;
+
+	// 4ML LocalTalk: line (SDLC) and controller
+	enum { LT_WAIT_NONE = 0, LT_WAIT_ACK, LT_WAIT_CTS };
+	devcb_write_line m_lt_txd_cb;
+	emu_timer *m_lt_tx_timer;
+	emu_timer *m_lt_rx_timer;
+	emu_timer *m_lt_reply_timer;
+	emu_timer *m_lt_rxend_timer;
+	std::vector<u8> m_lt_txbits;    // the frame being sent, one bit per element
+	u32 m_lt_txpos = 0;
+	bool m_lt_txdma = false;        // it came from DMA channel B
+	std::vector<u8> m_lt_dmaframe;  // from DMA channel B, waiting for the line
+	std::vector<u8> m_lt_pending;   // the data frame after an RTS from DMA channel B
+	std::vector<u8> m_lt_reply;     // CTS or ACK, waiting for the line
+	int m_lt_line = 1;              // our TxD
+	int m_lt_rxd = 1;
+	attotime m_lt_rx_edge;          // the last edge on our RxD (carrier sense)
+	int m_lt_rxones = 0;
+	int m_lt_rxbits = 0;
+	u8 m_lt_rxbyte = 0;
+	bool m_lt_rxframe = false;
+	std::vector<u8> m_lt_rxdata;
+	u8 m_lt_addr = 0;               // 33000028 written
+	u8 m_lt_event = 0;              // 33000028 read (source 14)
+	int m_lt_wait = LT_WAIT_NONE;
+	u8 m_lt_wait_node = 0;
+	bool m_lt_got = false;
 	emu_timer *m_ready_timer;
 	emu_timer *m_band_timer;
 	emu_timer *m_ack_timer;
@@ -205,6 +235,13 @@ private:
 	TIMER_CALLBACK_MEMBER(eng_reply);
 	TIMER_CALLBACK_MEMBER(ml_latch_done);
 	TIMER_CALLBACK_MEMBER(lt_sent);
+	TIMER_CALLBACK_MEMBER(lt_tx_bit);
+	TIMER_CALLBACK_MEMBER(lt_rx_bit);
+	TIMER_CALLBACK_MEMBER(lt_reply_go); TIMER_CALLBACK_MEMBER(lt_rx_end);
+	void lt_send(const std::vector<u8> &frame, bool dma);
+	void lt_tx_next();
+	void lt_frame_received();
+	void lt_event(u8 code);
 	TIMER_CALLBACK_MEMBER(eng_ready);
 	TIMER_CALLBACK_MEMBER(band_done);
 	TIMER_CALLBACK_MEMBER(ack_done);

@@ -251,6 +251,9 @@ Additional notes
 #include "logmacro.h"
 
 
+// LocalTalk bit time (see the LocalTalk notes below)
+static const attotime LT_BIT = attotime::from_hz(229'500);
+
 DEFINE_DEVICE_TYPE(HP_LJ4, hp_lj4_device, "hplj4", "HP LaserJet 4")
 DEFINE_DEVICE_TYPE(HP_LJ4PLUS, hp_lj4plus_device, "hplj4plus", "HP LaserJet 4 Plus")
 DEFINE_DEVICE_TYPE(HP_LJ4MPLUS, hp_lj4mp_device, "hplj4mplus", "HP LaserJet 4M Plus")
@@ -377,6 +380,7 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	m_fault_cb(*this),
 	m_select_cb(*this),
 	m_txd_cb(*this),
+	m_lt_txd_cb(*this),
 	m_dtr_cb(*this),
 	m_lj4(lj4),
 	m_dpi300(type == HP_LJ4ML)
@@ -497,6 +501,12 @@ void hp_lj4_device::device_start()
 	m_eng_timer = timer_alloc(FUNC(hp_lj4_device::eng_reply), this);
 	m_ml_timer = timer_alloc(FUNC(hp_lj4_device::ml_latch_done), this);
 	m_lt_timer = timer_alloc(FUNC(hp_lj4_device::lt_sent), this);
+	m_lt_tx_timer = timer_alloc(FUNC(hp_lj4_device::lt_tx_bit), this);
+	m_lt_rx_timer = timer_alloc(FUNC(hp_lj4_device::lt_rx_bit), this);
+	m_lt_reply_timer = timer_alloc(FUNC(hp_lj4_device::lt_reply_go), this);
+	m_lt_rxend_timer = timer_alloc(FUNC(hp_lj4_device::lt_rx_end), this);
+	if (type() == HP_LJ4ML)
+		m_lt_rx_timer->adjust(LT_BIT / 2, 0, LT_BIT);
 	m_band_timer = timer_alloc(FUNC(hp_lj4_device::band_done), this);
 	m_page = make_unique_clear<u8 []>(PAGE_STRIDE * PAGE_H);
 	m_view = std::make_unique<u8 []>(VIEW_W * VIEW_H);
@@ -513,7 +523,25 @@ void hp_lj4_device::device_start()
 	save_item(NAME(m_eng_busy));
 	save_item(NAME(m_ml_busy));
 	save_item(NAME(m_lt_status));
-	save_item(NAME(m_lt_enq));
+	save_item(NAME(m_lt_txbits));
+	save_item(NAME(m_lt_txpos));
+	save_item(NAME(m_lt_txdma));
+	save_item(NAME(m_lt_dmaframe));
+	save_item(NAME(m_lt_pending));
+	save_item(NAME(m_lt_reply));
+	save_item(NAME(m_lt_line));
+	save_item(NAME(m_lt_rxd));
+	save_item(NAME(m_lt_rx_edge));
+	save_item(NAME(m_lt_rxones));
+	save_item(NAME(m_lt_rxbits));
+	save_item(NAME(m_lt_rxbyte));
+	save_item(NAME(m_lt_rxframe));
+	save_item(NAME(m_lt_rxdata));
+	save_item(NAME(m_lt_addr));
+	save_item(NAME(m_lt_event));
+	save_item(NAME(m_lt_wait));
+	save_item(NAME(m_lt_wait_node));
+	save_item(NAME(m_lt_got));
 	save_item(NAME(m_eng_cmd));
 	save_item(NAME(m_eng_sts));
 	save_item(NAME(m_irq_pending));
@@ -760,34 +788,335 @@ TIMER_CALLBACK_MEMBER(hp_lj4_device::eng_ready)
 	set_irq(9);
 }
 
-// 4ML LocalTalk: the firmware sends its frames through DMA channel B to the LocalTalk
-// controller in the 1TZ6 (33000020-33000030, not emulated) and reads the controller's
-// status from 3300002c bits 8-15 on interrupt source 4.  At power on it acquires a node
-// address with ENQ frames (3 bytes); the Ready light blinks until it has one.  Emulated is
-// a network without other nodes: every frame is sent (status 01), an ENQ is not answered
-// (status 08, which the firmware counts).  Status values from the firmware's reactions at
-// 0x1b420; the times are placeholders.
+// 4ML LocalTalk.  The 1TZ6 has a LocalTalk engine; what it does is taken from the
+// firmware's reactions (no documentation) and was tested against MAME's Macintosh Plus
+// (Chooser, printing from the Finder):
+// - the firmware runs LLAP itself: it builds ENQ (own, own, 81), RTS (node, own, 84) and the
+//   data frames and hands them over through DMA channel B (33000000 bits 30/31): an ENQ alone,
+//   a data frame together with its RTS in front; the engine sends the RTS, waits for the CTS
+//   (for a node) and sends the data frame; it takes its own address from the frames
+// - 3300002c bits 8-15 (source 4): the result: 01 sent, 08 (after 01) an ENQ nobody
+//   answered (the firmware takes the address after enough of them), 10 an RTS without CTS
+//   (the firmware tries again)
+// - 33000028 read: the event code of source 14: 08 our ENQ was answered (address in use),
+//   04 an RTS for us or for all (the firmware arms DMA channel A, 33000000 bits 28/29, for
+//   up to 605 bytes at 32000000/32000004), 90 a good frame has ended (A0-C0 are errors, 80 is
+//   only counted); then channel A stops (source 12) and the firmware takes the length from
+//   the count left, less the two CRC bytes; the data frame lands there with its LLAP header
+// - 33000028 written: a value the firmware picks while it looks for an address (not used)
+// - the engine answers an ENQ for its address with ACK and an RTS for it with CTS itself
+// The line carries the data bits at 229.5 kbit/s (SDLC as the Macintosh's SCC sends them in
+// MAME's z80scc: flags, zero insertion, CRC-CCITT, no FM0 coding); frames are followed by
+// 16 ones.  A dialog starts only after the line was idle for 400 us (carrier sense); an
+// answer must start within 200 us.  The other times are placeholders.  Without a peer the
+// frames go out to an empty network.
+
+static u16 lt_crc(u16 crc, u8 data)
+{
+	crc ^= data;
+	for (int i = 0; i < 8; i++)
+		crc = (crc & 1) ? ((crc >> 1) ^ 0x8408) : (crc >> 1);
+	return crc;
+}
+
+void hp_lj4_device::lt_send(const std::vector<u8> &frame, bool dma)
+{
+	if (dma)
+		m_lt_dmaframe = frame;
+	else
+		m_lt_reply = frame;
+	if (m_lt_txbits.empty())
+		lt_tx_next();
+}
+
+// the next frame onto the line: a reply first, then the frame from DMA channel B
+void hp_lj4_device::lt_tx_next()
+{
+	std::vector<u8> frame;
+	if (!m_lt_reply.empty())
+	{
+		frame.swap(m_lt_reply);
+		m_lt_txdma = false;
+	}
+	else if (!m_lt_dmaframe.empty())
+	{
+		// carrier sense: a dialog starts only after the line was idle for the inter dialog
+		// gap (400 us; LLAP adds a random delay, not emulated)
+		attotime const idle = machine().time() - m_lt_rx_edge;
+		if (m_lt_rxframe || (idle < attotime::from_usec(400)))
+		{
+			m_lt_reply_timer->adjust(m_lt_rxframe ? attotime::from_usec(100) : (attotime::from_usec(400) - idle));
+			return;
+		}
+		frame.swap(m_lt_dmaframe);
+		m_lt_txdma = true;
+	}
+	else
+		return;
+
+	LOGMASKED(LOG_SER, "LocalTalk: send %02x %02x %02x (%u bytes)\n", frame[0], frame.size() > 1 ? frame[1] : 0, frame.size() > 2 ? frame[2] : 0, unsigned(frame.size()));
+	auto const raw = [this] (u8 data, int bits) { for (int i = 0; i < bits; i++) m_lt_txbits.push_back(BIT(data, i)); };
+	int ones = 0;
+	auto const stuffed = [this, &ones] (u8 data)
+	{
+		for (int i = 0; i < 8; i++)
+		{
+			int const b = BIT(data, i);
+			m_lt_txbits.push_back(b);
+			ones = b ? (ones + 1) : 0;
+			if (ones == 5)
+			{
+				m_lt_txbits.push_back(0);
+				ones = 0;
+			}
+		}
+	};
+	m_lt_txbits.clear();
+	raw(0x7e, 8);
+	raw(0x7e, 8);
+	u16 crc = 0xffff;
+	for (u8 d : frame)
+	{
+		stuffed(d);
+		crc = lt_crc(crc, d);
+	}
+	crc = ~crc;
+	stuffed(crc & 0xff);
+	stuffed(crc >> 8);
+	raw(0x7e, 8);
+	raw(0xff, 8);
+	raw(0xff, 8);
+	m_lt_txpos = 0;
+	m_lt_tx_timer->adjust(attotime::zero, 0, LT_BIT);
+}
+
+TIMER_CALLBACK_MEMBER(hp_lj4_device::lt_tx_bit)
+{
+	if (m_lt_txpos < m_lt_txbits.size())
+	{
+		int const b = m_lt_txbits[m_lt_txpos++];
+		if (b != m_lt_line)
+			m_lt_txd_cb(m_lt_line = b);
+		return;
+	}
+
+	// the frame is out
+	m_lt_tx_timer->adjust(attotime::never);
+	m_lt_txbits.clear();
+	if (m_lt_txdma)
+	{
+		if (m_lt_wait == LT_WAIT_CTS)
+			m_lt_timer->adjust(attotime::from_usec(200), 1);   // the answer window
+		else if (!m_lt_pending.empty())
+			m_lt_timer->adjust(attotime::from_usec(40), 2);    // the data after a broadcast RTS
+		else
+			m_lt_timer->adjust(attotime::zero, 0);
+	}
+	m_lt_txdma = false;
+	lt_tx_next();
+}
+
+TIMER_CALLBACK_MEMBER(hp_lj4_device::lt_reply_go)
+{
+	if (m_lt_txbits.empty())
+		lt_tx_next();
+}
+
 TIMER_CALLBACK_MEMBER(hp_lj4_device::lt_sent)
 {
 	switch (param)
 	{
 	case 0:
-		// the frame is out: the DMA channel stops (source 11)
+		// the buffer from DMA channel B is out: the channel stops (source 11), the result
+		// (source 4) is "sent"; an ENQ then waits for an ACK
 		m_regs[0x3200001c] &= ~1;
 		set_irq(11);
-		m_lt_timer->adjust(attotime::from_usec(20), 1);
-		break;
-	case 1:
-		// the controller reports the frame sent (status 01, source 4)
 		m_lt_status = 0x01;
 		set_irq(4);
-		if (m_lt_enq)
-			m_lt_timer->adjust(attotime::from_usec(200), 2);
+		if (m_lt_wait == LT_WAIT_ACK)
+			m_lt_timer->adjust(attotime::from_usec(200), 1);
 		break;
+
+	case 1:
+		// the answer window is over (200 us for the answer to start: while a frame comes in,
+		// wait for its end)
+		if ((m_lt_wait != LT_WAIT_NONE) && (m_lt_rxframe || ((machine().time() - m_lt_rx_edge) < attotime::from_usec(50))))
+		{
+			m_lt_timer->adjust(attotime::from_usec(50), 1);
+			break;
+		}
+		if (m_lt_wait == LT_WAIT_ACK)
+		{
+			// an ENQ nobody answered (an answer was event 08)
+			m_lt_wait = LT_WAIT_NONE;
+			if (!m_lt_got)
+			{
+				m_lt_status = 0x08;
+				set_irq(4);
+			}
+		}
+		else if (m_lt_wait == LT_WAIT_CTS)
+		{
+			// an RTS without CTS
+			m_lt_wait = LT_WAIT_NONE;
+			m_lt_pending.clear();
+			m_regs[0x3200001c] &= ~1;
+			set_irq(11);
+			m_lt_status = 0x10;
+			set_irq(4);
+		}
+		break;
+
 	case 2:
-		// an ENQ that no node answers (status 08)
-		m_lt_status = 0x08;
-		set_irq(4);
+		// the data frame after the RTS
+		m_lt_dmaframe.swap(m_lt_pending);
+		m_lt_pending.clear();
+		if (m_lt_txbits.empty())
+			lt_tx_next();
+		break;
+
+	}
+}
+
+TIMER_CALLBACK_MEMBER(hp_lj4_device::lt_rx_end)
+{
+	m_regs[0x32000008] &= ~1;
+	set_irq(12);
+}
+
+void hp_lj4_device::lt_event(u8 code)
+{
+	LOGMASKED(LOG_SER, "LocalTalk: event %02x\n", code);
+	m_lt_event = code;
+	set_irq(14);
+}
+
+void hp_lj4_device::lt_rxd_w(int state)
+{
+	if (state != m_lt_rxd)
+	{
+		m_lt_rx_timer->adjust(LT_BIT / 2, 0, LT_BIT);   // resynchronise on edges
+		m_lt_rx_edge = machine().time();
+	}
+	m_lt_rxd = state;
+}
+
+TIMER_CALLBACK_MEMBER(hp_lj4_device::lt_rx_bit)
+{
+	int const b = m_lt_rxd;
+	if (b)
+	{
+		if (++m_lt_rxones >= 7)
+		{
+			m_lt_rxframe = false;   // abort or idle
+			m_lt_rxones = 7;
+			return;
+		}
+	}
+	else
+	{
+		int const ones = m_lt_rxones;
+		m_lt_rxones = 0;
+		if (ones == 6)
+		{
+			// a flag
+			if (m_lt_rxframe && (m_lt_rxdata.size() >= 5))
+				lt_frame_received();
+			m_lt_rxframe = true;
+			m_lt_rxdata.clear();
+			m_lt_rxbits = 0;
+			m_lt_rxbyte = 0;
+			return;
+		}
+		if (ones == 5)
+			return;   // zero deletion
+	}
+	if (!m_lt_rxframe)
+		return;
+	m_lt_rxbyte |= b << m_lt_rxbits;
+	if (++m_lt_rxbits == 8)
+	{
+		if (m_lt_rxdata.size() < 1024)
+			m_lt_rxdata.push_back(m_lt_rxbyte);
+		m_lt_rxbyte = 0;
+		m_lt_rxbits = 0;
+	}
+}
+
+void hp_lj4_device::lt_frame_received()
+{
+	u16 crc = 0xffff;
+	for (u8 d : m_lt_rxdata)
+		crc = lt_crc(crc, d);
+	u8 const dst = m_lt_rxdata[0], src = m_lt_rxdata[1], typ = m_lt_rxdata[2];
+	LOGMASKED(LOG_SER, "LocalTalk: received %02x %02x %02x (%u bytes)%s\n", dst, src, typ, unsigned(m_lt_rxdata.size() - 2), (crc == 0xf0b8) ? "" : " CRC error");
+	if ((crc != 0xf0b8) || !BIT(m_regs[0x33000020], 3))
+		return;
+	if ((dst != m_lt_addr) && (dst != 0xff))
+		return;
+
+	switch (typ)
+	{
+	case 0x81: // ENQ
+	case 0x82: // ACK
+		if (dst == m_lt_addr)
+		{
+			if (m_lt_wait == LT_WAIT_ACK)
+			{
+				m_lt_got = true;
+				lt_event(0x08);   // the address is in use
+			}
+			else if (typ == 0x81)
+			{
+				// someone asks for our address: it is ours
+				lt_send(std::vector<u8>{ m_lt_addr, m_lt_addr, 0x82 }, false);
+				m_lt_reply_timer->adjust(attotime::from_usec(40));
+			}
+		}
+		break;
+
+	case 0x84: // RTS
+		if (dst == m_lt_addr)
+		{
+			lt_send(std::vector<u8>{ src, m_lt_addr, 0x85 }, false);
+			m_lt_reply_timer->adjust(attotime::from_usec(40));
+		}
+		lt_event(0x04);
+		break;
+
+	case 0x85: // CTS
+		if ((dst == m_lt_addr) && (m_lt_wait == LT_WAIT_CTS) && (src == m_lt_wait_node))
+		{
+			m_lt_wait = LT_WAIT_NONE;
+			m_lt_timer->adjust(attotime::from_usec(40), m_lt_pending.empty() ? 0 : 2);
+		}
+		break;
+
+	default:
+		if (typ < 0x80)
+		{
+			// a data frame (with its frame check sequence) through DMA channel A
+			u32 const mode = m_regs[0x33000000];
+			if (!BIT(mode, 28) || !BIT(mode, 29) || !BIT(m_regs[0x32000008], 0))
+			{
+				LOGMASKED(LOG_SER, "LocalTalk: no buffer (mode %08x, A %08x %08x %08x)\n", mode, m_regs[0x32000000], m_regs[0x32000004], m_regs[0x32000008]);
+				lt_event(0x80);
+				break;
+			}
+			for (u8 d : m_lt_rxdata)
+			{
+				u16 const count = m_regs[0x32000004] & 0xffff;
+				if (!count)
+					break;
+				m_maincpu->space(AS_PROGRAM).write_byte(m_regs[0x32000000], d);
+				m_regs[0x32000000]++;
+				m_regs[0x32000004] = (m_regs[0x32000004] & ~0xffff) | (count - 1);
+			}
+			// a good frame: event 90, then the channel stops (source 12); the firmware takes the
+			// length from the count left
+			lt_event(0x90);
+			m_lt_rxend_timer->adjust(attotime::from_usec(20));   // placeholder
+		}
 		break;
 	}
 }
@@ -1068,16 +1397,35 @@ void hp_lj4_device::ser_tx_dma()
 	u32 const mode = m_regs[0x33000000];
 	if (type() == HP_LJ4ML)
 	{
-		// 4ML: channel B feeds the LocalTalk controller (33000020-33000030, not emulated);
-		// the frame goes out to an empty network at 230.4 kbit/s
-		if (BIT(mode, 30) && BIT(mode, 31) && BIT(m_regs[0x3200001c], 0))
+		// 4ML: channel B feeds the LocalTalk engine a whole frame
+		if (BIT(mode, 30) && BIT(mode, 31) && BIT(m_regs[0x3200001c], 0) && m_lt_dmaframe.empty() && m_lt_pending.empty() && !m_lt_txdma && !m_lt_timer->enabled())
 		{
 			u16 const count = m_regs[0x32000018] & 0xffff;
-			LOGMASKED(LOG_SER, "LocalTalk: frame of %u bytes from %08x\n", count, m_regs[0x32000014]);
+			std::vector<u8> frame;
+			for (u16 i = 0; i < count; i++)
+				frame.push_back(m_maincpu->space(AS_PROGRAM).read_byte(m_regs[0x32000014] + i));
 			m_regs[0x32000014] += count;
-			m_lt_enq = (count == 3);   // LLAP ENQ (address acquisition)
 			m_regs[0x32000018] &= ~0xffff;
-			m_lt_timer->adjust(attotime::from_hz(230400 / 8) * std::max<u16>(count, 1));
+			if (frame.size() < 3)
+				frame.resize(3, 0);
+			// ENQ and RTS to a node wait for the answer (see lt_sent)
+			if (frame[2] == 0x81)
+				m_lt_wait = LT_WAIT_ACK;
+			else if ((frame[2] == 0x84) && (frame[0] != 0xff))
+				m_lt_wait = LT_WAIT_CTS;
+			else
+				m_lt_wait = LT_WAIT_NONE;
+			m_lt_wait_node = frame[0];
+			m_lt_addr = frame[1];   // the engine's own address: the source of the frames sent
+			m_lt_got = false;
+			m_lt_pending.clear();
+			if ((frame[2] == 0x84) && (frame.size() > 3))
+			{
+				// an RTS and the data frame after it
+				m_lt_pending.assign(frame.begin() + 3, frame.end());
+				frame.resize(3);
+			}
+			lt_send(frame, true);
 		}
 		return;
 	}
@@ -1277,6 +1625,9 @@ u32 hp_lj4_device::regs_r_main(offs_t offset, u32 mem_mask)
 		case 0x3300000c:
 			// bit 1: a byte from the computer waits (with source 8); other bits IEEE 1284
 			return (m_regs[addr] & ~2U) | (m_pavail ? 2 : 0);
+		case 0x33000028:
+			// bits 0-7: LocalTalk event code (source 14)
+			return (m_regs[addr] & ~0xffU) | m_lt_event;
 		case 0x3300002c:
 		{
 			// bits 8-15: LocalTalk controller status, read clears (see lt_sent)
@@ -1393,6 +1744,11 @@ void hp_lj4_device::regs_w_main(offs_t offset, u32 data, u32 mem_mask)
 			m_ml_timer->adjust(attotime::from_usec(50));   // placeholder
 		}
 		return;
+	}
+	else if ((type() == HP_LJ4ML) && (addr == 0x33000028) && ACCESSING_BITS_0_7)
+	{
+		// LocalTalk: written with the node address chosen (not the address sent)
+		LOGMASKED(LOG_SER, "%08x: LocalTalk 33000028 %02x\n", m_maincpu->pc(), data & 0xff);
 	}
 	else if ((type() == HP_LJ4ML) && (addr == 0x3100001c))
 	{

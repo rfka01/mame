@@ -197,6 +197,7 @@ void default_rs232_devices(device_slot_interface &device)
 	device.option_add("hplj4",         RS232_HP_LJ4);
 	device.option_add("hplj4plus",        RS232_HP_LJ4PLUS);
 	device.option_add("hplj4mplus",       RS232_HP_LJ4MPLUS);
+	device.option_add("hplj4ml",          RS232_HP_LJ4ML);
 	device.option_add("ie15",          SERIAL_TERMINAL_IE15);
 	device.option_add("iwriter2",      APPLE_IMAGEWRITER2);
 	device.option_add("keyboard",      SERIAL_KEYBOARD);

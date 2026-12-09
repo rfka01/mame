@@ -317,6 +317,55 @@ private:
 	void out_rts_cb(int state);
 	void out_dtr_cb(int state);
 
+	// SDLC mode (WR4: sync modes, SDLC): a bit engine for each direction with its own timer,
+	// in place of the asynchronous shift registers; the line carries the decoded data bits
+	// (NRZ), the FM0/FM1/NRZI line codes are not modelled
+	enum
+	{
+		STX_IDLE = 0,   // flags or marks between frames
+		STX_DATA,       // opening flag or data bits
+		STX_CRC,        // frame check sequence
+		STX_CLOSE,      // closing flag
+		STX_ABORT       // abort (eight ones)
+	};
+
+	bool sdlc_mode() const;
+	unsigned int sdlc_rate(bool tx);
+	void sdlc_update();
+	void sdlc_ext_status(uint8_t source);
+	void sdlc_tx_load();
+	bool sdlc_tx_take(uint8_t &data);
+	void sdlc_rx_bit(int bit);
+	void sdlc_rx_flag();
+	void sdlc_rx_hunt();
+	void sdlc_rx_push(uint8_t data, uint8_t status);
+	TIMER_CALLBACK_MEMBER(sdlc_tx_tick);
+	TIMER_CALLBACK_MEMBER(sdlc_rx_tick);
+
+	emu_timer *m_sdlc_tx_timer;
+	emu_timer *m_sdlc_rx_timer;
+	attotime m_sdlc_rx_period;
+	bool m_dpll_rtxc;           // DPLL clock from /RTxC (else from the BRG)
+	bool m_dpll_fm;             // DPLL in FM mode (16x the bit rate, else NRZI 32x)
+
+	int m_stx_state;
+	uint32_t m_stx_shift;       // bits still to send of the current unit, LSB first
+	int m_stx_bits;
+	bool m_stx_stuff;           // the current unit gets zero insertion
+	int m_stx_ones;             // consecutive ones sent (zero insertion)
+	uint16_t m_stx_crc;
+	bool m_stx_line;            // last bit put on TxD
+
+	uint8_t m_srx_raw;          // the last eight line bits, newest in bit 7
+	int m_srx_ones;             // consecutive ones received
+	uint8_t m_srx_byte;
+	int m_srx_bits;
+	bool m_srx_frame;           // between an opening flag and the end of the frame
+	bool m_srx_skip;            // address search: not for this station
+	int m_srx_count;            // bytes of this frame
+	uint16_t m_srx_crc;
+	bool m_srx_held;            // a byte waits for the next one (the end of frame status)
+	uint8_t m_srx_hold;
 };
 
 
