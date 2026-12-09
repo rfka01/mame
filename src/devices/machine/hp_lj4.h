@@ -131,6 +131,7 @@ private:
 	devcb_write_line m_select_cb;
 	devcb_write_line m_txd_cb;
 	devcb_write_line m_dtr_cb;
+	devcb_write_line m_lt_txd_cb;   // 4ML LocalTalk line
 
 
 	bool const m_lj4;   // LaserJet 4: 1TX6 custom chip, some bits elsewhere
@@ -159,7 +160,6 @@ private:
 
 	// 4ML LocalTalk: line (SDLC) and controller
 	enum { LT_WAIT_NONE = 0, LT_WAIT_ACK, LT_WAIT_CTS };
-	devcb_write_line m_lt_txd_cb;
 	emu_timer *m_lt_tx_timer;
 	emu_timer *m_lt_rx_timer;
 	emu_timer *m_lt_reply_timer;

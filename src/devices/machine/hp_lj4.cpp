@@ -380,8 +380,8 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	m_fault_cb(*this),
 	m_select_cb(*this),
 	m_txd_cb(*this),
-	m_lt_txd_cb(*this),
 	m_dtr_cb(*this),
+	m_lt_txd_cb(*this),
 	m_lj4(lj4),
 	m_dpi300(type == HP_LJ4ML)
 {
