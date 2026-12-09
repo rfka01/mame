@@ -95,6 +95,7 @@ private:
 	void dma_hrq_changed(int state);
 	void dmac_eop(int state);
 	void dmac_dack3(int state);
+	void update_fdc_tc();
 	template <int Slot, int Channel> void slot_drq_w(int state);
 	uint8_t slot_dack_r(int channel);
 	void slot_dack_w(int channel, uint8_t data);
@@ -224,8 +225,8 @@ private:
 	bool        m_color_mode;
 	bool        m_dram_ctrl;        // 8203 fitted (CONFIG)
 	bool        m_no_xack_seen;
-	int         m_eop_line;
-	int         m_dack3_line;
+	int         m_eop_line = 0;     // EOP/ of the 8237, 1 = asserted
+	int         m_dack3_line = 1;   // DACK3/ of the 8237, 0 = active
 	uint8_t     m_slot_drq[2];      // DRQ0/DRQ1 of the slots, one bit each
 	int         m_sd_poll_state;
 	int         m_floppy_motor;
@@ -948,7 +949,7 @@ void dmv_state::machine_reset()
 	m_ramoutdis = true;
 	m_ram_bank = 0;
 	m_eop_line = 0;
-	m_dack3_line = 0;
+	m_dack3_line = 1;               // DACK3/ idles inactive
 	m_sd_poll_state = 0;
 	m_floppy_motor = 1;
 	m_floppy_sel = 0;
@@ -1008,10 +1009,18 @@ void dmv_state::dma_hrq_changed(int state)
 
 void dmv_state::dmac_eop(int state)
 {
-	if (!(m_dack3_line || m_eop_line) && (m_dack3_line || state))
-		m_fdc->tc_w(true);
-
 	m_eop_line = state;
+	update_fdc_tc();
+}
+
+// TC/ of the 8272 is EOP/ of the 8237 gated with its DACK3/; both are active
+// low on the board.  The DMA controller releases DACK between single
+// transfers, so the end of a DACK pulse is not the end of the block - only
+// EOP/ at terminal count is.
+void dmv_state::update_fdc_tc()
+{
+	if (m_eop_line && !m_dack3_line)
+		m_fdc->tc_w(true);
 }
 
 // DMA channels 0 and 1 are free for the peripheral slots: DRQ0/DRQ1 (c29/a29)
@@ -1051,10 +1060,8 @@ void dmv_state::slot_dack_w(int channel, uint8_t data)
 
 void dmv_state::dmac_dack3(int state)
 {
-	if (!(m_dack3_line || m_eop_line) && (state || m_eop_line))
-		m_fdc->tc_w(true);
-
 	m_dack3_line = state;
+	update_fdc_tc();
 }
 
 void dmv_state::pit_out0(int state)
