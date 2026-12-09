@@ -65,7 +65,10 @@ void pic8259_device::set_irq_line(int irq, int state)
 	// A CPU that runs whole instructions may acknowledge an interrupt some clocks
 	// after an edge on that line was due.  Such an edge came before the acknowledge,
 	// which has already taken the request: it does not make a new one.
-	if (!m_level_trig_mode && (mask & m_ack_mask) && (machine().time() < m_ack_time))
+	// The input of a cascaded slave is not an edge of its own: the acknowledge
+	// leaves its request standing, and only the slave's INT clears it.
+	if (!m_level_trig_mode && (mask & m_ack_mask) && !(m_cascade && m_master && (m_slave & mask))
+			&& (machine().time() < m_ack_time))
 	{
 		if (state)
 			m_irq_lines |= mask;
