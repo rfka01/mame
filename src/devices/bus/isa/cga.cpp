@@ -895,13 +895,15 @@ void isa8_cga_device::de_changed(int state)
 void isa8_cga_device::vram_wait()
 {
 	// The IBM CGA shares its memory with the display fetches and lets the CPU in at one
-	// point of each low resolution character clock (16 dot clocks, 5 1/3 CPU clocks), so an
-	// access waits for that slot and then some: 3 to 8 wait states depending on the phase.
+	// point of each low resolution character clock (16 dot clocks, 5 1/3 CPU clocks): it
+	// holds I/O CH RDY low for 9 to 24 dot clocks depending on the phase of the access
+	// (taken in T2) to that clock, which the CPU sees as 3 to 8 wait states, 5.8 on
+	// average (measured by reenigne; table as in MartyPC).
 	if (!m_beam || !m_cpu)
 		return;
+	static const uint8_t ready_low[16] = { 14, 13, 12, 11, 10, 9, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15 };
 	u64 const dot = machine().time().as_ticks(XTAL(14'318'181).value());
-	int const to_slot = int((16 - (dot & 15)) & 15);
-	m_cpu->adjust_icount(-(3 + to_slot / 3));
+	m_cpu->adjust_icount(-((ready_low[(dot + 1) & 15] + 2) / 3));
 }
 
 uint8_t isa8_cga_device::vram_r(offs_t offset)
