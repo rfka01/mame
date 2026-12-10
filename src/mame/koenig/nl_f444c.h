@@ -5,7 +5,7 @@
 
 #pragma once
 
-NETLIST_EXTERNAL(f444c)        // schnell: WINCOMP, 1 MHz fester Schritt (Standard)
-NETLIST_EXTERNAL(f444c_genau)  // genau: uA711-Makromodell, C315 analog, DYNAMIC_TS (ca. 0,7 % Echtzeit)
+NETLIST_EXTERNAL(f444c)           // fast (default): WINCOMP, fixed 1 us step
+NETLIST_EXTERNAL(f444c_accurate)  // accurate: uA711 macro model, analog C315, DYNAMIC_TS (about 0.7 % speed)
 
 #endif // MAME_KOENIG_NL_F444C_H

@@ -2,10 +2,10 @@
 <!--
 license:CC0-1.0
 copyright-holders:rfka01
-König Farbgenerator F 444 C – Frontplatte (nach Foto IMG_6625)
-Eingänge: PATTERN (Bit 0..10 = COLOUR, Kreis, DEM, AXIS, Grün, Rot, Farbbalken,
-  Schachbrett, Punkte, Kreuz, Gitter), FRONT2 (Bit 0 SOUND, 1 UHF, 2 I, 3 III), POWER (Bit 0)
-Ausgänge: led0..led15 (Kanalanzeige)
+König Farbgenerator F 444 C - front panel (after photo IMG_6625)
+Inputs: PATTERN (bits 0..10 = COLOUR, circle, DEM, AXIS, green, red, colour bars,
+  checkerboard, dots, cross, grid), FRONT2 (bit 0 SOUND, 1 UHF, 2 I, 3 III), POWER (bit 0)
+Outputs: led0..led15 (channel display)
 -->
 <mamelayout version="2">
 	<element name="btn_red">
@@ -63,7 +63,7 @@ Ausgänge: led0..led15 (Kanalanzeige)
 		<rect><color red="0.93" green="0.91" blue="0.82" /><bounds x="0.040" y="0.040" width="0.920" height="0.920" /></rect>
 		<text string="AXIS"><color red="0.08" green="0.08" blue="0.08" /><bounds x="0.100" y="0.300" width="0.800" height="0.400" /></text>
 	</element>
-	<element name="sym_kreis">
+	<element name="sym_circle">
 		<rect><color red="0.08" green="0.08" blue="0.08" /><bounds x="0.000" y="0.000" width="1.000" height="1.000" /></rect>
 		<rect><color red="0.93" green="0.91" blue="0.82" /><bounds x="0.040" y="0.040" width="0.920" height="0.920" /></rect>
 		<disk><color red="0.08" green="0.08" blue="0.08" /><bounds x="0.100" y="0.100" width="0.800" height="0.800" /></disk>
@@ -164,12 +164,12 @@ Ausgänge: led0..led15 (Kanalanzeige)
 	<element name="t_BAND"><text string="BAND"><color red="0.08" green="0.08" blue="0.08" /></text></element>
 	<element name="t_TUNING"><text string="TUNING"><color red="0.08" green="0.08" blue="0.08" /></text></element>
 	<element name="t_FARBGENERATOR_F_444C"><text string="FARBGENERATOR F 444C"><color red="0.08" green="0.08" blue="0.08" /></text></element>
-	<view name="Bild und Frontplatte">
+	<view name="Screen and Front Panel">
 		<screen tag="screen"><bounds x="0" y="0" width="1013" height="760" /></screen>
 		<element ref="panel"><bounds x="1063.0" y="0.0" width="1400.0" height="760.0" /></element>
 		<element ref="sym_colour"><bounds x="1274.0" y="45.0" width="74.0" height="74.0" /></element>
 		<element ref="btn_red" inputtag="PATTERN" inputmask="0x001"><bounds x="1278.0" y="132.0" width="66.0" height="112.0" /></element>
-		<element ref="sym_kreis"><bounds x="1365.2" y="45.0" width="74.0" height="74.0" /></element>
+		<element ref="sym_circle"><bounds x="1365.2" y="45.0" width="74.0" height="74.0" /></element>
 		<element ref="btn_gray" inputtag="PATTERN" inputmask="0x002"><bounds x="1369.2" y="132.0" width="66.0" height="112.0" /></element>
 		<element ref="sym_dem"><bounds x="1456.4" y="45.0" width="74.0" height="74.0" /></element>
 		<element ref="btn_gray" inputtag="PATTERN" inputmask="0x004"><bounds x="1460.4" y="132.0" width="66.0" height="112.0" /></element>
@@ -251,11 +251,11 @@ Ausgänge: led0..led15 (Kanalanzeige)
 		<element ref="logo"><bounds x="1100.0" y="655.0" width="268.0" height="42.0" /></element>
 		<element ref="t_FARBGENERATOR_F_444C"><bounds x="1693.0" y="668.0" width="730.0" height="46.0" /></element>
 	</view>
-	<view name="Frontplatte">
+	<view name="Front Panel">
 		<element ref="panel"><bounds x="0.0" y="0.0" width="1400.0" height="760.0" /></element>
 		<element ref="sym_colour"><bounds x="211.0" y="45.0" width="74.0" height="74.0" /></element>
 		<element ref="btn_red" inputtag="PATTERN" inputmask="0x001"><bounds x="215.0" y="132.0" width="66.0" height="112.0" /></element>
-		<element ref="sym_kreis"><bounds x="302.2" y="45.0" width="74.0" height="74.0" /></element>
+		<element ref="sym_circle"><bounds x="302.2" y="45.0" width="74.0" height="74.0" /></element>
 		<element ref="btn_gray" inputtag="PATTERN" inputmask="0x002"><bounds x="306.2" y="132.0" width="66.0" height="112.0" /></element>
 		<element ref="sym_dem"><bounds x="393.4" y="45.0" width="74.0" height="74.0" /></element>
 		<element ref="btn_gray" inputtag="PATTERN" inputmask="0x004"><bounds x="397.4" y="132.0" width="66.0" height="112.0" /></element>
@@ -337,7 +337,7 @@ Ausgänge: led0..led15 (Kanalanzeige)
 		<element ref="logo"><bounds x="37.0" y="655.0" width="268.0" height="42.0" /></element>
 		<element ref="t_FARBGENERATOR_F_444C"><bounds x="630.0" y="668.0" width="730.0" height="46.0" /></element>
 	</view>
-	<view name="Nur Bild">
+	<view name="Screen Only">
 		<screen tag="screen"><bounds x="0" y="0" width="4" height="3" /></screen>
 	</view>
 </mamelayout>

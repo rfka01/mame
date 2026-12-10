@@ -2,36 +2,37 @@
 // copyright-holders:rfka01
 /***************************************************************************
 
-    König F 444 C  –  PAL-Farbbildgenerator mit Kreis (Schaltbilder ET-3/ET-4, 7-10-80)
+    König F 444 C  -  PAL colour test pattern generator with circle
+    (schematics ET-3/ET-4, 7-10-80)
 
-    SCHNELLE FASSUNG (Standard im Treiber), ca. 65 % Echtzeit in MAME:
-      - C315 (Resetpuls-Verlängerung an B6) digital nachgebildet
-      - Solver mit festem 1-us-Schritt
-      - uA711 als WINCOMP (Fensterkomparator mit Kanteninterpolation,
-        devices/nld_wincomp.cpp); Kreiskanten 1 us verspätet, Kreis steht
-        dadurch ca. 2 % der Bildbreite weiter rechts
-    Die genaue Fassung steht in nl_f444c_genau.cpp (NETLIST f444c_genau).
+    FAST VERSION (default in the driver), about 65 % speed in MAME:
+      - C315 (reset pulse stretcher at B6) emulated digitally
+      - solver with a fixed 1 us time step
+      - uA711 replaced by WINCOMP (window comparator with edge interpolation,
+        devices/nld_wincomp.cpp); circle edges are 1 us late, so the circle
+        sits about 2 % of the picture width further right
+    The accurate version is in nl_f444c_accurate.cpp (NETLIST f444c_accurate).
 
-    Bauteilbuchstaben wie im Schaltbild (auf der Platine sind I und M
-    gegenüber dem Schaltbild vertauscht bestückt):
+    Part letters as in the schematics (on the board, I and M are fitted
+    swapped relative to the schematics):
       A  CI300 74LS04      G  CI307 74LS93   (fsc / 16)
-      B  CI301 74LS20      H  CI310 74LS93   (Zeilenzähler, Takt G.QD)
-      C  CI302 74LS00      I  CI312 74LS73   (FF1 = Bit 8 Zeile, FF2 = fH/2)
-      D  CI303 74LS02      J  CI314 74LS93   (/12, Takt I.Q2)
-      E  CI304 74LS00      K  CI317 74LS93   (/13, Takt J.QD)
-      F  CI305 74LS00      L  CI308 74LS93   (Balkentakt, Reset C12 = B6)
-                           M  CI311 74LS73   (FF2 = Zeilenaustastung)
-      N, P, Q, R, F und Tastenfeld nicht verfolgt -> Block REKONSTRUKTION
-      (aus Datenblatt und Bildschirmfotos).
-      Kreis (ET-4): CI404 CA3401E (= LM3900), CI403 uA711.
+      B  CI301 74LS20      H  CI310 74LS93   (line counter, clock G.QD)
+      C  CI302 74LS00      I  CI312 74LS73   (FF1 = line bit 8, FF2 = fH/2)
+      D  CI303 74LS02      J  CI314 74LS93   (/12, clock I.Q2)
+      E  CI304 74LS00      K  CI317 74LS93   (/13, clock J.QD)
+      F  CI305 74LS00      L  CI308 74LS93   (bar clock, reset C12 = B6)
+                           M  CI311 74LS73   (FF2 = horizontal blanking)
+      N, P, Q, R, F and the button matrix are not traced -> RECONSTRUCTION
+      block (derived from the data sheet and photos of the screen).
+      Circle (ET-4): CI404 CA3401E (= LM3900), CI403 uA711.
 
-    Zeiten (fsc = 4.433619 MHz), in nltool gemessen:
-      Zeile   = 284 / fsc = 64.06 us  -> 15611 Hz (Datenblatt 15625 +-0.1 %)
-      H-Austastung M.Q2 = Zählerstand 224..284 = 13.53 us (Datenblatt 13.5 us)
-      Bild    = 2 * 12 * 13 = 312 Zeilen -> 50.0 Hz (K.3 = K.QA gemessen)
-      V-Austastung = K-Stand 12 = 24 Zeilen, V-Sync = 2 Zeilen
+    Timing (fsc = 4.433619 MHz), measured in nltool:
+      line    = 284 / fsc = 64.06 us  -> 15611 Hz (data sheet 15625 +-0.1 %)
+      horizontal blanking M.Q2 = count 224..284 = 13.53 us (data sheet 13.5 us)
+      frame   = 2 * 12 * 13 = 312 lines -> 50.0 Hz (K.3 = K.QA measured)
+      vertical blanking = K count 12 = 24 lines, vertical sync = 2 lines
 
-    Braucht den CLRQ-Fix in nld_7473.cpp.
+    Requires the CLRQ fix in nld_7473.cpp.
 
 ***************************************************************************/
 
@@ -39,11 +40,11 @@
 
 #include "nl_f444c.h"
 
-// Das uA711-Makromodell steht in nl_f444c_genau.cpp.
+// The uA711 macro model is in nl_f444c_accurate.cpp.
 
 NETLIST_START(f444c)
 {
-	SOLVER(Solver, 1000000)                   // 1 us fester Schritt, Kreis-Kanten interpoliert WINCOMP
+	SOLVER(Solver, 1000000)                   // fixed 1 us step, circle edges interpolated by WINCOMP
 	PARAM(Solver.PARALLEL, 0)
 	PARAM(Solver.DYNAMIC_TS, 0)
 	PARAM(NETLIST.USE_DEACTIVATE, 1)
@@ -55,9 +56,9 @@ NETLIST_START(f444c)
 	NET_C(VCC, high.VCC, low.VCC)
 	NET_C(GND, high.GND, low.GND)
 
-	// Quarzoszillator CC300 4.43 MHz mit A12/A10 – in Netlist als Taktquelle.
-	// Der Ausgang A10 geht über A3->A4 an G.14; die Invertierung spielt für
-	// die Zählerlogik keine Rolle.
+	// Crystal oscillator CC300 4.43 MHz with A12/A10 - a clock source here.
+	// Output A10 goes via A3->A4 to G.14; the inversion does not matter
+	// for the counter logic.
 	CLOCK(FSC, 4433619)
 	NET_C(FSC.GND, GND)
 	NET_C(FSC.VCC, VCC)
@@ -79,78 +80,78 @@ NETLIST_START(f444c)
 	NET_C(GND, A.7,  B.7,  C.7,  D.7,  E.7,  G.10, H.10, I.11, J.10, K.10, L.10, M.11)
 
 	// ---------------------------------------------------------------
-	// Horizontal: G (/16) -> H (/16) -> I.FF1, Rücksetzen bei 284
+	// Horizontal: G (/16) -> H (/16) -> I.FF1, reset at 284
 	// ---------------------------------------------------------------
-	NET_C(FSC.Q, A.3)                 // A3 -> A4 Puffer
+	NET_C(FSC.Q, A.3)                 // A3 -> A4 buffer
 	NET_C(A.4, G.14)                  // G.CKA
 	NET_C(G.12, G.1)                  // QA -> CKB  (/16)
-	NET_C(G.11, H.14)                 // G.QD taktet H
+	NET_C(G.11, H.14)                 // G.QD clocks H
 	NET_C(H.12, H.1)                  // QA -> CKB  (/16)
-	NET_C(H.11, I.1)                  // H.QD taktet I.FF1 (Bit 8)
-	NET_C(high, I.14, I.3)            // J1/K1 offen = high -> Toggle
+	NET_C(H.11, I.1)                  // H.QD clocks I.FF1 (bit 8)
+	NET_C(high, I.14, I.3)            // J1/K1 open = high -> toggle
 
-	// B6 = NAND(G.QC, G.QD, H.QA, I.Q1) -> Zählerstand 12+16+256 = 284
+	// B6 = NAND(G.QC, G.QD, H.QA, I.Q1) -> count 12+16+256 = 284
 	NET_C(G.8,  B.1)
 	NET_C(G.11, B.2)
 	NET_C(H.12, B.4)
 	NET_C(I.12, B.5)
 	NET_C(B.6, A.1)
-	// C315 220p an B6 verlängert den Resetpuls. Ohne ihn takten die beim
-	// Rücksetzen fallenden G/H-Ausgänge die Folgestufen nach dem Reset weiter
-	// und die Zeile wird zu kurz. Als Kondensator bräuchte er Nanosekunden-
-	// Analogschritte (DYNAMIC_TS), deshalb hier digital nachgebildet:
-	// 4 Inverter + ODER verlängern den Puls um ca. 60 ns.
+	// C315 220p at B6 stretches the reset pulse. Without it, the G/H outputs
+	// falling at reset clock the following stages again and the line becomes
+	// too short. As a capacitor it would need nanosecond analog steps
+	// (DYNAMIC_TS), so it is emulated digitally here:
+	// 4 inverters + OR stretch the pulse by about 60 ns.
 	TTL_7404_INVERT(X_RD1, A.2)
 	TTL_7404_INVERT(X_RD2, X_RD1.Q)
 	TTL_7404_INVERT(X_RD3, X_RD2.Q)
 	TTL_7404_INVERT(X_RD4, X_RD3.Q)
 	TTL_7432_OR(X_RST, A.2, X_RD4.Q)
-	NET_C(X_RST.Q, G.2, G.3, H.2, H.3)    // Reset G und H (aktiv high)
-	TTL_7404_INVERT(X_RSTN, X_RST.Q)      // = verlängertes B6
-	NET_C(X_RSTN.Q, I.2)                  // I.CLR1 (aktiv low)
+	NET_C(X_RST.Q, G.2, G.3, H.2, H.3)    // reset G and H (active high)
+	TTL_7404_INVERT(X_RSTN, X_RST.Q)      // = stretched B6
+	NET_C(X_RSTN.Q, I.2)                  // I.CLR1 (active low)
 
 	// ---------------------------------------------------------------
-	// Zeilenaustastung: M.FF2, Takt C3 = NAND(H.QB, H.QC), J2 = H.QD
+	// Horizontal blanking: M.FF2, clock C3 = NAND(H.QB, H.QC), J2 = H.QD
 	// ---------------------------------------------------------------
 	NET_C(H.8, C.1)
 	NET_C(H.9, C.2)
 	NET_C(C.3, M.5)                   // M.CLK2
 	NET_C(H.11, M.7)                  // M.J2
-	NET_C(high, M.10)                 // M.K2 offen
-	NET_C(X_RSTN.Q, M.6)                  // M.CLR2 (verlängertes B6)
-	ALIAS(HBLANK, M.9)                // high = Austastung (Stand 224..284)
+	NET_C(high, M.10)                 // M.K2 open
+	NET_C(X_RSTN.Q, M.6)              // M.CLR2 (stretched B6)
+	ALIAS(HBLANK, M.9)                // high = blanking (count 224..284)
 	ALIAS(HBLANK_Q, M.8)
 
 	NET_C(C.3, C.4, C.5)              // C6 = AND(H.QB, H.QC)
 	NET_C(C.6, C.9)
-	NET_C(H.12, C.10)                 // C8 = NAND(H.QA, H.QB, H.QC) – Ziel noch offen
+	NET_C(H.12, C.10)                 // C8 = NAND(H.QA, H.QB, H.QC) - destination not traced
 
-	// R320 100R + R321 1k (Trimmer) + C318 2n7: RC-Verzögerung an C3,
-	// vermutlich Lage/Breite des Zeilensyncs bzw. Burst. Ziel UNSICHER.
-	// Noch nicht eingebaut, aus demselben Grund wie C315 (Logiknetz würde analog).
-	// Wird beim Sync-Pfad als Verzögerung nachgebildet, sobald das Ziel klar ist.
+	// R320 100R + R321 1k (trimmer) + C318 2n7: RC delay at C3, probably
+	// position/width of the horizontal sync or burst. Destination UNCERTAIN.
+	// Not included yet (it would turn a logic net into an analog one).
+	// To be added as a delay in the sync path once the destination is known.
 
 	// ---------------------------------------------------------------
-	// Vertikal: I.FF2 (fH/2) -> J (/12) -> K (/12)
+	// Vertical: I.FF2 (fH/2) -> J (/12) -> K (/13)
 	// ---------------------------------------------------------------
-	NET_C(M.9, I.5)                   // I.CLK2 = HBLANK (fallende Flanke = Zeilenbeginn), auch CE2 -> 7ET4
-	NET_C(high, I.7, I.10)            // J2/K2 offen
-	NET_C(I.6, high)                  // I.CLR2: im Schaltbild nicht gezeichnet, nicht gemessen
-	NET_C(I.9, J.14)                  // I.Q2 taktet J
+	NET_C(M.9, I.5)                   // I.CLK2 = HBLANK (falling edge = line start), also CE2 -> 7ET4
+	NET_C(high, I.7, I.10)            // J2/K2 open
+	NET_C(I.6, high)                  // I.CLR2: not drawn in the schematics, not measured
+	NET_C(I.9, J.14)                  // I.Q2 clocks J
 	NET_C(J.12, J.1)                  // QA -> CKB
 	NET_C(J.11, J.2)                  // R0(1) = QD
 	NET_C(J.8,  J.3)                  // R0(2) = QC   -> /12
-	NET_C(J.11, K.14)                 // J.QD taktet K
+	NET_C(J.11, K.14)                 // J.QD clocks K
 	NET_C(K.12, K.1)                  // QA -> CKB
 
-	// K-Rücksetzen über E: E8 = NAND(K.QC, K.QD), E3 = NOT E8 -> /12
+	// K reset via E: E8 = NAND(K.QC, K.QD), E3 = NOT E8
 	NET_C(K.8,  E.12, E.10)
 	NET_C(K.11, E.9)
-	NET_C(K.9,  E.13)                 // E11 = NAND(K.QB, K.QC) – Ziel noch offen
+	NET_C(K.9,  E.13)                 // E11 = NAND(K.QB, K.QC) - destination not traced
 	NET_C(E.8, E.1, E.2)
-	NET_C(E.3, K.2)                   // auch CE4 -> 6ET4 (Kreisgenerator), gemessen
-	// Gemessen: K.3 hängt an K.1/K.12 (= K.QA), nicht an K.2 wie im Schaltbild.
-	// -> Reset bei Stand 13, 13 x 24 = 312 Zeilen = 50.0 Hz (Datenblatt).
+	NET_C(E.3, K.2)                   // also CE4 -> 6ET4 (circle generator), measured
+	// Measured: K.3 is connected to K.1/K.12 (= K.QA), not to K.2 as in the
+	// schematics -> reset at count 13, 13 x 24 = 312 lines = 50.0 Hz (data sheet).
 	NET_C(K.12, K.3)
 
 	// D13 = NOR(J.QD, E8);  D1 = NOT D13 -> M.J1
@@ -158,55 +159,55 @@ NETLIST_START(f444c)
 	NET_C(E.8,  D.11)
 	NET_C(D.13, D.2, D.3)
 	NET_C(D.1,  M.14)                 // M.J1
-	NET_C(high, M.3)                  // M.K1 offen
-	NET_C(I.13, M.1)                  // M.CLK1 = I.Q1' (fällt bei Stand 256)
+	NET_C(high, M.3)                  // M.K1 open
+	NET_C(I.13, M.1)                  // M.CLK1 = I.Q1' (falls at count 256)
 
 	// ---------------------------------------------------------------
-	// Balkentakt: L (/14 an fsc/2 -> 8 Balken à 6.32 us = 50.5 us aktiv)
+	// Bar clock: L (/14 at fsc/2 -> 8 bars of 6.32 us = 50.5 us active)
 	// ---------------------------------------------------------------
 	NET_C(G.12, L.14)
 	NET_C(L.12, L.1)
 	NET_C(L.8, B.12, B.13)
 	NET_C(L.9, B.10)
-	NET_C(L.11, B.9)                  // gemessen: fehlender Punkt im Schaltbild
-	// Gemessen: C12 und C13 sind getrennt (im Schaltbild verbunden gezeichnet).
-	// C13 = B8 (L-Stand 14), C12 = B6 (Zeilenende) -> L startet jede Zeile neu,
-	// deshalb stehen die Farbbalken.
+	NET_C(L.11, B.9)                  // measured: junction dot missing in the schematics
+	// Measured: C12 and C13 are separate (drawn connected in the schematics).
+	// C13 = B8 (L count 14), C12 = B6 (end of line) -> L restarts every line,
+	// which is why the colour bars stand still.
 	NET_C(B.8, C.13)
 	NET_C(B.6, C.12)
 	NET_C(C.11, L.2, L.3)
-	NET_C(L.11, A.5)                  // gemessen
+	NET_C(L.11, A.5)                  // measured
 	NET_C(A.6, M.2)                   // M.CLR1
 
-	// noch nicht beschaltete Gatter/Eingänge auf definierte Pegel
+	// gates/inputs not yet traced, tied to defined levels
 	NET_C(low, A.11, A.13, D.5, D.6, D.8, D.9, E.4, E.5)
 
 	// ===============================================================
-	// REKONSTRUKTION
-	// Alles ab hier ist NICHT aus dem Schaltbild verfolgt, sondern aus
-	// Datenblatt und Bildschirmfotos des echten Geräts abgeleitet. Es hängt
-	// an den verifizierten Zählern oben und erzeugt dieselben Testbilder.
-	// Wo möglich werden echte Schaltbildsignale benutzt (C8, E11, M.Q2).
-	// Ersetzen, sobald N, P, Q, R, F und das Tastenfeld verfolgt sind.
+	// RECONSTRUCTION
+	// Everything below is NOT traced from the schematics but derived from
+	// the data sheet and photos of the real unit's screen. It is driven by
+	// the verified counters above and produces the same test patterns.
+	// Real schematic signals are used where possible (C8, E11, M.Q2).
+	// To be replaced once N, P, Q, R, F and the button matrix are traced.
 	// ===============================================================
 
-	// Tasten (1 = gedrückt). Nummern wie Bedienelemente in der Anleitung.
-	TTL_INPUT(BTN_GRID,  0)           // 3  Gitter
-	TTL_INPUT(BTN_CROSS, 0)           // 4  Zentrierkreuz
-	TTL_INPUT(BTN_DOTS,  0)           // 5  Punkte
-	TTL_INPUT(BTN_CHECK, 0)           // 6  Schachbrett
-	TTL_INPUT(BTN_BARS,  1)           // 7  Normfarbbalken
-	TTL_INPUT(BTN_RED,   0)           // 8  Rotfläche
-	TTL_INPUT(BTN_GREEN, 0)           // 9  Grünfläche
-	TTL_INPUT(BTN_VEC,   0)           // 10 Viervektoren
-	TTL_INPUT(BTN_COLOR, 1)           // 13 Color (aus = Grautreppe/Graufläche)
-	TTL_INPUT(BTN_KREIS, 0)           // 12 Kreis
+	// Buttons (1 = pressed). Numbers as the controls in the manual.
+	TTL_INPUT(BTN_GRID,   0)          // 3  grid
+	TTL_INPUT(BTN_CROSS,  0)          // 4  centre cross
+	TTL_INPUT(BTN_DOTS,   0)          // 5  dots
+	TTL_INPUT(BTN_CHECK,  0)          // 6  checkerboard
+	TTL_INPUT(BTN_BARS,   1)          // 7  standard colour bars
+	TTL_INPUT(BTN_RED,    0)          // 8  red field
+	TTL_INPUT(BTN_GREEN,  0)          // 9  green field
+	TTL_INPUT(BTN_VEC,    0)          // 10 four vectors
+	TTL_INPUT(BTN_COLOR,  1)          // 13 colour (off = grey scale/grey field)
+	TTL_INPUT(BTN_CIRCLE, 0)          // 12 circle
 	NET_C(VCC, BTN_GRID.VCC, BTN_CROSS.VCC, BTN_DOTS.VCC, BTN_CHECK.VCC, BTN_BARS.VCC,
-		BTN_RED.VCC, BTN_GREEN.VCC, BTN_VEC.VCC, BTN_COLOR.VCC, BTN_KREIS.VCC)
+		BTN_RED.VCC, BTN_GREEN.VCC, BTN_VEC.VCC, BTN_COLOR.VCC, BTN_CIRCLE.VCC)
 	NET_C(GND, BTN_GRID.GND, BTN_CROSS.GND, BTN_DOTS.GND, BTN_CHECK.GND, BTN_BARS.GND,
-		BTN_RED.GND, BTN_GREEN.GND, BTN_VEC.GND, BTN_COLOR.GND, BTN_KREIS.GND)
+		BTN_RED.GND, BTN_GREEN.GND, BTN_VEC.GND, BTN_COLOR.GND, BTN_CIRCLE.GND)
 
-	// --- Inverter für Zählerbits ---
+	// --- inverters for counter bits ---
 	TTL_7404_INVERT(NG3, G.11)
 	TTL_7404_INVERT(NH3, H.11)
 	TTL_7404_INVERT(NI2, I.9)
@@ -219,7 +220,7 @@ NETLIST_START(f444c)
 	TTL_7404_INVERT(NK3, K.11)
 
 
-	// --- Balkenzähler (Original: P 74LS76 + Q 7472), Takt L.QD, Reset in HBL
+	// --- bar counter (original: P 74LS76 + Q 7472), clock L.QD, reset during HBL
 	TTL_7493_DIP(XB)
 	NET_C(VCC, XB.5)
 	NET_C(GND, XB.10)
@@ -230,27 +231,27 @@ NETLIST_START(f444c)
 	ALIAS(BAR1, XB.9)
 	ALIAS(BAR2, XB.8)
 
-	// --- Vertikale Austastung: K == 12 (24 Zeilen); sichtbar K = 0..11,
-	//     Bildmitte = Beginn von K == 6, passt zum Zentrierkreuz an E11.
-	// V-Austastung = K-Stand 12 = E3 (Schaltbild-Signal, 24 Zeilen)
+	// --- vertical blanking: K == 12 (24 lines); visible K = 0..11,
+	//     picture centre = start of K == 6, matches the centre cross at E11.
+	// vertical blanking = K count 12 = E3 (schematic signal, 24 lines)
 	TTL_7408_AND(X_VBL, E.3, high)
-	TTL_7402_NOR(X_ACT, M.9, X_VBL.Q)                   // high = sichtbarer Bereich
+	TTL_7402_NOR(X_ACT, M.9, X_VBL.Q)                   // high = visible area
 
-	// --- H-Sync: H = 14 ab G.QD bis Stand 256 -> 232..255 = 5.4 us, Schwarzschulter
-	//     vorn 1.8 us. Original vermutlich C3 verzögert über R320/R321/C318.
+	// --- horizontal sync: H = 14 from G.QD up to count 256 -> 232..255 = 5.4 us,
+	//     front porch 1.8 us. The original probably delays C3 via R320/R321/C318.
 	TTL_7432_OR(X_HS0, H.12, G.11)
 	TTL_7421_AND(X_HS, H.9, H.8, H.11, X_HS0.Q)
-	// --- V-Sync: K == 12 und J == 2 -> 2 Zeilen (128 us, Datenblatt)
+	// --- vertical sync: K == 12 and J == 2 -> 2 lines (128 us, data sheet)
 	TTL_7430_NAND(X_VSQ, E.3, NJ0.Q, J.9, NJ2.Q, NJ3.Q, high, high, high)
 	TTL_7404_INVERT(X_VS, X_VSQ.Q)
-	// Composite-Sync ohne Trabanten: V-Sync durchgehend (2 Zeilen). Mit
-	// invertiertem H-Puls im V-Sync (XOR) erkennt fixfreq den V-Sync doppelt
-	// und stellt 100 Hz ein (halbe Bilder).
-	TTL_7432_OR(X_CS, X_HS.Q, X_VS.Q)                   // high = Sync
-	TTL_7404_INVERT(X_CSQ, X_CS.Q)                      // low  = Sync
+	// Composite sync without serration: vertical sync is solid (2 lines).
+	// With inverted horizontal pulses inside the vertical sync (XOR), fixfreq
+	// detects the vertical sync twice and selects 100 Hz (half pictures).
+	TTL_7432_OR(X_CS, X_HS.Q, X_VS.Q)                   // high = sync
+	TTL_7404_INVERT(X_CSQ, X_CS.Q)                      // low  = sync
 	ALIAS(CSYNC_Q, X_CSQ.Q)
-	// Sync-Ausgang für fixfreq: Teiler 1k/100R -> high ca. 0.35 V, low ca. 0.01 V,
-	// damit dieselbe Schwelle (0.05 V) für Sync und Schwarzwert passt.
+	// Sync output for fixfreq: divider 1k/100R -> high about 0.35 V, low about
+	// 0.01 V, so the same threshold (0.05 V) works for sync and black level.
 	RES(R_SY1, RES_K(1))
 	RES(R_SY2, RES_R(100))
 	NET_C(X_CSQ.Q, R_SY1.1)
@@ -258,25 +259,25 @@ NETLIST_START(f444c)
 	NET_C(R_SY2.2, GND)
 	ALIAS(VID_SYNC, R_SY1.2)
 
-	// --- Gitterlinien
+	// --- grid lines
 	TTL_7427_NOR(X_G012, G.12, G.9, G.8)
-	TTL_7408_AND(X_VL, X_G012.Q, NG3.Q)                 // G == 0: 14 senkrechte Linien à 0.23 us
+	TTL_7408_AND(X_VL, X_G012.Q, NG3.Q)                 // G == 0: 14 vertical lines of 0.23 us
 	TTL_7427_NOR(X_J012, J.12, J.9, J.8)
-	TTL_7410_NAND(X_HLQ, X_J012.Q, NJ3.Q, NI2.Q)        // J == 0, erste Zeile: 12 waagerechte Linien
+	TTL_7410_NAND(X_HLQ, X_J012.Q, NJ3.Q, NI2.Q)        // J == 0, first line: 12 horizontal lines
 	TTL_7404_INVERT(X_HL, X_HLQ.Q)
-	TTL_7404_INVERT(X_H7A, C.8)                         // C8 = NAND(H.QA,QB,QC) aus dem Schaltbild
-	TTL_7408_AND(X_H7, X_H7A.Q, NH3.Q)                  // H == 7: Bildmitte waagerecht
-	TTL_7427_NOR(X_K6, E.11, K.12, K.11)                // K == 6: Bildmitte senkrecht
+	TTL_7404_INVERT(X_H7A, C.8)                         // C8 = NAND(H.QA,QB,QC) from the schematics
+	TTL_7408_AND(X_H7, X_H7A.Q, NH3.Q)                  // H == 7: horizontal picture centre
+	TTL_7427_NOR(X_K6, E.11, K.12, K.11)                // K == 6: vertical picture centre
 
 	TTL_7432_OR(X_GRID, X_VL.Q, X_HL.Q)
 	TTL_7408_AND(X_DOTS, X_VL.Q, X_HL.Q)
 	TTL_7408_AND(X_CV, X_VL.Q, X_H7.Q)
 	TTL_7408_AND(X_CH, X_HL.Q, X_K6.Q)
 	TTL_7432_OR(X_CROSS, X_CV.Q, X_CH.Q)
-	TTL_7408_AND(X_CDOT, X_CV.Q, X_CH.Q)                // Punkte + Kreuz = nur Mittelpunkt
-	TTL_7486_XOR(X_CHK, H.9, K.9)                       // Schachbrett 7 x 6
+	TTL_7408_AND(X_CDOT, X_CV.Q, X_CH.Q)                // dots + cross = centre dot only
+	TTL_7486_XOR(X_CHK, H.9, K.9)                       // checkerboard 7 x 6
 
-	// Auswahl weiße Überlagerung W
+	// selection of the white overlay W
 	TTL_7404_INVERT(X_NDOTS, BTN_DOTS)
 	TTL_7404_INVERT(X_NCROSS, BTN_CROSS)
 	TTL_7410_NAND(X_W1, BTN_GRID, X_GRID.Q, X_ACT.Q)
@@ -284,14 +285,14 @@ NETLIST_START(f444c)
 	TTL_7420_NAND(X_W3, BTN_DOTS, X_NCROSS.Q, X_DOTS.Q, X_ACT.Q)
 	TTL_7420_NAND(X_W4, BTN_CROSS, X_NDOTS.Q, X_CROSS.Q, X_ACT.Q)
 	TTL_7420_NAND(X_W5, BTN_CROSS, BTN_DOTS, X_CDOT.Q, X_ACT.Q)
-	// Kreis: 711-Ausgang über A9/A8 (Schaltbild ET-3), low = Kreislinie
-	NET_C(KREIS_Q, A.9)
-	TTL_7410_NAND(X_W6, BTN_KREIS, A.8, X_ACT.Q)
-	TTL_7430_NAND(X_W, X_W1.Q, X_W2.Q, X_W3.Q, X_W4.Q, X_W5.Q, X_W6.Q, high, high)  // high = weiß
+	// circle: 711 output via A9/A8 (schematic ET-3), low = circle line
+	NET_C(CIRCLE_Q, A.9)
+	TTL_7410_NAND(X_W6, BTN_CIRCLE, A.8, X_ACT.Q)
+	TTL_7430_NAND(X_W, X_W1.Q, X_W2.Q, X_W3.Q, X_W4.Q, X_W5.Q, X_W6.Q, high, high)  // high = white
 
-	// --- Hintergrundfarbe (75 %), Balkenfolge weiß gelb cyan grün magenta rot blau schwarz
-	//     R = /BAR1, G = /BAR2, B = /BAR0. Viervektoren (doppelte Breite, Foto):
-	//     gelb cyan magenta blau -> R = /BAR1, G = /BAR2, B = BAR1 | BAR2.
+	// --- background colour (75 %), bar order white yellow cyan green magenta red blue black
+	//     R = /BAR1, G = /BAR2, B = /BAR0. Four vectors (double width, photo):
+	//     yellow cyan magenta blue -> R = /BAR1, G = /BAR2, B = BAR1 | BAR2.
 	TTL_7404_INVERT(X_NB0, BAR0)
 	TTL_7404_INVERT(X_NB1, BAR1)
 	TTL_7404_INVERT(X_NB2, BAR2)
@@ -307,7 +308,7 @@ NETLIST_START(f444c)
 	TTL_7400_NAND(X_B2, BTN_VEC, X_B12.Q)
 	TTL_7400_NAND(X_BB, X_B1.Q, X_B2.Q)
 
-	// Farbe an / aus, nur im sichtbaren Bereich
+	// colour on / off, only in the visible area
 	TTL_7404_INVERT(X_NCOL, BTN_COLOR)
 	TTL_7411_AND(X_RC, X_RB.Q, X_ACT.Q, BTN_COLOR)
 	TTL_7411_AND(X_GC, X_GB.Q, X_ACT.Q, BTN_COLOR)
@@ -318,24 +319,24 @@ NETLIST_START(f444c)
 
 
 	// ===============================================================
-	// KREIS (Schaltbild ET-4): CI404 MC3401 (= LM3900), CI403 uA711
-	// Bauteilwerte aus dem Schaltbild. Versorgung: V+ = +12 V (7812),
-	// V- des 711 = -6.2 V (Referenzdiode D407 1N825, Annahme).
-	// MC3401-Pins: Verst. 1 = 1+/6-/5, 2 = 2+/3-/4, 3 = 13+/8-/9, 4 = 12+/11-/10
+	// CIRCLE (schematic ET-4): CI404 MC3401 (= LM3900), CI403 uA711
+	// Part values from the schematics. Supplies: V+ = +12 V (7812),
+	// V- of the 711 = -6.2 V (reference diode D407 1N825).
+	// MC3401 pins: amp 1 = 1+/6-/5, 2 = 2+/3-/4, 3 = 13+/8-/9, 4 = 12+/11-/10
 	// ===============================================================
 	ANALOG_INPUT(V12, 12)
-	ANALOG_INPUT(VM6, -6.2)           // gemessen: -6.19 V an LM711CN Pin 4
+	ANALOG_INPUT(VM6, -6.2)           // measured: -6.19 V at LM711CN pin 4
 
-	LM3900(U1)        // Pins 1, 6, 5: waagerechte Parabel
-	LM3900(U2)        // Pins 2, 3, 4: HBL-Pulsformer
-	LM3900(U3)        // Pins 13, 8, 9: senkrechte Parabel
-	LM3900(U4)        // Pins 12, 11, 10: senkrechter Sägezahn
+	LM3900(U1)        // pins 1, 6, 5: horizontal parabola
+	LM3900(U2)        // pins 2, 3, 4: horizontal ramp (from HBL)
+	LM3900(U3)        // pins 13, 8, 9: vertical parabola
+	LM3900(U4)        // pins 12, 11, 10: vertical ramp
 	NET_C(V12, U1.VCC, U2.VCC, U3.VCC, U4.VCC)
 	NET_C(GND, U1.GND, U2.GND, U3.GND, U4.GND)
-	// Modellergänzung: Das LM3900-Modell der Netlist hat keine Eingangsklemmung.
-	// Laut Datenblatt (Note 3) halten Klemmtransistoren die Eingänge bei ca.
-	// -0.3 V. Ohne sie zieht der Stromspiegel U4.MINUS beim Rücksetzen auf
-	// -70 V und der Integrator hängt. Ersatz: Diode GND -> Eingang.
+	// Model addition: the netlist LM3900 model has no input clamp. According
+	// to the data sheet (note 3), clamp transistors hold the inputs at about
+	// -0.3 V. Without them the current mirror pulls U4.MINUS to -70 V at
+	// reset and the integrator hangs. Substitute: diode GND -> input.
 	DIODE(DCL1, "D(IS=1e-12 N=1)")
 	DIODE(DCL2, "D(IS=1e-12 N=1)")
 	DIODE(DCL3, "D(IS=1e-12 N=1)")
@@ -346,7 +347,7 @@ NETLIST_START(f444c)
 	NET_C(U3.MINUS, DCL3.K)
 	NET_C(U4.MINUS, DCL4.K)
 
-	// Eingänge von ET-3: 2ET3 = CE2 = I.5 = M.Q2 (HBL), 4ET3 = CE4 = E3 (K-Reset)
+	// inputs from ET-3: 2ET3 = CE2 = I.5 = M.Q2 (HBL), 4ET3 = CE4 = E3 (K reset)
 	RES(R439, RES_K(1))
 	NET_C(M.9, R439.1)
 	NET_C(R439.2, U2.PLUS)
@@ -356,9 +357,9 @@ NETLIST_START(f444c)
 	RES(R438, RES_K(1.2))
 	NET_C(V12, R438.1)
 	NET_C(R438.2, U2.OUT)
-	// C427: im Schaltbild zwischen U2.OUT und +12 V gezeichnet (Fehler im
-	// Schaltbild). Am Gerät gemessen 2026-12-10: C427 liegt zwischen CA3401E
-	// Pin 4 und Pin 3, ist also die Integrator-Rückkopplung OUT -> MINUS.
+	// C427: drawn between U2.OUT and +12 V in the schematics (schematic
+	// error). Measured on the unit: C427 sits between CA3401E pin 4 and
+	// pin 3, so it is the integrator feedback OUT -> MINUS.
 	CAP(C427, CAP_P(330))
 	NET_C(U2.OUT, C427.1)
 	NET_C(C427.2, U2.MINUS)
@@ -374,27 +375,27 @@ NETLIST_START(f444c)
 	NET_C(C421.2, U1.MINUS)
 
 	RES(R432, RES_K(27))
-	POT(R431, RES_K(10))              // Trimmer: Kreis waagerecht
-	POT(R430, RES_K(50))              // Trimmer: Kreis senkrecht
+	POT(R431, RES_K(10))              // trimmer: circle horizontal
+	POT(R430, RES_K(50))              // trimmer: circle vertical
 	RES(R429, RES_K(100))
 	CAP(C423, CAP_N(100))
 	NET_C(U1.MINUS, R432.1)
 	NET_C(R432.2, R431.1)
-	NET_C(R431.2, R431.3, C423.1, R430.1, VM6)   // Abgriff liegt auf V- (wie R421/R422)
+	NET_C(R431.2, R431.3, C423.1, R430.1, VM6)   // wiper is tied to V- (like R421/R422)
 	NET_C(R430.2, R430.3, R429.1)
 	NET_C(R429.2, U3.MINUS)
 	NET_C(C423.2, GND)
-	PARAM(R431.DIAL, 1.0)            // abgeglichen für 312 Zeilen: waagerechter Scheitel (am Anschlag)
-	PARAM(R430.DIAL, 0.2)            // abgeglichen für 312 Zeilen: senkrechte Größe/Lage
+	PARAM(R431.DIAL, 1.0)            // adjusted for 312 lines: horizontal vertex (at end stop)
+	PARAM(R430.DIAL, 0.2)            // adjusted for 312 lines: vertical size/position
 
-	// 4ET3 = K Pin 2 = E3 (gemessen). Mit K.3 = K.QA ist E3 während K-Stand 12
-	// 24 Zeilen lang high und setzt den senkrechten Integrator zurück.
-	ALIAS(KREIS_V, E.3)
+	// 4ET3 = K pin 2 = E3 (measured). With K.3 = K.QA, E3 is high for the
+	// 24 lines of K count 12 and resets the vertical integrator.
+	ALIAS(CIRCLE_V, E.3)
 	RES(R437, RES_K(1))
-	NET_C(KREIS_V, R437.1)
+	NET_C(CIRCLE_V, R437.1)
 	NET_C(R437.2, U4.PLUS)
 	RES(R433, RES_K(3.6))
-	NET_C(KREIS_V, R433.1)
+	NET_C(CIRCLE_V, R433.1)
 	NET_C(R433.2, U3.PLUS)
 	RES(R440, RES_K(300))
 	NET_C(V12, R440.1)
@@ -415,7 +416,7 @@ NETLIST_START(f444c)
 	NET_C(U3.MINUS, C422.1)
 	NET_C(C422.2, GND)
 
-	// Mischung beider Parabeln, R426 = Trimmer Zentrierung
+	// mixing of both parabolas, R426 = centring trimmer
 	RES(R425, RES_K(12))
 	POT(R426, RES_K(2))
 	RES(R427, RES_K(4.3))
@@ -423,22 +424,22 @@ NETLIST_START(f444c)
 	NET_C(R425.2, R426.1)
 	NET_C(R426.3, R427.1)
 	NET_C(R427.2, U1.OUT)
-	PARAM(R426.DIAL, 0.45)           // abgeglichen für 312 Zeilen: Verhältnis waagerecht/senkrecht
-	ALIAS(KS, R426.2)                 // Summenknoten S
+	PARAM(R426.DIAL, 0.45)           // adjusted for 312 lines: horizontal/vertical ratio
+	ALIAS(KS, R426.2)                 // summing node S
 	CAP(C415, CAP_P(330))
 	NET_C(KS, C415.1)
 	NET_C(C415.2, GND)
 	DIODE(D408, "1N914")
 	NET_C(KS, D408.A)
 	NET_C(D408.K, GND)
-	// R422 (Trimmer Kreisgröße) + R423 von V- auf S
+	// R422 (circle size trimmer) + R423 from V- to S
 	POT(R422, RES_K(5))
 	RES(R423, RES_K(3.3))
 	NET_C(VM6, R422.1)
 	NET_C(R422.2, R422.3, R423.1)
 	NET_C(R423.2, KS)
-	PARAM(R422.DIAL, 0.0)            // abgeglichen für 312 Zeilen: Größe (am Anschlag)
-	// zweite Schwelle T: R421 22k von V- auf R417 150R -> ca. -40 mV
+	PARAM(R422.DIAL, 0.0)            // adjusted for 312 lines: size (at end stop)
+	// second threshold T: R421 22k from V- to R417 150R -> about -40 mV
 	RES(R421, RES_K(22))
 	RES(R417, RES_R(150))
 	NET_C(VM6, R421.1)
@@ -449,24 +450,24 @@ NETLIST_START(f444c)
 	NET_C(KT, D409.A)
 	NET_C(D409.K, KS)
 
-	// CI403 uA711 (Makromodell oben). Komparator 1: +IN (3) = S, -IN (2) = GND.
-	// Komparator 2: +IN (5) = T, -IN (6) = S. Ausgang (10) ODER-verknüpft,
-	// low = S zwischen T und 0 V = Kreislinie. Strobes (9, 13) offen.
-	// Für MAME als idealer Fensterkomparator WINCOMP (devices/nld_wincomp.cpp):
-	// Er interpoliert S zwischen zwei Solverschritten und setzt die Kanten
-	// genau, aber um DELAY (= 1 Schritt = 1 us) verspätet. Der Kreis steht
-	// dadurch ca. 1 us (2 % der Bildbreite) weiter rechts als in der
-	// genauen Fassung nl_f444c_genau.cpp (uA711-Makromodell, C315 analog,
-	// DYNAMIC_TS, ca. 0.7 % Echtzeit).
+	// CI403 uA711. Comparator 1: +IN (3) = S, -IN (2) = GND.
+	// Comparator 2: +IN (5) = T, -IN (6) = S. Output (10) wired-OR,
+	// low = S between T and 0 V = circle line. Strobes (9, 13) open.
+	// Here an ideal window comparator WINCOMP (devices/nld_wincomp.cpp):
+	// it interpolates S between two solver steps and places the edges
+	// exactly, but DELAY (= 1 step = 1 us) late. The circle therefore sits
+	// about 1 us (2 % of the picture width) further right than in the
+	// accurate version nl_f444c_accurate.cpp (uA711 macro model, analog
+	// C315, DYNAMIC_TS, about 0.7 % speed).
 	NET_REGISTER_DEV(WINCOMP, C403)
 	NET_C(VCC, C403.VCC)
-	NET_C(GND, C403.GND, C403.H)      // obere Schwelle: -IN Komparator 1 = GND
+	NET_C(GND, C403.GND, C403.H)      // upper threshold: -IN comparator 1 = GND
 	NET_C(KS, C403.S)
-	NET_C(KT, C403.L)                 // untere Schwelle T
+	NET_C(KT, C403.L)                 // lower threshold T
 	PARAM(C403.DELAY, 1e-6)
-	ALIAS(KREIS_Q, C403.Q)            // 6ET3 -> ET-3 A9
-	// Ausgabe-DAC: je Kanal Summenknoten mit 100 R Last. Pegel bei 3.9 V Logik:
-	//   W 1.0, Farbe 0.75, Grau aus R/G/B mit 0.299/0.587/0.114 * 0.75
+	ALIAS(CIRCLE_Q, C403.Q)           // 6ET3 -> ET-3 A9
+	// Output DAC: one summing node per channel with a 100R load. Levels at 3.9 V logic:
+	//   W 1.0, colour 0.75, grey from R/G/B with 0.299/0.587/0.114 * 0.75
 	RES(R_RL, RES_R(100))
 	NET_C(R_RL.2, GND)
 	RES(R_RW, RES_R(150))
