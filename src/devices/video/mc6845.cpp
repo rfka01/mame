@@ -1153,6 +1153,8 @@ void mc6845_device::device_start()
 	m_interlace_adjust = 1;
 
 	save_item(NAME(m_show_border_area));
+	save_item(NAME(m_line_start_time));
+	save_item(NAME(m_live_horizontal));
 	save_item(NAME(m_visarea_adjust_min_x));
 	save_item(NAME(m_visarea_adjust_max_x));
 	save_item(NAME(m_visarea_adjust_min_y));
