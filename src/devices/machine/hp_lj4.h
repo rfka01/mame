@@ -119,7 +119,7 @@ private:
 	required_device<eeprom_serial_93cxx_device> m_eeprom;
 	required_ioport m_keys;
 	required_ioport m_paper;
-	output_finder<16> m_vfd;
+	output_finder<16, 7> m_vfd;   // the dot rows of the 16 characters
 	output_finder<3> m_leds;   // 0 Form Feed, 1 On Line, 2 Ready
 	output_finder<4> m_ml_leds;   // 4ML: 0 Ready, 1 Data, 2 Paper, 3 Error
 	required_device<pdf_printer_device> m_printout;
@@ -140,7 +140,11 @@ private:
 
 	// front panel display: VFD controller with a write address and user defined characters
 	u8 m_vfd_addr;
-	u8 m_vfd_skip;
+	u8 m_vfd_def;    // defining a character: 1 the code is next, 2-6 the columns
+	u8 m_vfd_defcode;
+	u8 m_vfd_code[16];
+	u8 m_vfd_udc[0x100][5];   // user defined characters, columns, bit 7 the top row
+	bool m_vfd_udef[0x100];
 
 	std::map<offs_t, u32> m_regs;
 
@@ -251,6 +255,7 @@ private:
 	void set_irq(int source);
 	void update_irq();
 	void vfd_w(u8 data);
+	void vfd_draw(int digit);
 	u8 eng_status(u8 cmd);
 	void eng_outputs(u32 old, u32 data);
 	void page_end();

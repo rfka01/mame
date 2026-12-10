@@ -48,10 +48,12 @@ void hp_lj4_simms(device_slot_interface &device)
 	device.option_add("ram8m", HP_SIMM_RAM8M);
 	device.option_add("92286x602", HP_SIMM_92286X602);
 	device.option_add("92286x702", HP_SIMM_92286X702);
+	device.option_add("c2026a", HP_SIMM_C2026A);
 }
 
 void hp_lj4plus_simms(device_slot_interface &device)
 {
+	// the C2026A is not offered: the 4 Plus has the Latin 2 and Latin 5 typefaces built in
 	device.option_add("ram4m", HP_SIMM_RAM4M);
 	device.option_add("ram8m", HP_SIMM_RAM8M);
 	device.option_add("c3129", HP_SIMM_C3129);

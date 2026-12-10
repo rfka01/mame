@@ -2,7 +2,7 @@
 // copyright-holders:rfka01
 /***************************************************************************
 
-    HP 92286 font SIMMs for the LaserJet 4 Plus
+    HP font SIMMs for the LaserJet 4 and 4 Plus
 
 ***************************************************************************/
 
@@ -16,5 +16,6 @@
 
 DECLARE_DEVICE_TYPE(HP_SIMM_92286X602, device_hp_simm_interface)
 DECLARE_DEVICE_TYPE(HP_SIMM_92286X702, device_hp_simm_interface)
+DECLARE_DEVICE_TYPE(HP_SIMM_C2026A, device_hp_simm_interface)
 
 #endif // MAME_BUS_HP_SIMM_FONT_H
