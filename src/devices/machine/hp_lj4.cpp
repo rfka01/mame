@@ -319,14 +319,14 @@ ROM_END
 static INPUT_PORTS_START( hp_lj4 )
 	// key bits as the firmware reacts to them; Form Feed and MP Paper Size not verified
 	PORT_START("KEYS")
-	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("+ / -") PORT_CODE(KEYCODE_PLUS_PAD) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
-	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Menu / Reset") PORT_CODE(KEYCODE_M) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
-	PORT_BIT( 0x04, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Item / Continue") PORT_CODE(KEYCODE_I) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
-	PORT_BIT( 0x08, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Enter") PORT_CODE(KEYCODE_ENTER) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
-	PORT_BIT( 0x10, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("MP Paper Size") PORT_CODE(KEYCODE_P) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
-	PORT_BIT( 0x20, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Form Feed") PORT_CODE(KEYCODE_F) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
-	PORT_BIT( 0x40, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("On Line") PORT_CODE(KEYCODE_O) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
-	PORT_BIT( 0x80, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Shift") PORT_CODE(KEYCODE_LSHIFT) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("+ / -") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Menu / Reset") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x04, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Item / Continue") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x08, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Enter") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x10, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("MP Paper Size") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x20, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Form Feed") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x40, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("On Line") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x80, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Shift") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
 	PORT_BIT( 0xff00, IP_ACTIVE_HIGH, IPT_UNUSED )
 
 	// paper in the upper cassette; read at reset
@@ -341,7 +341,7 @@ INPUT_PORTS_END
 static INPUT_PORTS_START( hp_lj4ml )
 	// the one front panel button (31000008 bit 8)
 	PORT_START("KEYS")
-	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Front Panel Button") PORT_CODE(KEYCODE_ENTER) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
+	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("Front Panel Button") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4_device::key_changed), 0)
 	PORT_BIT( 0xfffe, IP_ACTIVE_HIGH, IPT_UNUSED )
 
 	// paper in the cassette; read at reset
@@ -374,6 +374,7 @@ hp_lj4_device::hp_lj4_device(const machine_config &mconfig, device_type type, co
 	m_leds(*this, "hplj4_led%u", 0U),
 	m_ml_leds(*this, "hplj4ml_led%u", 0U),
 	m_printout(*this, "printout"),
+	m_paper_screen(*this, "paper"),
 	m_busy_cb(*this),
 	m_ack_cb(*this),
 	m_perror_cb(*this),
@@ -723,7 +724,7 @@ void hp_lj4_device::eject_page()
 	m_page_dirty = false;
 }
 
-// the paper view: the sheet white, the rest of the view grey
+// the paper view: the sheet white (the screen shows only the sheet, see device_reset)
 void hp_lj4_device::view_clear()
 {
 	for (int y = 0; y < VIEW_H; y++)
@@ -1483,6 +1484,9 @@ void hp_lj4_device::device_reset()
 	m_page_w = PAPERS[m_paper->read() & 3].w;
 	m_page_h = PAPERS[m_paper->read() & 3].h;
 	view_clear();
+	// the paper view shows the sheet only (the layouts are drawn for A4, other sizes are
+	// stretched to it)
+	m_paper_screen->set_visible_area(0, m_page_w / 8 - 1, 0, m_page_h / 8 - 1);
 	m_srx_full = false;
 	m_srx_overrun = false;
 	m_stx_full = false;

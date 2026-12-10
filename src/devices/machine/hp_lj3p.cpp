@@ -116,12 +116,12 @@ static INPUT_PORTS_START( hp_lj3p )
 	// control panel: the secondary functions (Reset, Continue, Print Fonts,
 	// Test, minus) are selected by holding Alt while clicking the key
 	PORT_START("KEYS")
-	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet On Line / Reset") PORT_CODE(KEYCODE_O)
-	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Form Feed / Continue") PORT_CODE(KEYCODE_F)
-	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Menu / Print Fonts") PORT_CODE(KEYCODE_M)
-	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Enter / Test") PORT_CODE(KEYCODE_ENTER)
-	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet + / -") PORT_CODE(KEYCODE_PLUS_PAD)
-	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Alt") PORT_CODE(KEYCODE_LSHIFT)
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet On Line / Reset")
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Form Feed / Continue")
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Menu / Print Fonts")
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Enter / Test")
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet + / -")
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYPAD ) PORT_NAME("LaserJet Alt")
 	PORT_BIT( 0xc0, IP_ACTIVE_LOW, IPT_UNUSED )
 
 	PORT_START("CONFIG")

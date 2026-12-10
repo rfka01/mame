@@ -123,6 +123,7 @@ private:
 	output_finder<3> m_leds;   // 0 Form Feed, 1 On Line, 2 Ready
 	output_finder<4> m_ml_leds;   // 4ML: 0 Ready, 1 Data, 2 Paper, 3 Error
 	required_device<pdf_printer_device> m_printout;
+	required_device<screen_device> m_paper_screen;
 
 	devcb_write_line m_busy_cb;
 	devcb_write_line m_ack_cb;

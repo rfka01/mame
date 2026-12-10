@@ -332,7 +332,7 @@ ROM_END
 
 static INPUT_PORTS_START( hp_lj4l )
 	PORT_START("BUTTON")
-	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("LaserJet Front Panel Button") PORT_CODE(KEYCODE_ENTER) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4l_device::button_changed), 0)
+	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_KEYPAD ) PORT_NAME("LaserJet Front Panel Button") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_lj4l_device::button_changed), 0)
 
 	PORT_START("CONFIG")
 	PORT_CONFNAME( 0x01, 0x01, "Paper in cassette" )
