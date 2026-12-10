@@ -199,6 +199,7 @@ project "netlist"
 		MAME_DIR .. "src/lib/netlist/devices/nld_r2r_dac.cpp",
 		MAME_DIR .. "src/lib/netlist/devices/nld_tristate.cpp",
 		MAME_DIR .. "src/lib/netlist/devices/nld_schmitt.cpp",
+		MAME_DIR .. "src/lib/netlist/devices/nld_wincomp.cpp",
 		MAME_DIR .. "src/lib/netlist/devices/nld_legacy.cpp",
 		MAME_DIR .. "src/lib/netlist/devices/nld_log.cpp",
 		MAME_DIR .. "src/lib/netlist/devices/nld_roms.cpp",
