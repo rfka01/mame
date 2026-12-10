@@ -107,6 +107,8 @@ namespace netlist::devices {
 					}
 				}
 			}
+			else
+				m_q = 0;            // CLRQ low clears asynchronously (function table row 1)
 
 			m_last_CLK = m_CLK();
 
