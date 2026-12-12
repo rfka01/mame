@@ -96,6 +96,7 @@ private:
 
 	u8 m_reg[0xc00];
 	u8 m_irq_pending;
+	u8 m_irq_vector;
 	bool m_host_irq;
 
 	// host interface
@@ -143,6 +144,7 @@ private:
 	void set_irq(int bit, bool state);
 	void update_irq();
 	u8 irq_vector_r();
+	u8 active_vector() const;
 
 	TIMER_CALLBACK_MEMBER(tick);
 	TIMER_CALLBACK_MEMBER(step_tick);

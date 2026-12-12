@@ -210,6 +210,7 @@ void hp_dj540_device::device_start()
 
 	std::fill(std::begin(m_reg), std::end(m_reg), 0);
 	m_irq_pending = 0;
+	m_irq_vector = 24;
 	m_host_irq = false;
 	m_host_status = 0;
 	m_byte_waiting = false;
@@ -233,6 +234,7 @@ void hp_dj540_device::device_start()
 
 	save_item(NAME(m_reg));
 	save_item(NAME(m_irq_pending));
+	save_item(NAME(m_irq_vector));
 	save_item(NAME(m_host_irq));
 	save_item(NAME(m_data));
 	save_item(NAME(m_strobe));
@@ -265,6 +267,7 @@ void hp_dj540_device::device_reset()
 {
 	update_head_marking();
 	m_irq_pending = 0;
+	m_irq_vector = 24;
 	m_tick_timer->adjust(attotime::never);
 	m_step_timer->adjust(attotime::never);
 	m_servo_timer->adjust(attotime::never);
@@ -294,12 +297,15 @@ void hp_dj540_device::set_irq(int bit, bool state)
 
 void hp_dj540_device::update_irq()
 {
-	m_maincpu->set_input_line(IRQ_LEVEL, ((m_irq_pending & m_reg[0xbef]) || m_host_irq) ? ASSERT_LINE : CLEAR_LINE);
+	bool const active = (m_irq_pending & m_reg[0xbef]) || m_host_irq;
+	if (active)
+		m_irq_vector = active_vector();
+	m_maincpu->set_input_line(IRQ_LEVEL, active ? ASSERT_LINE : CLEAR_LINE);
 }
 
 // vectors: pending bits 1-3 give 64 + bit, the host interface 68, bit 4 (the
 // carriage servo) 69, as the firmware installs its handlers
-u8 hp_dj540_device::irq_vector_r()
+u8 hp_dj540_device::active_vector() const
 {
 	u8 const active = m_irq_pending & m_reg[0xbef];
 	for (int bit = 0; bit < 4; bit++)
@@ -311,6 +317,16 @@ u8 hp_dj540_device::irq_vector_r()
 		if (BIT(active, bit))
 			return 65 + bit;
 	return 24;      // spurious
+}
+
+// the CPU takes a request it has already seen even when the firmware masks the
+// source in the same instruction (166C0 clears the servo enable while a tick
+// is due); the vector of the request is kept, as a spurious interrupt would
+// end in the firmware's fatal error handler with both lamps blinking
+u8 hp_dj540_device::irq_vector_r()
+{
+	u8 const vector = active_vector();
+	return (vector != 24) ? vector : m_irq_vector;
 }
 
 TIMER_CALLBACK_MEMBER(hp_dj540_device::tick)
