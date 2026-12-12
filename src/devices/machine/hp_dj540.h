@@ -150,6 +150,7 @@ private:
 	TIMER_CALLBACK_MEMBER(encoder_tick);
 	TIMER_CALLBACK_MEMBER(ack_end);
 	void update_tick();
+	u16 tick_count() const;
 	void update_step_timer();
 	void update_servo_timer();
 

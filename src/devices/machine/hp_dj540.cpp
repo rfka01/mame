@@ -43,8 +43,11 @@ Main components are....
                      system tick, 2 stepper timer, 3 encoder compare,
                      4 host interface (FFFFEB & FFFFDF), 5 carriage servo
                      (pending bit 4)
-      FFFD06         system tick period, FFFE0F bit 7 runs it (100 Hz)
-      FFFD0C/0E      stepper timer reload and start value, FFFE0D bit 7
+      FFFD04/06      system tick reload value and down counter (a write to
+                     FFFD06 also sets FFFD04, 20000 counts = 10 ms), FFFE0F
+                     bit 7 runs it
+      FFFD0C/0E      stepper timer reload and start value (a write to
+                     FFFD0E also sets FFFD0C), FFFE0D bit 7
       FFFD0A         carriage servo period (400 Hz), FFFE09 bit 7
       FFFD02         carriage encoder counter (600 per inch, writable)
       FFFD00         encoder compare: interrupt 3 when the counter reaches
@@ -59,7 +62,10 @@ Main components are....
                      access door (high = closed), bit 5 paper sensor, bit 6
                      Power (low = pressed); D host lines (bit 1 BUSY)
       FFF900         host data latch; the host DMA stores bytes at FFF53C up
-                     to FFF538 while FFFFE9 bit 1 is set, FFFFEB bit 0 = idle
+                     to FFF538 while FFFFE9 bit 1 is set; FFFFEB events are
+                     active low (bit 1 DMA done; bit 3, a change of the host
+                     control lines, is not generated),
+                     FFFFDF selects those that interrupt
       FFF600-60F     nozzles to fire on a write to FFFB0B (pen ID), the
                      answer is FFFB01 bit 1
       FFF800-81F     16 rows of 16 dots; writing FFFD12 stores them turned
@@ -310,19 +316,40 @@ u8 hp_dj540_device::irq_vector_r()
 TIMER_CALLBACK_MEMBER(hp_dj540_device::tick)
 {
 	set_irq(1, true);
+	u16 const n = reg16(0xfffd04);
+	m_tick_timer->adjust(attotime::from_ticks(n ? n : 0x10000, TIMER_CLOCK));
 }
 
+// system tick: FFFD06 is the down counter (a write loads it and the reload
+// value FFFD04, a read returns the count), interrupt 1 when it runs out;
+// the firmware shortens single periods for its fine timers (2177E) and
+// reads the count to keep the 10 ms grid
 void hp_dj540_device::update_tick()
 {
-	u16 const period = reg16(0xfffd06);
-	if (BIT(m_reg[0xa0f], 7) && period)
+	if (BIT(m_reg[0xa0f], 7))
 	{
-		attotime const t = attotime::from_ticks(period, TIMER_CLOCK);
 		if (m_tick_timer->expire().is_never())
-			m_tick_timer->adjust(t, 0, t);
+		{
+			u16 const n = reg16(0xfffd06);
+			m_tick_timer->adjust(attotime::from_ticks(n ? n : 0x10000, TIMER_CLOCK));
+		}
 	}
-	else
+	else if (!m_tick_timer->expire().is_never())
+	{
+		// stopping freezes the count
+		u16 const n = tick_count();
+		m_reg[0x906] = n >> 8;
+		m_reg[0x907] = n & 0xff;
 		m_tick_timer->adjust(attotime::never);
+	}
+}
+
+u16 hp_dj540_device::tick_count() const
+{
+	if (m_tick_timer->expire().is_never())
+		return reg16(0xfffd06);
+	u64 const n = m_tick_timer->remaining().as_ticks(TIMER_CLOCK);
+	return std::min<u64>(n, 0xffff);
 }
 
 // stepper timer: interrupt 2 after FFFD0E counts, then every FFFD0C counts
@@ -716,6 +743,12 @@ u8 hp_dj540_device::reg_r(offs_t offset)
 	case 0xffffed: data = ~m_irq_pending; break;    // active low
 	case 0xffffeb: data = host_status(); break;
 	case 0xfffb01: data = (data & ~0x02) | (m_pen_sense ? 0x02 : 0x00); break;
+	case 0xfffd06: case 0xfffd07:
+		{
+			u16 const n = tick_count();
+			data = (offset & 1) ? (n & 0xff) : (n >> 8);
+		}
+		break;
 	case 0xfffd02: case 0xfffd03:
 		{
 			if (!machine().side_effects_disabled())
@@ -728,7 +761,6 @@ u8 hp_dj540_device::reg_r(offs_t offset)
 	case 0xfff900:
 		if (!machine().side_effects_disabled())
 		{
-			m_host_status &= ~0x08;
 			m_byte_waiting = false;
 			update_host();
 		}
@@ -755,9 +787,23 @@ void hp_dj540_device::reg_w(offs_t offset, u8 data)
 	case 0xfffff1: m_irq_pending &= data; update_irq(); break;
 	case 0xffffdf: update_host(); break;
 	case 0xffffe9: if (BIT(data, 1)) m_host_ready = true; dma_waiting(); update_host(); break;
+	case 0xfffd0e: case 0xfffd0f:
+		// the start value also becomes the reload value: the microstep
+		// routine at 19902 writes only FFFD0E and expects that period
+		// for every step, the ramp ISR changes FFFD0C after the start
+		m_reg[offset - 2] = data;
+		break;
 	case 0xfffe0d: update_step_timer(); break;
 	case 0xfffe09: update_servo_timer(); break;
-	case 0xfffd06: case 0xfffd07: case 0xfffe0f: update_tick(); break;
+	case 0xfffd06: case 0xfffd07:
+		m_reg[offset - 2] = data;   // the start value also becomes the reload value
+		if (!m_tick_timer->expire().is_never())
+		{
+			u16 const n = reg16(0xfffd06);
+			m_tick_timer->adjust(attotime::from_ticks(n ? n : 0x10000, TIMER_CLOCK));
+		}
+		break;
+	case 0xfffe0f: update_tick(); break;
 	case 0xfffd13: transpose(); break;
 	case 0xfffa09: glyph_op(); break;
 	case 0xfff433: if (BIT(m_reg[0x001], 1)) widen_window(); break;
@@ -774,7 +820,7 @@ void hp_dj540_device::reg_w(offs_t offset, u8 data)
 	case 0xfffe11: step(1, data & 0x0f); break;
 	case 0xfff538: case 0xfff539: case 0xfff53a: case 0xfff53b:
 	case 0xfff53c: case 0xfff53d: case 0xfff53e: case 0xfff53f:
-		m_host_status &= ~0x01;
+		m_host_status &= ~0x02;   // new pointers: the DMA is no longer done
 		if ((offset == 0x13b) || (offset == 0x13f))
 			dma_waiting();
 		update_host();
@@ -846,7 +892,7 @@ void hp_dj540_device::port_changed(int port)
 //**************************************************************************
 
 // a byte is stored by DMA at FFF53C (counting up) while FFFFE9 bit 1 is set and
-// FFF53C differs from FFF538; otherwise it waits in FFF900 (FFFFEB bit 3) until
+// FFF53C differs from FFF538; otherwise it waits in FFF900 until
 // the firmware reads it or the DMA can take it
 void hp_dj540_device::strobe_w(int state)
 {
@@ -858,12 +904,13 @@ void hp_dj540_device::strobe_w(int state)
 		{
 			m_maincpu->space(AS_PROGRAM).write_byte(cur & 0xffffff, m_data);
 			set_reg32(0xfff53c, cur + 1);
+			if (cur + 1 == end)
+				m_host_status |= 0x02;
 			m_ack_cb(0);
 			m_ack_timer->adjust(attotime::from_usec(5));
 		}
 		else
 		{
-			m_host_status |= 0x08;
 			m_byte_waiting = true;
 		}
 		update_host();
@@ -878,8 +925,9 @@ void hp_dj540_device::dma_waiting()
 	{
 		m_maincpu->space(AS_PROGRAM).write_byte(cur & 0xffffff, m_reg[0x500]);
 		set_reg32(0xfff53c, cur + 1);
+		if (cur + 1 == end)
+			m_host_status |= 0x02;
 		m_byte_waiting = false;
-		m_host_status &= ~0x08;
 		m_ack_cb(0);
 		m_ack_timer->adjust(attotime::from_usec(5));
 	}
@@ -892,13 +940,12 @@ TIMER_CALLBACK_MEMBER(hp_dj540_device::ack_end)
 
 u8 hp_dj540_device::host_status() const
 {
-	bool const dma_busy = BIT(m_reg[0xbe9], 1) && (reg32(0xfff53c) != reg32(0xfff538));
-	return (m_host_status & ~0x01) | (dma_busy ? 0x00 : 0x01);
+	return ~m_host_status;
 }
 
 void hp_dj540_device::update_host()
 {
-	m_host_irq = (host_status() & m_reg[0xbdf]) != 0;
+	m_host_irq = (m_host_status & m_reg[0xbdf]) != 0;
 	update_irq();
 	update_busy();
 }
