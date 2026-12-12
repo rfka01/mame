@@ -667,6 +667,27 @@ std::pair<std::error_condition, const floppy_image_format_t *> floppy_image_devi
 		return{ image_error::INVALIDIMAGE, nullptr };
 }
 
+bool floppy_image_device::get_image_comment(std::string_view filename, std::string &comment) const
+{
+	comment.clear();
+
+	util::core_file::ptr fd;
+	std::string revised_path;
+	if(util::zippath_fopen(filename, OPEN_FLAG_READ, fd, revised_path))
+		return false;
+
+	auto io = util::random_read_fill(std::move(fd), 0xff);
+	if(!io)
+		return false;
+
+	for(const floppy_image_format_t *format : m_fif_list)
+		if(format->get_comment(*io, comment))
+			return true;
+
+	comment.clear();
+	return false;
+}
+
 void floppy_image_device::init_floppy_load(bool write_supported)
 {
 	cache_clear();

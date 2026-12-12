@@ -84,6 +84,7 @@ public:
 
 	void set_formats(std::function<void (format_registration &fr)> formats);
 	const std::vector<const floppy_image_format_t *> &get_formats() const;
+	bool get_image_comment(std::string_view filename, std::string &comment) const;
 	const std::vector<fs_info> &get_fs() const { return m_fs; }
 	const floppy_image_format_t *get_load_format() const;
 	std::pair<std::error_condition, const floppy_image_format_t *> identify(std::string_view filename);

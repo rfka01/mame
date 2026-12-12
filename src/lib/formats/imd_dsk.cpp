@@ -16,6 +16,7 @@
 
 #include "osdcore.h" // osd_printf_*
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -422,6 +423,27 @@ int imd_format::identify(util::random_read &io, uint32_t form_factor, const std:
 		return FIFID_SIGN;
 
 	return 0;
+}
+
+bool imd_format::get_comment(util::random_read &io, std::string &comment) const
+{
+	// the header is an ASCII text terminated by 0x1a: the first line
+	// is "IMD v.vv: dd/mm/yyyy hh:mm:ss", the rest is the user comment
+	uint8_t buf[0x1000];
+	auto const [err, actual] = read_at(io, 0, buf, sizeof(buf));
+	if(err || (actual < 4) || memcmp(buf, "IMD ", 4))
+		return false;
+
+	auto const term = std::find(buf, buf + actual, 0x1a);
+	auto const eol = std::find_if(buf, term, [] (uint8_t c) { return (c == '\r') || (c == '\n'); });
+	auto start = eol;
+	if((start != term) && (*start == '\r'))
+		start++;
+	if((start != term) && (*start == '\n'))
+		start++;
+
+	comment = comment_from_cp437(start, term - start);
+	return !comment.empty();
 }
 
 bool imd_format::load(util::random_read &io, uint32_t form_factor, const std::vector<uint32_t> &variants, floppy_image &image) const

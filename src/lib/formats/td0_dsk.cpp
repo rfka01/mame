@@ -20,7 +20,9 @@
 #include "multibyte.h"
 
 #include <cstring>
+#include <memory>
 #include <tuple>
+#include <vector>
 
 
 #define BUFSZ           512     // new input buffer
@@ -822,6 +824,55 @@ int td0_format::identify(util::random_read &io, uint32_t form_factor, const std:
 		return FIFID_SIGN;
 	}
 	return 0;
+}
+
+bool td0_format::get_comment(util::random_read &io, std::string &comment) const
+{
+	uint8_t header[12];
+	auto const [err, actual] = read_at(io, 0, header, 12);
+	if(err || (actual != 12))
+		return false;
+	if(!((header[0] == 'T') && (header[1] == 'D')) && !((header[0] == 't') && (header[1] == 'd')))
+		return false;
+
+	// bit 7 of the stepping byte flags the presence of a comment block:
+	// CRC (2), data length (2), date/time (6), then the comment text
+	// with lines separated by NUL bytes
+	if(!(header[7] & 0x80))
+		return false;
+
+	std::vector<uint8_t> block(10);
+	if(header[0] == 't')
+	{
+		// "advanced compression": everything after the main header is LZHUF compressed
+		auto disk_decode = std::make_unique<td0dsk_t>(io);
+		disk_decode->init_Decode();
+		disk_decode->set_floppy_file_offset(12);
+		if(disk_decode->Decode(&block[0], 10) != 10)
+			return false;
+		uint16_t const len = get_u16le(&block[2]);
+		block.resize(10 + len);
+		if(len)
+			block.resize(10 + disk_decode->Decode(&block[10], len));
+	}
+	else
+	{
+		auto const [err2, actual2] = read_at(io, 12, &block[0], 10);
+		if(err2 || (actual2 != 10))
+			return false;
+		uint16_t const len = get_u16le(&block[2]);
+		block.resize(10 + len);
+		if(len)
+		{
+			auto const [err3, actual3] = read_at(io, 12 + 10, &block[10], len);
+			if(err3)
+				return false;
+			block.resize(10 + actual3);
+		}
+	}
+
+	comment = comment_from_cp437(&block[10], block.size() - 10);
+	return !comment.empty();
 }
 
 bool td0_format::load(util::random_read &io, uint32_t form_factor, const std::vector<uint32_t> &variants, floppy_image &image) const

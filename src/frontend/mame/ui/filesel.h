@@ -20,8 +20,12 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
+
+
+class floppy_image_device;
 
 
 namespace ui {
@@ -97,6 +101,12 @@ private:
 	std::vector<file_selector_entry>    m_entrylist;
 	std::string                         m_filename;
 	std::pair<size_t, size_t>           m_clicked_directory;
+	floppy_image_device *const          m_floppy;
+	std::unordered_map<std::string, std::string> m_comment_cache;
+	file_selector_entry const *         m_comment_entry;
+	std::string                         m_comment;
+	std::optional<text_layout>          m_comment_layout;
+	size_t                              m_comment_lines;
 
 	virtual void populate() override;
 	virtual bool handle(event const *ev) override;
@@ -109,6 +119,8 @@ private:
 	void select_item(const file_selector_entry &entry);
 	void update_search();
 	std::pair<size_t, size_t> get_directory_range(float x, float y);
+	bool update_comment();
+	void layout_comment();
 };
 
 
