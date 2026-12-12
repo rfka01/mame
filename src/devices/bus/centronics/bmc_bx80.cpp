@@ -264,7 +264,7 @@ void bmc_bx80_device::device_add_mconfig(machine_config &config)
 		m_p2 = data;
 		m_led[2] = BIT(data, 7);     // READY
 	});
-	m_maincpu->t0_in_cb().set([this] () { return 1; });
+	m_maincpu->t0_in_cb().set([] () { return 1; });
 	m_maincpu->t1_in_cb().set([this] () { return m_pts; });   // assumed: PTS also to the main CPU
 	m_maincpu->bus_in_cb().set(FUNC(bmc_bx80_device::bus_r));
 

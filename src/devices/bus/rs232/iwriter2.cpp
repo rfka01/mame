@@ -312,7 +312,7 @@ void iwriter2_device::device_add_mconfig(machine_config &config)
 	m_maincpu->pa_out_cb().set(FUNC(iwriter2_device::pa_w));
 	m_maincpu->pb_out_cb().set([this] (u8 data) { m_pb = data; });
 	m_maincpu->pc_out_cb().set(FUNC(iwriter2_device::pc_w));
-	m_maincpu->pc_in_cb().set([this] () { return u8(0xff); });
+	m_maincpu->pc_in_cb().set([] () { return u8(0xff); });
 	m_maincpu->pt_in_cb().set(FUNC(iwriter2_device::pt_r));
 	m_maincpu->txd_func().set([this] (int state) { output_rxd(state); });
 	m_maincpu->rxd_func().set([this] () { return m_rxd; });

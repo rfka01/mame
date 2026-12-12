@@ -7,85 +7,119 @@ HP LaserJet 4 Plus: paper (the page being printed, 1/8 scale) and control panel
 <mamelayout version="2">
 	<!-- one dot row of a display character (5 dots, bit 4 the left one) -->
 	<element name="vfdrow" defstate="0">
-		<disk statemask="0x10" state="0x00"><bounds x="0.10" y="0.10" width="0.80" height="0.80" /><color red="0.07" green="0.13" blue="0.11" /></disk>
+		<disk statemask="0x10" state="0x00"><bounds x="0.10" y="0.10" width="0.80" height="0.80" /><color red="0.05" green="0.07" blue="0.07" /></disk>
 		<disk statemask="0x10" state="0x10"><bounds x="0.10" y="0.10" width="0.80" height="0.80" /><color red="0.35" green="1.0" blue="0.75" /></disk>
-		<disk statemask="0x08" state="0x00"><bounds x="1.10" y="0.10" width="0.80" height="0.80" /><color red="0.07" green="0.13" blue="0.11" /></disk>
+		<disk statemask="0x08" state="0x00"><bounds x="1.10" y="0.10" width="0.80" height="0.80" /><color red="0.05" green="0.07" blue="0.07" /></disk>
 		<disk statemask="0x08" state="0x08"><bounds x="1.10" y="0.10" width="0.80" height="0.80" /><color red="0.35" green="1.0" blue="0.75" /></disk>
-		<disk statemask="0x04" state="0x00"><bounds x="2.10" y="0.10" width="0.80" height="0.80" /><color red="0.07" green="0.13" blue="0.11" /></disk>
+		<disk statemask="0x04" state="0x00"><bounds x="2.10" y="0.10" width="0.80" height="0.80" /><color red="0.05" green="0.07" blue="0.07" /></disk>
 		<disk statemask="0x04" state="0x04"><bounds x="2.10" y="0.10" width="0.80" height="0.80" /><color red="0.35" green="1.0" blue="0.75" /></disk>
-		<disk statemask="0x02" state="0x00"><bounds x="3.10" y="0.10" width="0.80" height="0.80" /><color red="0.07" green="0.13" blue="0.11" /></disk>
+		<disk statemask="0x02" state="0x00"><bounds x="3.10" y="0.10" width="0.80" height="0.80" /><color red="0.05" green="0.07" blue="0.07" /></disk>
 		<disk statemask="0x02" state="0x02"><bounds x="3.10" y="0.10" width="0.80" height="0.80" /><color red="0.35" green="1.0" blue="0.75" /></disk>
-		<disk statemask="0x01" state="0x00"><bounds x="4.10" y="0.10" width="0.80" height="0.80" /><color red="0.07" green="0.13" blue="0.11" /></disk>
+		<disk statemask="0x01" state="0x00"><bounds x="4.10" y="0.10" width="0.80" height="0.80" /><color red="0.05" green="0.07" blue="0.07" /></disk>
 		<disk statemask="0x01" state="0x01"><bounds x="4.10" y="0.10" width="0.80" height="0.80" /><color red="0.35" green="1.0" blue="0.75" /></disk>
 	</element>
 	<element name="rect"><rect><color red="1.0" green="1.0" blue="1.0" /></rect></element>
+	<!-- a key: the cap in the panel colour, black around it, darker while pressed -->
 	<element name="key" defstate="0">
-		<rect state="0"><color red="0.93" green="0.91" blue="0.83" /></rect>
-		<rect state="1"><color red="0.78" green="0.76" blue="0.68" /></rect>
+		<rect><color red="0.10" green="0.09" blue="0.08" /></rect>
+		<rect state="0"><bounds x="0.03" y="0.08" width="0.94" height="0.84" /><color red="0.88" green="0.84" blue="0.73" /></rect>
+		<rect state="1"><bounds x="0.03" y="0.08" width="0.94" height="0.84" /><color red="0.74" green="0.70" blue="0.60" /></rect>
+		<rect state="0"><bounds x="0.03" y="0.08" width="0.94" height="0.05" /><color red="0.95" green="0.93" blue="0.85" /></rect>
+		<rect state="0"><bounds x="0.03" y="0.86" width="0.94" height="0.06" /><color red="0.66" green="0.62" blue="0.52" /></rect>
+	</element>
+	<!-- the round bump on a key cap -->
+	<element name="bump">
+		<disk><bounds x="0.12" y="0.16" width="0.84" height="0.84" /><color red="0.52" green="0.49" blue="0.42" /></disk>
+		<disk><bounds x="0.04" y="0.04" width="0.84" height="0.84" /><color red="0.90" green="0.87" blue="0.78" /></disk>
+		<disk><bounds x="0.18" y="0.14" width="0.40" height="0.36" /><color red="0.98" green="0.97" blue="0.93" /></disk>
+	</element>
+	<element name="bump_purple">
+		<disk><bounds x="0.12" y="0.16" width="0.84" height="0.84" /><color red="0.25" green="0.14" blue="0.28" /></disk>
+		<disk><bounds x="0.04" y="0.04" width="0.84" height="0.84" /><color red="0.47" green="0.29" blue="0.52" /></disk>
+		<disk><bounds x="0.18" y="0.14" width="0.36" height="0.32" /><color red="0.70" green="0.55" blue="0.74" /></disk>
 	</element>
 	<element name="led_green" defstate="0">
-		<disk state="0"><color red="0.20" green="0.28" blue="0.10" /></disk>
-		<disk state="1"><color red="0.55" green="0.95" blue="0.15" /></disk>
+		<disk><color red="0.10" green="0.10" blue="0.10" /></disk>
+		<disk state="0"><bounds x="0.12" y="0.12" width="0.76" height="0.76" /><color red="0.22" green="0.25" blue="0.20" /></disk>
+		<disk state="1"><bounds x="0.12" y="0.12" width="0.76" height="0.76" /><color red="0.78" green="1.00" blue="0.12" /></disk>
 	</element>
 	<element name="led_red" defstate="0">
-		<disk state="0"><color red="0.35" green="0.15" blue="0.15" /></disk>
-		<disk state="1"><color red="1.00" green="0.30" blue="0.30" /></disk>
+		<disk><color red="0.10" green="0.10" blue="0.10" /></disk>
+		<disk state="0"><bounds x="0.12" y="0.12" width="0.76" height="0.76" /><color red="0.24" green="0.24" blue="0.27" /></disk>
+		<disk state="1"><bounds x="0.12" y="0.12" width="0.76" height="0.76" /><color red="1.00" green="0.45" blue="0.10" /></disk>
 	</element>
-	<element name="dot_purple"><disk><color red="0.62" green="0.30" blue="0.62" /></disk></element>
-	<element name="t_ready"><text string="Ready" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_online"><text string="On Line" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_ff"><text string="Form Feed" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_mp1"><text string="MP" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_mp2"><text string="Paper Size" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_enter"><text string="Enter" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_menu"><text string="Menu" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_item"><text string="Item" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_plus"><text string="+" align="1"><color red="0.15" green="0.15" blue="0.15" /></text></element>
-	<element name="t_shift"><text string="Shift" align="1"><color red="0.55" green="0.25" blue="0.55" /></text></element>
-	<element name="t_reset"><text string="Reset" align="1"><color red="0.55" green="0.25" blue="0.55" /></text></element>
-	<element name="t_cont"><text string="Continue" align="1"><color red="0.55" green="0.25" blue="0.55" /></text></element>
-	<element name="t_minus"><text string="-" align="1"><color red="0.55" green="0.25" blue="0.55" /></text></element>
+	<element name="t_ready"><text string="Ready" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_online"><text string="On Line" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_ff"><text string="Form Feed" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_mp1"><text string="MP" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_mp2"><text string="Paper Size" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_enter"><text string="Enter" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_menu"><text string="Menu" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_item"><text string="Item" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_plus"><text string="+" align="1"><color red="0.25" green="0.25" blue="0.36" /></text></element>
+	<element name="t_shift"><text string="Shift" align="1"><color red="0.50" green="0.30" blue="0.58" /></text></element>
+	<element name="t_reset"><text string="Reset" align="1"><color red="0.50" green="0.30" blue="0.58" /></text></element>
+	<element name="t_cont"><text string="Continue" align="1"><color red="0.50" green="0.30" blue="0.58" /></text></element>
+	<element name="t_minus"><text string="-" align="1"><color red="0.50" green="0.30" blue="0.58" /></text></element>
 
 	<group name="panel">
-		<element ref="rect"><bounds x="0" y="0" width="560" height="430" /><color red="0.89" green="0.87" blue="0.79" /></element>
+		<element ref="rect"><bounds x="0" y="0" width="560" height="430" /><color red="0.86" green="0.82" blue="0.70" /></element>
 
-		<!-- display: 16 characters -->
-		<element ref="rect"><bounds x="20" y="20" width="520" height="90" /><color red="0.05" green="0.06" blue="0.06" /></element>
+		<!-- display: a wide black bezel, 16 characters of 5x7 dots -->
+		<element ref="rect"><bounds x="12" y="10" width="536" height="140" /><color red="0.30" green="0.30" blue="0.28" /></element>
+		<element ref="rect"><bounds x="16" y="14" width="528" height="132" /><color red="0.03" green="0.04" blue="0.04" /></element>
 		<repeat count="16">
 			<param name="d" start="0" increment="1" />
-			<param name="x" start="40" increment="30" />
+			<param name="x" start="104" increment="21.6" />
 			<repeat count="7">
 				<param name="r" start="0" increment="1" />
-				<param name="y" start="43" increment="6.4" />
-				<element name="hplj4_vfd~d~_~r~" ref="vfdrow"><bounds x="~x~" y="~y~" width="28" height="6.4" /></element>
+				<param name="y" start="64" increment="4.6" />
+				<element name="hplj4_vfd~d~_~r~" ref="vfdrow"><bounds x="~x~" y="~y~" width="20" height="4.6" /></element>
 			</repeat>
 		</repeat>
 
-		<element name="hplj4_led2" ref="led_green"><bounds x="40" y="130" width="22" height="22" /></element>
-		<element ref="t_ready"><bounds x="40" y="156" width="100" height="22" /></element>
-		<element ref="t_online"><bounds x="26" y="206" width="120" height="22" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x40"><bounds x="20" y="232" width="120" height="50" /></element>
-		<element name="hplj4_led1" ref="led_red"><bounds x="36" y="246" width="22" height="22" /></element>
-		<element ref="t_ff"><bounds x="156" y="206" width="120" height="22" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x20"><bounds x="150" y="232" width="120" height="50" /></element>
-		<element name="hplj4_led0" ref="led_red"><bounds x="166" y="246" width="22" height="22" /></element>
-		<element ref="t_mp1"><bounds x="286" y="186" width="120" height="20" /></element>
-		<element ref="t_mp2"><bounds x="286" y="206" width="120" height="22" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x10"><bounds x="280" y="232" width="120" height="50" /></element>
-		<element ref="t_enter"><bounds x="416" y="206" width="120" height="22" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x08"><bounds x="410" y="232" width="120" height="50" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x80"><bounds x="20" y="326" width="120" height="50" /></element>
-		<element ref="dot_purple"><bounds x="36" y="340" width="22" height="22" /></element>
-		<element ref="t_shift"><bounds x="26" y="380" width="120" height="22" /></element>
-		<element ref="t_menu"><bounds x="156" y="300" width="120" height="22" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x02"><bounds x="150" y="326" width="120" height="50" /></element>
-		<element ref="t_reset"><bounds x="156" y="380" width="120" height="22" /></element>
-		<element ref="t_item"><bounds x="286" y="300" width="120" height="22" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x04"><bounds x="280" y="326" width="120" height="50" /></element>
-		<element ref="t_cont"><bounds x="286" y="380" width="120" height="22" /></element>
-		<element ref="t_plus"><bounds x="416" y="300" width="120" height="22" /></element>
-		<element ref="key" inputtag="KEYS" inputmask="0x01"><bounds x="410" y="326" width="120" height="50" /></element>
-		<element ref="t_minus"><bounds x="416" y="380" width="120" height="22" /></element>
+		<!-- dark grooves across the panel -->
+		<element ref="rect"><bounds x="0" y="160" width="560" height="3" /><color red="0.12" green="0.11" blue="0.10" /></element>
+		<element ref="rect"><bounds x="0" y="206" width="560" height="3" /><color red="0.12" green="0.11" blue="0.10" /></element>
+		<element ref="rect"><bounds x="0" y="300" width="560" height="3" /><color red="0.12" green="0.11" blue="0.10" /></element>
+		<element ref="rect"><bounds x="0" y="394" width="560" height="3" /><color red="0.12" green="0.11" blue="0.10" /></element>
+
+		<!-- Ready -->
+		<element ref="rect"><bounds x="24" y="163" width="3" height="43" /><color red="0.12" green="0.11" blue="0.10" /></element>
+		<element name="hplj4_led2" ref="led_green"><bounds x="40" y="174" width="20" height="20" /></element>
+		<element ref="t_ready"><bounds x="40" y="210" width="80" height="16" /></element>
+
+		<!-- upper keys, labels above -->
+		<element ref="t_online"><bounds x="34" y="244" width="110" height="16" /></element>
+		<element ref="t_ff"><bounds x="164" y="244" width="110" height="16" /></element>
+		<element ref="t_mp2"><bounds x="294" y="244" width="110" height="16" /></element>
+		<element ref="t_enter"><bounds x="424" y="244" width="110" height="16" /></element>
+		<element ref="t_mp1"><bounds x="294" y="230" width="60" height="13" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x40"><bounds x="20" y="262" width="130" height="36" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x20"><bounds x="150" y="262" width="130" height="36" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x10"><bounds x="280" y="262" width="130" height="36" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x08"><bounds x="410" y="262" width="130" height="36" /></element>
+		<element name="hplj4_led1" ref="led_red"><bounds x="38" y="270" width="20" height="20" /></element>
+		<element name="hplj4_led0" ref="led_red"><bounds x="168" y="270" width="20" height="20" /></element>
+		<element ref="bump"><bounds x="298" y="269" width="22" height="22" /></element>
+		<element ref="bump"><bounds x="428" y="269" width="22" height="22" /></element>
+
+		<!-- lower keys, labels above and (shifted) below -->
+		<element ref="t_menu"><bounds x="164" y="322" width="110" height="16" /></element>
+		<element ref="t_item"><bounds x="294" y="322" width="110" height="16" /></element>
+		<element ref="t_plus"><bounds x="424" y="322" width="110" height="16" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x80"><bounds x="20" y="340" width="130" height="36" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x02"><bounds x="150" y="340" width="130" height="36" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x04"><bounds x="280" y="340" width="130" height="36" /></element>
+		<element ref="key" inputtag="KEYS" inputmask="0x01"><bounds x="410" y="340" width="130" height="36" /></element>
+		<element ref="bump_purple"><bounds x="38" y="347" width="22" height="22" /></element>
+		<element ref="bump"><bounds x="168" y="347" width="22" height="22" /></element>
+		<element ref="bump"><bounds x="298" y="347" width="22" height="22" /></element>
+		<element ref="bump"><bounds x="428" y="347" width="22" height="22" /></element>
+		<element ref="t_shift"><bounds x="34" y="378" width="110" height="16" /></element>
+		<element ref="t_reset"><bounds x="164" y="378" width="110" height="16" /></element>
+		<element ref="t_cont"><bounds x="294" y="378" width="110" height="16" /></element>
+		<element ref="t_minus"><bounds x="424" y="378" width="110" height="16" /></element>
 	</group>
 
 	<view name="Paper and Control Panel">
