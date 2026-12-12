@@ -27,6 +27,7 @@
 #include "bus/midi/midiinport.h"
 #include "bus/midi/midioutport.h"
 
+#include <algorithm>
 #include <cstring>
 #include <locale>
 
@@ -43,6 +44,9 @@ namespace ui {
 
 // time (in seconds) to display errors
 #define ERROR_MESSAGE_TIME      5
+
+// maximum fraction of the screen height used for the image comment
+#define MAX_COMMENT_HEIGHT      0.3F
 
 
 /***************************************************************************
@@ -72,6 +76,9 @@ menu_file_selector::menu_file_selector(
 	, m_has_create(has_create)
 	, m_is_midi((image.device().type() == MIDIIN) || (image.device().type() == MIDIOUT))
 	, m_clicked_directory(std::string::npos, std::string::npos)
+	, m_floppy(dynamic_cast<floppy_image_device *>(&image))
+	, m_comment_entry(nullptr)
+	, m_comment_lines(0)
 {
 	set_process_flags(PROCESS_IGNOREPAUSE);
 }
@@ -97,7 +104,69 @@ void menu_file_selector::recompute_metrics(uint32_t width, uint32_t height, floa
 	m_path_layout.reset();
 	m_clicked_directory = std::make_pair(std::string::npos, std::string::npos);
 
-	set_custom_space(line_height() + 3.0F * tb_border(), 0.0F);
+	layout_comment();
+}
+
+
+//-------------------------------------------------
+//  layout_comment - lay out the comment of the
+//  selected image and reserve space for it
+//-------------------------------------------------
+
+void menu_file_selector::layout_comment()
+{
+	m_comment_layout.reset();
+	m_comment_lines = 0;
+
+	float bottom = 0.0F;
+	if (!m_comment.empty())
+	{
+		float const max_width(1.0F - (4.0F * lr_border()));
+		m_comment_layout.emplace(create_layout(max_width, text_layout::text_justify::LEFT, text_layout::word_wrapping::WORD));
+		m_comment_layout->add_text(m_comment, ui().colors().text_color());
+
+		size_t const max_lines((std::max)(int(MAX_COMMENT_HEIGHT / line_height()), 1));
+		m_comment_lines = (std::min)(m_comment_layout->lines(), max_lines);
+		bottom = (float(m_comment_lines) * line_height()) + (3.0F * tb_border());
+	}
+
+	set_custom_space(line_height() + 3.0F * tb_border(), bottom);
+}
+
+
+//-------------------------------------------------
+//  update_comment - fetch the comment of the
+//  selected image if the selection changed
+//-------------------------------------------------
+
+bool menu_file_selector::update_comment()
+{
+	file_selector_entry const *const entry(reinterpret_cast<file_selector_entry const *>(get_selection_ref()));
+	if (entry == m_comment_entry)
+		return false;
+	m_comment_entry = entry;
+
+	std::string comment;
+	if (m_floppy && entry && (SELECTOR_ENTRY_TYPE_FILE == entry->type))
+	{
+		auto const found(m_comment_cache.find(entry->fullpath));
+		if (m_comment_cache.end() != found)
+		{
+			comment = found->second;
+		}
+		else
+		{
+			m_floppy->get_image_comment(entry->fullpath, comment);
+			m_comment_cache.emplace(entry->fullpath, comment);
+		}
+	}
+
+	if (comment == m_comment)
+		return false;
+
+	m_comment = std::move(comment);
+	layout_comment();
+	return true;
 }
 
 
@@ -161,6 +230,22 @@ void menu_file_selector::custom_render(uint32_t flags, void *selectedref, float 
 
 	// draw the text within it
 	m_path_layout->emit(container(), m_path_position.first, m_path_position.second);
+
+	// show the comment stored in the selected image
+	if (m_comment_layout)
+	{
+		float const width(m_comment_layout->actual_width());
+		ui().draw_outlined_box(
+				container(),
+				((1.0F - width) * 0.5F) - lr_border(), origy2 + tb_border(),
+				((1.0F + width) * 0.5F) + lr_border(), origy2 + bottom,
+				ui().colors().background_color());
+		m_comment_layout->emit(
+				container(),
+				0, m_comment_lines,
+				(1.0F - width) * 0.5F,
+				origy2 + (2.0F * tb_border()));
+	}
 }
 
 
@@ -562,6 +647,10 @@ void menu_file_selector::populate()
 	// set the selection (if we have one)
 	if (selected_entry)
 		set_selection((void *)selected_entry);
+
+	// show the comment of the selected image
+	m_comment_entry = nullptr;
+	update_comment();
 }
 
 
@@ -571,8 +660,11 @@ void menu_file_selector::populate()
 
 bool menu_file_selector::handle(event const *ev)
 {
+	// the selection may have moved - update the image comment
+	bool const comment_changed(update_comment());
+
 	if (!ev)
-		return false;
+		return comment_changed;
 
 	if (ev->iptkey == IPT_SPECIAL)
 	{
@@ -622,7 +714,7 @@ bool menu_file_selector::handle(event const *ev)
 		return true;
 	}
 
-	return false;
+	return comment_changed;
 }
 
 

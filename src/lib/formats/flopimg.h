@@ -16,6 +16,7 @@
 #include "utilfwd.h"
 
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -81,6 +82,19 @@ public:
 	*/
 	virtual bool save(util::random_read_write &io, const std::vector<uint32_t> &variants, const floppy_image &image) const;
 
+	/*! @brief Get the comment stored in an image.
+	  Some image formats (e.g. ImageDisk, Teledisk) let the user
+	  store a free-form description together with the disk image.
+	  Implementations must check the signature themselves and
+	  return false for images that are not in their format.
+	  @param io buffer containing the image data.
+	  @param comment receives the comment as UTF-8 text, with lines
+	  separated by '\n'.
+	  @return true if the image is in this format and has a
+	  non-empty comment, false otherwise.
+	*/
+	virtual bool get_comment(util::random_read &io, std::string &comment) const;
+
 	//! @returns string containing name of format.
 	virtual const char *name() const noexcept = 0;
 	//! @returns string containing description of format.
@@ -105,6 +119,11 @@ protected:
 		MG_1      = (5 << MG_SHIFT),
 		MG_W      = (6 << MG_SHIFT)
 	};
+
+	//! Convert a comment stored in DOS code page 437 to UTF-8.  CR LF,
+	//! lone CR and NUL are treated as line breaks, other control
+	//! characters are dropped and trailing blank lines are removed.
+	static std::string comment_from_cp437(const uint8_t *data, size_t size);
 
 	// **** Reader helpers ****
 
