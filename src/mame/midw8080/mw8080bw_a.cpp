@@ -376,7 +376,7 @@ discrete_op_amp_tvca_info const invaders_missle_tvca =
 	RES_K(560),                         // R23
 	0,                                  // no r3
 	RES_K(560),                         // R26
-	RES_K(1),                           //
+	RES_K(1),                           // RN3 pull-up on 74LS17 F4E output
 	0,                                  // no r6
 	RES_K(560),                         // R60
 	0,                                  // no r8
@@ -386,7 +386,7 @@ discrete_op_amp_tvca_info const invaders_missle_tvca =
 	CAP_U(0.1),                         // C14
 	0,                                  // no c2
 	0, 0,                               // no c3, c4
-	5,                                  // v1
+	12,                                 // v1 - open collector 74LS17 pulled up to +12V by RN3
 	0,                                  // no v2
 	0,                                  // no v3
 	12,                                 // vP
@@ -399,7 +399,7 @@ discrete_op_amp_tvca_info const invaders_missle_tvca =
 };
 
 #define INVADERS_MISSILE(_board, _type)                                                     \
-		DISCRETE_INPUTX_LOGIC(INVADERS_NODE(INVADERS_MISSILE_EN, _board), 5, 0, 0)          \
+		DISCRETE_INPUTX_LOGIC(INVADERS_NODE(INVADERS_MISSILE_EN, _board), 12, 0, 0)         \
 		DISCRETE_OP_AMP_ONESHOT(INVADERS_NODE(70, _board),              /* IC B3, pin 4 */  \
 				INVADERS_NODE(INVADERS_MISSILE_EN, _board),             /* TRIG */          \
 				&_type##_missle_1sht)                                                       \
