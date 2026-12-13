@@ -108,6 +108,7 @@ private:
 	int m_init;
 	int m_select_in;
 	bool m_ack_pulse;
+	bool m_ecp_ack;
 	u8 m_host_status;
 	bool m_byte_waiting;
 	bool m_host_ready;                   // the firmware has started the host DMA once
@@ -190,6 +191,7 @@ private:
 	u8 control_lines() const;
 	void control_changed();
 	void update_status();
+	void host_byte();
 };
 
 DECLARE_DEVICE_TYPE(HP_DJ540, hp_dj540_device)

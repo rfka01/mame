@@ -62,16 +62,19 @@ Main components are....
                      access door (high = closed), bit 5 paper sensor, bit 6
                      Power (low = pressed); D host status lines (bit 0 nAck,
                      1 BUSY, 2 nFault, 3 PError, 4 Select, bit 5 = hardware
-                     handshake of the compatibility mode)
+                     handshake of the compatibility mode, bit 7 = ECP mode
+                     with BUSY as PeriphAck)
       FFF900         host data latch; the host DMA stores bytes at FFF53C up
                      to FFF538 while FFFFE9 bit 1 is set; FFFFEB events are
-                     active low (bit 1 DMA done, bit 2 byte in FFF900, bit 3
-                     FFF905 differs from FFF907), FFFFDF selects those that
-                     interrupt
+                     active low (bit 0 ECP command byte in FFF900, bit 1 DMA
+                     done, bit 2 byte in FFF900, bit 3 FFF905 differs from
+                     FFF907), FFFFDF selects those that interrupt, writing 0
+                     bits to FFFFDD acknowledges them
       FFF905         host control lines in bits 4-7 (nStrobe, nAutoFd, nInit,
                      nSelectIn); FFF907 the copy the firmware compares with.
-                     The IEEE 1284 negotiation and the nibble mode (device ID)
-                     run in the firmware on these lines
+                     The IEEE 1284 negotiation, the nibble mode (device ID)
+                     and the ECP channel addresses run in the firmware on
+                     these lines
       FFF600-60F     nozzles to fire on a write to FFFB0B (pen ID), the
                      answer is FFFB01 bit 1
       FFF800-81F     16 rows of 16 dots; writing FFFD12 stores them turned
@@ -87,8 +90,8 @@ Main components are....
     cleaning.  Resume alone prints a page that waits for a form feed.
 
     Not emulated: the REt edge smoothing of the glyph engine (dots are
-    doubled across), ECP transfers (event bit 0 of FFFFEB), the service
-    station's effect on print quality.
+    doubled across), ECP reverse transfers, the service station's effect
+    on print quality.
 
 **********************************************************************/
 
@@ -131,7 +134,8 @@ hp_dj540_device::hp_dj540_device(const machine_config &mconfig, const char *tag,
 	m_autofd(1),
 	m_init(1),
 	m_select_in(0),
-	m_ack_pulse(false)
+	m_ack_pulse(false),
+	m_ecp_ack(false)
 {
 }
 
@@ -253,6 +257,7 @@ void hp_dj540_device::device_start()
 	save_item(NAME(m_init));
 	save_item(NAME(m_select_in));
 	save_item(NAME(m_ack_pulse));
+	save_item(NAME(m_ecp_ack));
 	save_item(NAME(m_host_status));
 	save_item(NAME(m_byte_waiting));
 	save_item(NAME(m_host_ready));
@@ -290,6 +295,7 @@ void hp_dj540_device::device_reset()
 	update_irq();
 
 	m_ack_pulse = false;
+	m_ecp_ack = false;
 	update_status();
 }
 
@@ -828,6 +834,20 @@ void hp_dj540_device::reg_w(offs_t offset, u8 data)
 	case 0xffffef: update_irq(); break;
 	case 0xfffff1: m_irq_pending &= data; update_irq(); break;
 	case 0xffffdf: update_host(); break;
+	case 0xffffdd:
+		// acknowledge host events (0 bits); PeriphAck of an ECP command
+		// cycle drops now
+		if (!BIT(data, 0) && BIT(m_host_status, 0))
+		{
+			m_host_status &= ~0x01;
+			if (m_ecp_ack && m_strobe)
+			{
+				m_ecp_ack = false;
+				update_status();
+			}
+		}
+		update_host();
+		break;
 	case 0xfff907: update_host(); break;
 	case 0xffffe9: if (BIT(data, 1)) m_host_ready = true; dma_waiting(); update_host(); break;
 	case 0xfffd0e: case 0xfffd0f:
@@ -937,27 +957,58 @@ void hp_dj540_device::port_changed(int port)
 // a byte is stored by DMA at FFF53C (counting up) while FFFFE9 bit 1 is set and
 // FFF53C differs from FFF538; otherwise it waits in FFF900 until
 // the firmware reads it or the DMA can take it
+// one host byte at the falling edge of nStrobe: in compatibility mode the
+// DMA takes it (nAck pulse) or it waits in FFF900; in ECP mode a command
+// byte (HostAck = nAutoFd low) goes to FFF900 with event 0, and PeriphAck
+// stays high until the firmware has acknowledged that event
+void hp_dj540_device::host_byte()
+{
+	bool const ecp = BIT(m_reg[0x517], 7);
+	m_reg[0x500] = m_data;
+	u32 const cur = reg32(0xfff53c), end = reg32(0xfff538);
+	if (ecp && !m_autofd)
+	{
+		m_host_status |= 0x01;
+		m_ecp_ack = true;
+		update_status();
+	}
+	else if (BIT(m_reg[0xbe9], 1) && (cur != end))
+	{
+		m_maincpu->space(AS_PROGRAM).write_byte(cur & 0xffffff, m_data);
+		set_reg32(0xfff53c, cur + 1);
+		if (cur + 1 == end)
+			m_host_status |= 0x02;
+		if (ecp)
+			m_ecp_ack = true;
+		else
+		{
+			m_ack_pulse = true;
+			m_ack_timer->adjust(attotime::from_usec(5));
+		}
+		update_status();
+	}
+	else
+	{
+		m_byte_waiting = true;
+	}
+	update_host();
+}
+
 void hp_dj540_device::strobe_w(int state)
 {
 	if (m_strobe && !state)
 	{
-		m_reg[0x500] = m_data;
-		u32 const cur = reg32(0xfff53c), end = reg32(0xfff538);
-		if (BIT(m_reg[0xbe9], 1) && (cur != end))
+		host_byte();
+	}
+	if (!m_strobe && state)
+	{
+		// end of an ECP cycle: PeriphAck drops for the next byte, after a
+		// command byte only when the firmware has taken it
+		if (m_ecp_ack && !BIT(m_host_status, 0))
 		{
-			m_maincpu->space(AS_PROGRAM).write_byte(cur & 0xffffff, m_data);
-			set_reg32(0xfff53c, cur + 1);
-			if (cur + 1 == end)
-				m_host_status |= 0x02;
-			m_ack_pulse = true;
+			m_ecp_ack = false;
 			update_status();
-			m_ack_timer->adjust(attotime::from_usec(5));
 		}
-		else
-		{
-			m_byte_waiting = true;
-		}
-		update_host();
 	}
 	if (m_strobe != state)
 	{
@@ -976,9 +1027,14 @@ void hp_dj540_device::dma_waiting()
 		if (cur + 1 == end)
 			m_host_status |= 0x02;
 		m_byte_waiting = false;
-		m_ack_pulse = true;
+		if (BIT(m_reg[0x517], 7))
+			m_ecp_ack = !m_strobe;
+		else
+		{
+			m_ack_pulse = true;
+			m_ack_timer->adjust(attotime::from_usec(5));
+		}
 		update_status();
-		m_ack_timer->adjust(attotime::from_usec(5));
 	}
 }
 
@@ -993,7 +1049,7 @@ TIMER_CALLBACK_MEMBER(hp_dj540_device::ack_end)
 // writes the lines it has seen to FFF907, or their inverse to force a check)
 u8 hp_dj540_device::host_status() const
 {
-	u8 status = m_host_status & 0x02;
+	u8 status = m_host_status & 0x03;
 	if (m_byte_waiting)
 		status |= 0x04;
 	if ((control_lines() ^ m_reg[0x507]) & 0xf0)
@@ -1047,7 +1103,13 @@ void hp_dj540_device::update_status()
 		m_select_cb(1);
 		return;
 	}
-	if (BIT(d, 5))
+	if (BIT(d, 7))
+	{
+		// ECP forward: BUSY is PeriphAck, nAck (PeriphClk) stays high
+		m_busy_cb(m_ecp_ack ? 1 : 0);
+		m_ack_cb(1);
+	}
+	else if (BIT(d, 5))
 	{
 		m_busy_cb((m_byte_waiting || BIT(d, 1)) ? 1 : 0);
 		m_ack_cb(m_ack_pulse ? 0 : 1);
