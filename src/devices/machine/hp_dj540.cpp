@@ -672,7 +672,10 @@ void hp_dj540_device::widen_window()
 }
 
 // FFF800-FFF81F take 16 rows of 16 dots; writing FFFD12 stores them turned
-// through 90 degrees at FFF524 as 16 columns 8 bytes apart, and moves FFF524 on
+// through 90 degrees at FFF524 as 16 columns 8 bytes apart, and moves FFF524 on.
+// With FFF860 bit 1 set the result is ANDed into memory: the firmware (0x22BD2)
+// loads the inverted depletion pattern and repeats it over a band
+// (ESC*o#D) to take dots out
 void hp_dj540_device::transpose()
 {
 	address_space &space = m_maincpu->space(AS_PROGRAM);
@@ -683,6 +686,8 @@ void hp_dj540_device::transpose()
 		for (int r = 0; r < 16; r++)
 			if (BIT(reg16(0xfff800 + 2 * r), 15 - c))
 				w |= 0x8000 >> r;
+		if (BIT(m_reg[0x460], 1))
+			w &= space.read_word((dest + 8 * c) & 0xfffffe);
 		space.write_word((dest + 8 * c) & 0xfffffe, w);
 	}
 	set_reg32(0xfff524, dest + 0x80);
