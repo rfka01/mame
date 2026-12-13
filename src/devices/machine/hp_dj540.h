@@ -26,6 +26,8 @@ public:
 	void data_w(u8 data) { m_data = data; }
 	void strobe_w(int state);
 	void init_w(int state);
+	void autofd_w(int state);
+	void select_in_w(int state);
 	auto busy_cb() { return m_busy_cb.bind(); }
 	auto ack_cb() { return m_ack_cb.bind(); }
 	auto perror_cb() { return m_perror_cb.bind(); }
@@ -102,6 +104,10 @@ private:
 	// host interface
 	u8 m_data;
 	int m_strobe;
+	int m_autofd;
+	int m_init;
+	int m_select_in;
+	bool m_ack_pulse;
 	u8 m_host_status;
 	bool m_byte_waiting;
 	bool m_host_ready;                   // the firmware has started the host DMA once
@@ -180,6 +186,9 @@ private:
 	u8 host_status() const;
 	void update_host();
 	void update_busy();
+	u8 control_lines() const;
+	void control_changed();
+	void update_status();
 };
 
 DECLARE_DEVICE_TYPE(HP_DJ540, hp_dj540_device)

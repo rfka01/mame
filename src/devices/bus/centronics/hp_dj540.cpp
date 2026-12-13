@@ -33,6 +33,8 @@ protected:
 	// device_centronics_peripheral_interface implementation
 	virtual void input_strobe(int state) override { m_printer->strobe_w(state); }
 	virtual void input_init(int state) override { m_printer->init_w(state); }
+	virtual void input_autofd(int state) override { m_printer->autofd_w(state); }
+	virtual void input_select_in(int state) override { m_printer->select_in_w(state); }
 	virtual void input_data0(int state) override { data_bit(0, state); }
 	virtual void input_data1(int state) override { data_bit(1, state); }
 	virtual void input_data2(int state) override { data_bit(2, state); }

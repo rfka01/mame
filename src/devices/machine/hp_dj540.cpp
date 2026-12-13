@@ -60,12 +60,18 @@ Main components are....
                      C bits 0/1 Power and Resume lamps (active low, read high
                      through the lamps), bit 3 Resume (high = pressed), bit 4
                      access door (high = closed), bit 5 paper sensor, bit 6
-                     Power (low = pressed); D host lines (bit 1 BUSY)
+                     Power (low = pressed); D host status lines (bit 0 nAck,
+                     1 BUSY, 2 nFault, 3 PError, 4 Select, bit 5 = hardware
+                     handshake of the compatibility mode)
       FFF900         host data latch; the host DMA stores bytes at FFF53C up
                      to FFF538 while FFFFE9 bit 1 is set; FFFFEB events are
-                     active low (bit 1 DMA done; bit 3, a change of the host
-                     control lines, is not generated),
-                     FFFFDF selects those that interrupt
+                     active low (bit 1 DMA done, bit 2 byte in FFF900, bit 3
+                     FFF905 differs from FFF907), FFFFDF selects those that
+                     interrupt
+      FFF905         host control lines in bits 4-7 (nStrobe, nAutoFd, nInit,
+                     nSelectIn); FFF907 the copy the firmware compares with.
+                     The IEEE 1284 negotiation and the nibble mode (device ID)
+                     run in the firmware on these lines
       FFF600-60F     nozzles to fire on a write to FFFB0B (pen ID), the
                      answer is FFFB01 bit 1
       FFF800-81F     16 rows of 16 dots; writing FFFD12 stores them turned
@@ -81,7 +87,7 @@ Main components are....
     cleaning.  Resume alone prints a page that waits for a form feed.
 
     Not emulated: the REt edge smoothing of the glyph engine (dots are
-    doubled across), the other host modes (nibble, ECP, MLC), the service
+    doubled across), ECP transfers (event bit 0 of FFFFEB), the service
     station's effect on print quality.
 
 **********************************************************************/
@@ -121,7 +127,11 @@ hp_dj540_device::hp_dj540_device(const machine_config &mconfig, const char *tag,
 	m_fault_cb(*this),
 	m_select_cb(*this),
 	m_data(0),
-	m_strobe(1)
+	m_strobe(1),
+	m_autofd(1),
+	m_init(1),
+	m_select_in(0),
+	m_ack_pulse(false)
 {
 }
 
@@ -238,6 +248,10 @@ void hp_dj540_device::device_start()
 	save_item(NAME(m_host_irq));
 	save_item(NAME(m_data));
 	save_item(NAME(m_strobe));
+	save_item(NAME(m_autofd));
+	save_item(NAME(m_init));
+	save_item(NAME(m_select_in));
+	save_item(NAME(m_ack_pulse));
 	save_item(NAME(m_host_status));
 	save_item(NAME(m_byte_waiting));
 	save_item(NAME(m_host_ready));
@@ -273,12 +287,8 @@ void hp_dj540_device::device_reset()
 	m_servo_timer->adjust(attotime::never);
 	update_irq();
 
-	// status lines other than BUSY are not driven by the firmware model
-	m_select_cb(1);
-	m_fault_cb(1);
-	m_perror_cb(0);
-	m_ack_cb(1);
-	update_busy();
+	m_ack_pulse = false;
+	update_status();
 }
 
 
@@ -773,7 +783,7 @@ u8 hp_dj540_device::reg_r(offs_t offset)
 			data = (offset & 1) ? (c & 0xff) : (c >> 8);
 		}
 		break;
-	case 0xfff905: data = 0xff; break;      // host control lines (assumed idle)
+	case 0xfff905: data = control_lines(); break;
 	case 0xfff900:
 		if (!machine().side_effects_disabled())
 		{
@@ -781,7 +791,10 @@ u8 hp_dj540_device::reg_r(offs_t offset)
 			update_host();
 		}
 		break;
-	case 0xfff911: case 0xfff913: case 0xfff915: case 0xfff917:
+	case 0xfff917:      // the host status lines read back as written
+		data = m_reg[offset];
+		break;
+	case 0xfff911: case 0xfff913: case 0xfff915:
 		{
 			int const port = (offset - 0x511) >> 1;
 			u8 const dir = m_reg[0x519 + 2 * port];
@@ -802,6 +815,7 @@ void hp_dj540_device::reg_w(offs_t offset, u8 data)
 	case 0xffffef: update_irq(); break;
 	case 0xfffff1: m_irq_pending &= data; update_irq(); break;
 	case 0xffffdf: update_host(); break;
+	case 0xfff907: update_host(); break;
 	case 0xffffe9: if (BIT(data, 1)) m_host_ready = true; dma_waiting(); update_host(); break;
 	case 0xfffd0e: case 0xfffd0f:
 		// the start value also becomes the reload value: the microstep
@@ -897,7 +911,7 @@ void hp_dj540_device::port_changed(int port)
 		m_led[1] = BIT(out, 1) ? 0 : 1;     // Resume
 		break;
 	case 3:
-		update_busy();
+		update_status();
 		break;
 	}
 }
@@ -922,7 +936,8 @@ void hp_dj540_device::strobe_w(int state)
 			set_reg32(0xfff53c, cur + 1);
 			if (cur + 1 == end)
 				m_host_status |= 0x02;
-			m_ack_cb(0);
+			m_ack_pulse = true;
+			update_status();
 			m_ack_timer->adjust(attotime::from_usec(5));
 		}
 		else
@@ -931,7 +946,11 @@ void hp_dj540_device::strobe_w(int state)
 		}
 		update_host();
 	}
-	m_strobe = state;
+	if (m_strobe != state)
+	{
+		m_strobe = state;
+		control_changed();
+	}
 }
 
 void hp_dj540_device::dma_waiting()
@@ -944,24 +963,34 @@ void hp_dj540_device::dma_waiting()
 		if (cur + 1 == end)
 			m_host_status |= 0x02;
 		m_byte_waiting = false;
-		m_ack_cb(0);
+		m_ack_pulse = true;
+		update_status();
 		m_ack_timer->adjust(attotime::from_usec(5));
 	}
 }
 
 TIMER_CALLBACK_MEMBER(hp_dj540_device::ack_end)
 {
-	m_ack_cb(1);
+	m_ack_pulse = false;
+	update_status();
 }
 
+// FFFFEB events, active low: bit 1 DMA done, bit 2 byte waiting in FFF900,
+// bit 3 the control lines differ from the copy in FFF907 (the firmware
+// writes the lines it has seen to FFF907, or their inverse to force a check)
 u8 hp_dj540_device::host_status() const
 {
-	return ~m_host_status;
+	u8 status = m_host_status & 0x02;
+	if (m_byte_waiting)
+		status |= 0x04;
+	if ((control_lines() ^ m_reg[0x507]) & 0xf0)
+		status |= 0x08;
+	return ~status;
 }
 
 void hp_dj540_device::update_host()
 {
-	m_host_irq = (m_host_status & m_reg[0xbdf]) != 0;
+	m_host_irq = (u8(~host_status()) & m_reg[0xbdf]) != 0;
 	update_irq();
 	update_busy();
 }
@@ -972,9 +1001,77 @@ void hp_dj540_device::update_host()
 // interface holds BUSY during the power on reset)
 void hp_dj540_device::update_busy()
 {
-	m_busy_cb((!m_host_ready || m_byte_waiting || BIT(m_reg[0x517], 1)) ? 1 : 0);
+	update_status();
+}
+
+// FFF905 bits 4-7 = nStrobe, nAutoFd, nInit, nSelectIn as on the cable
+// (from the IEEE 1284 code at 0x179C-0x1F3C); the low nibble is not used
+u8 hp_dj540_device::control_lines() const
+{
+	return (m_strobe << 4) | (m_autofd << 5) | (m_init << 6) | (m_select_in << 7) | 0x0f;
+}
+
+void hp_dj540_device::control_changed()
+{
+	update_host();
+}
+
+// status lines from port D: bit 0 nAck, bit 1 BUSY, bit 2 nFault, bit 3
+// PError, bit 4 Select (the nibble mode code at 0x1BDA puts data bits
+// 0-3 on nFault, Select, PError and BUSY). With bit 5 set (compatibility
+// mode) the chip adds its own handshake: BUSY while no DMA can take a
+// byte and an nAck pulse for each byte (assumed from the mode settings)
+void hp_dj540_device::update_status()
+{
+	u8 const d = m_reg[0x517];
+	if (!m_host_ready)
+	{
+		// before the firmware has set up the interface (assumed idle levels)
+		m_busy_cb(1);
+		m_ack_cb(1);
+		m_fault_cb(1);
+		m_perror_cb(0);
+		m_select_cb(1);
+		return;
+	}
+	if (BIT(d, 5))
+	{
+		m_busy_cb((m_byte_waiting || BIT(d, 1)) ? 1 : 0);
+		m_ack_cb(m_ack_pulse ? 0 : 1);
+	}
+	else
+	{
+		m_busy_cb(BIT(d, 1));
+		m_ack_cb(BIT(d, 0) && !m_ack_pulse);
+	}
+	m_fault_cb(BIT(d, 2));
+	m_perror_cb(BIT(d, 3));
+	m_select_cb(BIT(d, 4));
 }
 
 void hp_dj540_device::init_w(int state)
 {
+	if (m_init != state)
+	{
+		m_init = state;
+		control_changed();
+	}
+}
+
+void hp_dj540_device::autofd_w(int state)
+{
+	if (m_autofd != state)
+	{
+		m_autofd = state;
+		control_changed();
+	}
+}
+
+void hp_dj540_device::select_in_w(int state)
+{
+	if (m_select_in != state)
+	{
+		m_select_in = state;
+		control_changed();
+	}
 }
