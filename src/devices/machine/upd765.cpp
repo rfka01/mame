@@ -1549,6 +1549,9 @@ void upd765_family_device::start_command(int cmd)
 	main_phase = PHASE_EXEC;
 	tc_done = false;
 	fifo_pos = 0;
+	// EXM (non-DMA execution) is raised when the first sector is found and
+	// then stays set until the execution phase ends
+	xfer_in_progress = false;
 	if(internal_drq) {
 		internal_drq = false;
 		check_irq();
@@ -2096,7 +2099,6 @@ void upd765_family_device::read_data_continue(floppy_info &fi)
 
 		case SECTOR_READ: {
 			LOGSTATE("SECTOR_READ\n");
-			xfer_in_progress = false;
 			if(st2 & ST2_MD) {
 				fi.st0 |= ST0_FAIL;
 				fi.sub_state = COMMAND_DONE;
@@ -2276,7 +2278,6 @@ void upd765_family_device::write_data_continue(floppy_info &fi)
 		case SECTOR_WRITTEN: {
 			LOGSTATE("SECTOR_WRITTEN\n");
 			bool done = tc_done;
-			xfer_in_progress = false;
 			if(command[4] == command[6]) {
 				if(command[0] & 0x80) {
 					command[3] = command[3] ^ 1;
@@ -2468,7 +2469,6 @@ void upd765_family_device::read_track_continue(floppy_info &fi)
 
 		case SECTOR_READ: {
 			LOGSTATE("SECTOR_READ\n");
-			xfer_in_progress = false;
 			if(st2 & ST2_MD) {
 				fi.st0 |= ST0_FAIL;
 				fi.sub_state = COMMAND_DONE;
