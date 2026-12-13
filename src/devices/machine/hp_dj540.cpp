@@ -755,8 +755,11 @@ void hp_dj540_device::paper_step(int dir)
 	m_bitmap_printer->m_ypos = std::max(sheet_row() + HEAD_ROWS, 0);
 	if (m_bitmap_printer->check_new_page())
 	{
+		// the view stays at the top of the next sheet, where the paper
+		// printer put it, until that sheet is picked
 		m_sheet = false;
 		LOG("sheet out\n");
+		return;
 	}
 	m_bitmap_printer->m_ypos = std::max(sheet_row() + HEAD_ROWS, 0);
 }
