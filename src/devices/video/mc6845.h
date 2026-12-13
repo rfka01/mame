@@ -138,6 +138,9 @@ public:
 
 	// dot clock the character clock is divided from: its edges stay on that grid
 	void set_char_grid(u32 dot_clock) { m_char_grid = dot_clock; }
+	// how far the chip's own character clock runs ahead of that grid, in half dots:
+	// a write sees the edges up to that much later as already compared
+	void set_write_lead(u32 half_dots) { m_write_lead = half_dots; }
 
 	/* simulates the LO->HI clocking of the light pen pin (pin 3) */
 	void assert_light_pen_input();
@@ -208,6 +211,9 @@ protected:
 	bool      m_interlace_fields;
 	bool      m_latch_row_end;
 	bool      m_row_end;
+	bool      m_last_line_latch = false; // last line of the frame decided at C0=0 (MC6845)
+	bool      m_last_line = false;
+	bool      m_last_line_mgmt = false;
 	uint8_t   m_raster_counter;
 	uint8_t   m_field;
 	uint8_t   m_adjust_counter;
@@ -226,6 +232,7 @@ protected:
 	void live_horizontal_w(int reg);
 	attotime m_event_time = attotime::never;
 	u32 m_char_grid = 0;
+	u32 m_write_lead = 1;
 	void handle_line_body();
 	attotime from_event(const attotime &delay) const;
 	emu_timer *m_de_off_timer;

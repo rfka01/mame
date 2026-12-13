@@ -114,11 +114,19 @@ public:
 	bitmap_rgb32 m_bitmap;
 	bool beam_mode() const;
 	int beam_position() const;
+	int beam_position_at(const attotime &t) const;
 	void beam_catch_up();
+	void beam_catch_up_to(int h);
 	void beam_scanline();
 	uint8_t beam_border() const;
 	device_execute_interface *m_cpu = nullptr;
-	void vram_wait();
+	int vram_wait();
+	void vram_flush();
+	// a CPU write the CGA carries out in its access slot, after the wait states
+	bool     m_vram_pending = false;
+	uint16_t m_vram_pending_addr = 0;
+	uint8_t  m_vram_pending_data = 0;
+	attotime m_vram_pending_time;
 	uint8_t vram_r(offs_t offset);
 	void vram_w(offs_t offset, uint8_t data);
 	void beam_char(int index, int char_hdots);

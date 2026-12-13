@@ -275,6 +275,13 @@ void mc6845_device::register_w(uint8_t data)
 	if (m_live_horizontal && (m_register_address_latch <= 0x02))
 		live_horizontal_w(m_register_address_latch);
 
+	// MC6845: a line that did not start as the last line of the frame becomes
+	// one when R4/R9 are written so that C4=R4 and C9=R9, except during HSYNC
+	// and on the first line of a frame (CRTC Compendium 12.4.1, CRTC 2)
+	if (m_last_line_latch && ((m_register_address_latch == 0x04) || (m_register_address_latch == 0x09)))
+		if (!m_last_line && m_last_line_mgmt && !m_hsync)
+			m_last_line = (m_line_counter == m_vert_char_total) && is_row_end();
+
 	/* display message if the Mode Control register is not zero */
 	if ((m_register_address_latch == 0x08) && (m_mode_control != 0))
 		if (!m_supports_transparent)
@@ -433,12 +440,22 @@ void mc6845_device::live_horizontal_w(int reg)
 	// value counts from the character being scanned on.  Once the counter has passed
 	// the new value it only meets it again after wrapping around at 256.  (The real
 	// chip has no notion of invalid settings: R1 > R0 happens on the way in Area 5150.)
-	if (!m_line_timer->enabled())
+	// A write that comes with a character clock edge comes after it: the CRTC takes the
+	// data with the falling edge of E, which on the CGA follows the end of the bus
+	// command, while the edge has already compared with the old value.  The event of that
+	// edge may still be due in the scheduler, or its time may differ from the time of the
+	// write by a rounding error, so edges up to half a dot clock later count as passed;
+	// the owner adds to that where the chip's clock edge comes before the grid
+	// (set_write_lead).
+	attotime const now = machine().time() + attotime::from_ticks(m_write_lead, (m_char_grid ? m_char_grid : clock() * 8) * 2);
+	if (!m_line_timer->enabled() || (m_line_timer->expire() <= now))
 		return;
+	auto const due = [&now] (emu_timer *timer) { return timer->enabled() && (timer->expire() <= now); };
 
 	attotime const elapsed = machine().time() - m_line_start_time;
+	attotime const passed = now - m_line_start_time;
 	auto const until = [this, &elapsed] (int chars) { return cclks_to_attotime(chars) - elapsed; };
-	auto const ahead = [this, &elapsed] (int chars) { return cclks_to_attotime(chars) > elapsed; };
+	auto const ahead = [this, &passed] (int chars) { return cclks_to_attotime(chars) > passed; };
 
 	switch (reg)
 	{
@@ -450,7 +467,7 @@ void mc6845_device::live_horizontal_w(int reg)
 		break;
 
 	case 0x01: // horizontal displayed: display enable goes off at character R1
-		if (m_de_off_timer->enabled())
+		if (m_de_off_timer->enabled() && !due(m_de_off_timer))
 		{
 			if (ahead(m_horiz_disp))
 				m_de_off_timer->adjust(until(m_horiz_disp));
@@ -460,6 +477,8 @@ void mc6845_device::live_horizontal_w(int reg)
 		break;
 
 	case 0x02: // horizontal sync position
+		if (due(m_hsync_on_timer))
+			break;
 		if (ahead(m_horiz_sync_pos))
 			m_hsync_on_timer->adjust(until(m_horiz_sync_pos));
 		else
@@ -701,7 +720,7 @@ void mc6845_device::handle_line_body()
 	if (m_latch_row_end ? m_row_end : is_row_end())
 	{
 		/* Check if we have reached the end of the vertical area */
-		if (m_line_counter == m_vert_char_total)
+		if (m_last_line_latch ? m_last_line : (m_line_counter == m_vert_char_total))
 		{
 			m_adjust_counter = 0;
 			m_adjust_active = 1;
@@ -764,6 +783,14 @@ void mc6845_device::handle_line_body()
 	}
 
 	m_row_end = is_row_end();
+
+	// MC6845: whether this is the last line of the frame is decided at C0=0;
+	// rewriting R4 later in the line does not undo it (CRTC Compendium 12.4.1)
+	if (m_last_line_latch)
+	{
+		m_last_line = (m_line_counter == m_vert_char_total) && m_row_end;
+		m_last_line_mgmt = (m_line_counter != 0) || (m_raster_counter != 0);
+	}
 
 	/* Schedule HSYNC on signal */
 	m_hsync_on_timer->adjust(from_event(cclks_to_attotime(m_horiz_sync_pos)));
@@ -1088,6 +1115,9 @@ void mc6845_device::device_start()
 	assert(clock() > 0);
 	assert(m_hpixels_per_column > 0);
 
+	// the Motorola part decides the last line of the frame at the start of the line
+	m_last_line_latch = (type() == MC6845) || (type() == MC6845_1);
+
 	/* bind delegates */
 	m_reconfigure_cb.resolve();
 	m_begin_update_cb.resolve_safe();
@@ -1127,6 +1157,8 @@ void mc6845_device::device_start()
 	m_raster_counter = 0;
 	m_field = 0;
 	m_row_end = false;
+	m_last_line = false;
+	m_last_line_mgmt = false;
 	m_adjust_active = 0;
 	m_horiz_sync_pos = 1;
 	m_vert_sync_pos = 1;
@@ -1155,6 +1187,7 @@ void mc6845_device::device_start()
 	save_item(NAME(m_show_border_area));
 	save_item(NAME(m_line_start_time));
 	save_item(NAME(m_live_horizontal));
+	save_item(NAME(m_write_lead));
 	save_item(NAME(m_visarea_adjust_min_x));
 	save_item(NAME(m_visarea_adjust_max_x));
 	save_item(NAME(m_visarea_adjust_min_y));
@@ -1191,6 +1224,8 @@ void mc6845_device::device_start()
 	save_item(NAME(m_raster_counter));
 	save_item(NAME(m_field));
 	save_item(NAME(m_row_end));
+	save_item(NAME(m_last_line));
+	save_item(NAME(m_last_line_mgmt));
 	save_item(NAME(m_adjust_counter));
 	save_item(NAME(m_vsync_width_counter));
 	save_item(NAME(m_line_enable_ff));

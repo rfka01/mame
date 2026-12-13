@@ -415,6 +415,10 @@ void isa8_cga_device::device_start()
 	save_item(NAME(m_framecnt));
 	save_item(NAME(m_mode_control));
 	save_item(NAME(m_color_select));
+	save_item(NAME(m_vram_pending));
+	save_item(NAME(m_vram_pending_addr));
+	save_item(NAME(m_vram_pending_data));
+	save_item(NAME(m_vram_pending_time));
 	//save_item(NAME(m_status)); uncomment when used
 	save_item(NAME(m_update_row_type));
 	save_item(NAME(m_vsync));
@@ -865,8 +869,15 @@ bool isa8_cga_device::beam_mode() const
 int isa8_cga_device::beam_position() const
 {
 	// dot clocks since the last HSYNC
+	return beam_position_at(m_crtc->event_time());
+}
+
+int isa8_cga_device::beam_position_at(const attotime &t) const
+{
+	if (t <= m_line_start)
+		return 0;
 	attotime const half_dot = attotime::from_ticks(1, XTAL(14'318'181).value() * 2);
-	u64 const h = (m_crtc->event_time() - m_line_start + half_dot).as_ticks(XTAL(14'318'181).value());
+	u64 const h = (t - m_line_start + half_dot).as_ticks(XTAL(14'318'181).value());
 	return int(std::min<u64>(h, 0x7fffffff));
 }
 
@@ -892,31 +903,85 @@ void isa8_cga_device::de_changed(int state)
 //  video memory access (IBM CGA)
 //-------------------------------------------------
 
-void isa8_cga_device::vram_wait()
+int isa8_cga_device::vram_wait()
 {
 	// The IBM CGA shares its memory with the display fetches and lets the CPU in at one
-	// point of each low resolution character clock (16 dot clocks, 5 1/3 CPU clocks): it
-	// holds I/O CH RDY low for 9 to 24 dot clocks depending on the phase of the access
-	// (taken in T2) to that clock, which the CPU sees as 3 to 8 wait states, 5.8 on
-	// average (measured by reenigne; table as in MartyPC).
+	// point of each low resolution character clock (16 dot clocks, 5 1/3 CPU clocks).
+	//
+	// Logic diagram sheet 3: U4 and U5 (74S174) form an eight stage Johnson counter on
+	// the 14.318 MHz clock; counting from the rising edge of -LCLK (U4 Q0) stage k rises
+	// at phase k, so Q1' (U5 Q0) rises at 6, LCLK at 8, HCLK (U5 Q2) at 0 and 8, and
+	// -RAS (U26) at 6 and 14.  -CCLK (U27) is HCLK or LCLK inverted, so the 6845 works on
+	// phase 8 (and 0 in high resolution).
+	// Sheet 4: U2A latches -CPU MEM SEL with Q1', U2B passes it on with the next rising
+	// edge of -RAS (the one at phase 6 comes about 25 ns after Q1' and is too early), so
+	// XACK rises at phase 14 and U62 releases I/O CH RDY.
+	// Mainboard (5150 sheets 1 and 2): I/O CH RDY presets U82, which U98 already holds
+	// in clear, so RDY/WAIT' falls at once and reaches AEN1 of the 8284A; with ASYNC
+	// grounded it is taken with a rising and passed on with the next falling edge of CLK,
+	// and the 8088 samples READY with the rising edge in T3 and Tw.
+	// With typical gate delays the selection has to come two dot clocks before Q1' and
+	// RDY/WAIT' one dot clock before the rising edge of CLK.  That gives 3 to 8 wait
+	// states, 5.8 on average, the same as the table measured by reenigne on a 5150 with
+	// IBM CGA (used by MartyPC), and keeps the lockstep of Area 5150 working in every
+	// phase of the CGA against the CPU clock.  Phase 0 of the counter is 3 dot clocks before
+	// the start of a character on the raster used here.
+	// A CPU write ends its -WE pulse (U28) with XACK; the raster here sees it two dot
+	// clocks later (the display fetch path is not modelled, the offset is the one that
+	// keeps Area 5150 and 8088 MPH right).  Returns the dot clocks to that point.
 	if (!m_beam || !m_cpu)
+		return 0;
+	u64 const dot = machine().time().as_ticks(XTAL(14'318'181).value()); // end of T2
+	int const t2 = int(dot & 15);           // start of T2 against the counter
+	int q = t2 + 2;                         // selection latched by Q1'
+	while ((q - 6) & 15)
+		q++;
+	int const xack = q + 8;                 // next rising edge of -RAS
+	int ready = t2 + 2;                     // rising edges of CLK from T2 on
+	while (ready < xack + 1)
+		ready += 3;
+	m_cpu->adjust_icount(-((ready - t2 - 2) / 3));
+	return xack + 2 - (t2 + 3);
+}
+
+void isa8_cga_device::vram_flush()
+{
+	// a write still waiting for its slot is done by the time of the next access
+	if (!m_vram_pending)
 		return;
-	static const uint8_t ready_low[16] = { 14, 13, 12, 11, 10, 9, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15 };
-	u64 const dot = machine().time().as_ticks(XTAL(14'318'181).value());
-	m_cpu->adjust_icount(-((ready_low[(dot + 1) & 15] + 2) / 3));
+	if (m_dot_clock)
+		beam_catch_up();
+	if (m_vram_pending)
+	{
+		m_vram[m_vram_pending_addr] = m_vram_pending_data;
+		m_vram_pending = false;
+	}
 }
 
 uint8_t isa8_cga_device::vram_r(offs_t offset)
 {
 	if (!machine().side_effects_disabled())
+	{
+		vram_flush();
 		vram_wait();
+	}
 	return m_vram[offset & 0x3fff];
 }
 
 void isa8_cga_device::vram_w(offs_t offset, uint8_t data)
 {
-	vram_wait();
-	m_vram[offset & 0x3fff] = data;
+	vram_flush();
+	int const ticks = vram_wait();
+	if (m_beam && m_dot_clock)
+	{
+		// the beam shows the old contents up to the slot
+		m_vram_pending = true;
+		m_vram_pending_addr = offset & 0x3fff;
+		m_vram_pending_data = data;
+		m_vram_pending_time = machine().time() + attotime::from_ticks(ticks, XTAL(14'318'181).value());
+	}
+	else
+		m_vram[offset & 0x3fff] = data;
 }
 
 uint8_t isa8_cga_device::beam_border() const
@@ -955,9 +1020,21 @@ void isa8_cga_device::beam_scanline()
 
 void isa8_cga_device::beam_catch_up()
 {
+	// a CPU write the CGA has carried out since the last call shows from its slot on
+	if (m_vram_pending && (m_vram_pending_time <= m_crtc->event_time()))
+	{
+		beam_catch_up_to(beam_position_at(m_vram_pending_time));
+		m_vram[m_vram_pending_addr] = m_vram_pending_data;
+		m_vram_pending = false;
+	}
+	beam_catch_up_to(beam_position());
+}
+
+void isa8_cga_device::beam_catch_up_to(int h)
+{
 	// draw everything the beam has passed since the last call with the
-	// register contents valid until now
-	int const h = std::min(beam_position(), LINE_HDOTS);
+	// register contents valid until then
+	h = std::min(h, LINE_HDOTS);
 	if (h <= m_h_done)
 		return;
 
@@ -1237,6 +1314,16 @@ void isa8_cga_device::mode_control_w(uint8_t data)
 
 	// The lowest bit of the mode register selects, among others, the input clock to the 6845.
 	m_crtc->set_unscaled_clock((m_mode_control & 1) ? CGA_HCLK : CGA_LCLK );
+	// The 6845 works on the rising edge of HCLK or LCLK (see vram_wait): phases 0 and 8
+	// of the counter in high resolution, phase 8 in low resolution.  Characters start on
+	// the raster here 3 dot clocks after phase 0, so the chip's edge comes 3 dot clocks
+	// (high resolution) or 11 dot clocks (low resolution) before the edge of the raster,
+	// plus the delay of U27 and of the falling edge of E after the command.  In high
+	// resolution Area 5150 needs 5.5 dot clocks on the IBM 5150 (3.5 breaks a quarter of
+	// the counter phases), so the delays are taken as 2.5 dot clocks there; the low
+	// resolution value is not pinned down by a test.
+	if (m_crtc)
+		m_crtc->set_write_lead((m_mode_control & 1) ? 11 : 23);
 
 	set_palette_luts();
 }

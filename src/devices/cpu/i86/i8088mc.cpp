@@ -454,11 +454,11 @@ void i8088mc_device::bus_write(uint8_t status, uint32_t addr, uint8_t data)
 // states takes them from the cycle counter (adjust_icount), which advances total_cycles();
 // a timer adjusted during the access may abort the timeslice instead, which zeroes the
 // counter but leaves total_cycles() alone.  Only the former become wait states.
-// Writes reach the device here: the PC takes the advanced write commands of the 8288,
-// which go active in T2.  An I/O read only learns its wait states here: the 8088 takes
-// the data at the end of the last T3 or Tw, so the device is read then (complete_io).
-// This matters to programs that poll the CGA status: Area 5150 lines its CRTC writes up
-// with the horizontal timing that way, to a fraction of a character.
+// An I/O cycle only learns its wait states here: peripherals take written data at the
+// rising edge of WR and the 8088 takes read data at the end of the last T3 or Tw, so
+// the device is accessed at the end of that clock (complete_io).  This decides where
+// timer latch and load commands fall between the counter's clock edges (8088 MPH checks
+// that to a timer clock) and where CRTC writes fall in the character (Area 5150).
 void i8088mc_device::bus_transfer()
 {
 	u64 const total = total_cycles();
@@ -471,11 +471,8 @@ void i8088mc_device::bus_transfer()
 		m_io_data = bus_read(m_io_type, m_io_address);
 		break;
 	case BS_IOR:
-		m_io_wait = m_io_wait_cfg;
-		break;
 	case BS_IOW:
 		m_io_wait = m_io_wait_cfg;
-		bus_write(m_io_type, m_io_address, m_io_write_data);
 		break;
 	case BS_MEMW:
 		bus_write(m_io_type, m_io_address, m_io_write_data);
@@ -519,6 +516,8 @@ uint8_t i8088mc_device::complete_io(bool write)
 	}
 	if (m_io_type == BS_IOR)
 		m_io_data = bus_read(m_io_type, m_io_address);
+	else if (m_io_type == BS_IOW)
+		bus_write(m_io_type, m_io_address, m_io_write_data);
 	m_io_read_data = write ? m_io_write_data : m_io_data;
 	m_status = BS_PASV;
 	m_last_io_type = m_io_type;
@@ -1433,6 +1432,10 @@ uint16_t i8088mc_device::do_alu_op()
 
 void i8088mc_device::cycle()
 {
+	// The clock is counted first, so devices accessed during it see the time of its end:
+	// the CLK edge at which the 8088 samples data and the 8288 ends its commands.
+	m_icount--;
+
 	uint8_t next = m_bus_state;
 	bool const write = (m_io_type == BS_MEMW) || (m_io_type == BS_IOW);
 	m_t6 = m_t5;
@@ -1555,7 +1558,6 @@ void i8088mc_device::cycle()
 	m_bus_state = next;
 	m_interrupt_pending = m_intr;
 	m_clock++;
-	m_icount--;
 }
 
 void i8088mc_device::execute_run()
