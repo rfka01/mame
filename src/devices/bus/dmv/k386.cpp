@@ -91,12 +91,13 @@ constexpr uint8_t CTRL_A20 = 0x02;
 
 ROM_START( dmv_k386 )
 	ROM_REGION16_LE(0x20000, "flash", ROMREGION_ERASEFF)
-	ROM_DEFAULT_BIOS("fw02")
-	// K386 firmware 0.2 (dmv_hardware/K386/K386FW): extension at F000:0000
-	// with the test above 1 MB, K235 core 2.5/1M at FF00:0000 whose reset
-	// vector enters the extension and whose DELAY is stretched for the 386
-	ROM_SYSTEM_BIOS(0, "fw02", "K386 firmware 0.2 (homebrew)")
-	ROMX_LOAD( "k386_fw02.bin", 0x00000, 0x20000, CRC(b41dfcc7) SHA1(9493845de9a4d822bb6da4d60f00e793b81c5feb), ROM_BIOS(0) )
+	ROM_DEFAULT_BIOS("fw03")
+	// K386 firmware 0.3 (dmv_hardware/K386/K386FW): extension at F000:0000
+	// with the test above 1 MB and the monitor header, K235 core 2.5/1M at
+	// FF00:0000 whose reset vector enters the extension and whose DELAY is
+	// stretched for the 386
+	ROM_SYSTEM_BIOS(0, "fw03", "K386 firmware 0.3 (homebrew)")
+	ROMX_LOAD( "k386_fw03.bin", 0x00000, 0x20000, CRC(d7dc0ce3) SHA1(45abfaf34f9591078065d9de5da3a9d8c8a3e368), ROM_BIOS(0) )
 	// bring-up: the K235+ firmware alone in the top 4 KB of the flash; the
 	// reset vector FFFFF0 and FF000-FFFFF in the real mode window both hit it
 	ROM_SYSTEM_BIOS(1, "fw25_1m", "K235+ firmware 2.5/1M (homebrew, bring-up)")
