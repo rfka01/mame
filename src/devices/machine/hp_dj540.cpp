@@ -241,6 +241,7 @@ void hp_dj540_device::device_start()
 	m_out_steps = 0;
 	m_paper_step_time = attotime::zero;
 	m_widen_last = 0;
+	m_glyph_carry = 0;
 
 	save_item(NAME(m_reg));
 	save_item(NAME(m_irq_pending));
@@ -271,6 +272,7 @@ void hp_dj540_device::device_start()
 	save_item(NAME(m_out_steps));
 	save_item(NAME(m_paper_step_time));
 	save_item(NAME(m_widen_last));
+	save_item(NAME(m_glyph_carry));
 
 	// the carriage is followed in steps of 0.1 ms so that the compare
 	// interrupts and the columns of a pass come at the right encoder counts
@@ -577,8 +579,9 @@ void hp_dj540_device::plot(int x, int row, int ink)
 // FFF520 and the number of words FFFA0A:
 //  010E: FFF40C-FFF433 hold 20 words, two rows of context, 16 rows, two rows of
 //        context; the output turns them through 90 degrees with every dot
-//        doubled across (16 rows give a word, 16 dots 32 words); the first
-//        block of a glyph (FFFA0C set) starts two words in
+//        doubled across (16 rows give a word, 16 dots 32 words), two words
+//        behind: a block begins with the last dot of the one before, the
+//        first block of a glyph (FFFA0C set) skips those two words
 //  014E: the 32 words of FFF440-FFF47F (see widen_window) go to memory
 //  000E: FFF410-FFF42F, 16 words, turned through 90 degrees into 16 words
 void hp_dj540_device::glyph_op()
@@ -597,6 +600,17 @@ void hp_dj540_device::glyph_op()
 	}
 	else if (op == 0x010e)
 	{
+		// the output runs two columns behind: the first two words are the last
+		// dot of the previous block, which the first block of a glyph skips
+		u16 col[32];
+		for (int c = 0; c < 32; c++)
+		{
+			u16 w = 0;
+			for (int r = 0; r < 16; r++)
+				if (BIT(win(r + 2), 15 - c / 2))
+					w |= 0x8000 >> r;
+			col[c] = w;
+		}
 		int start = 0;
 		if (reg16(0xfffa0c))
 		{
@@ -605,15 +619,11 @@ void hp_dj540_device::glyph_op()
 		}
 		for (int i = start; (i < 32) && (i - start < rows); i++)
 		{
-			int const dot = i / 2 - 1;
-			u16 w = 0;
-			if ((dot >= 0) && (dot < 16))
-				for (int r = 0; r < 16; r++)
-					if (BIT(win(r + 2), 15 - dot))
-						w |= 0x8000 >> r;
+			u16 const w = (i < 2) ? u16(m_glyph_carry >> (i ? 0 : 16)) : col[i - 2];
 			space.write_word(dest & 0xfffffe, w);
 			dest += pitch;
 		}
+		m_glyph_carry = (u32(col[30]) << 16) | col[31];
 	}
 	else
 	{

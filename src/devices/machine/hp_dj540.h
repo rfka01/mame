@@ -137,6 +137,7 @@ private:
 
 	// glyph engine
 	u32 m_widen_last;
+	u32 m_glyph_carry;                    // last dot of the previous glyph block
 
 	void mem_map(address_map &map) ATTR_COLD;
 	void cpu_space_map(address_map &map) ATTR_COLD;
