@@ -76,6 +76,7 @@ protected:
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
 	TIMER_CALLBACK_MEMBER(update_timer);
+	TIMER_CALLBACK_MEMBER(rx_timer);
 
 	void mouse_enqueue(uint8_t value);
 
@@ -140,6 +141,8 @@ private:
 	uint8_t             m_mouse_btn;
 
 	emu_timer *         m_update_timer;
+	emu_timer *         m_rx_timer;
+	bool                m_rx_hold;
 };
 
 // device type definition

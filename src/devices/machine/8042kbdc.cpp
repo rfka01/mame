@@ -69,6 +69,8 @@ void kbdc8042_device::device_start()
 	m_offset1 = 0;
 
 	m_update_timer = timer_alloc(FUNC(kbdc8042_device::update_timer), this);
+	m_rx_timer = timer_alloc(FUNC(kbdc8042_device::rx_timer), this);
+	m_rx_hold = false;
 }
 
 /*-------------------------------------------------
@@ -95,6 +97,8 @@ void kbdc8042_device::device_reset()
 	m_mouse_btn = 0;
 
 	m_update_timer->adjust(attotime::never);
+	m_rx_timer->adjust(attotime::never);
+	m_rx_hold = false;
 }
 
 uint8_t kbdc8042_device::input_port()
@@ -148,7 +152,7 @@ void kbdc8042_device::at_8042_receive(uint8_t data, bool mouse)
 
 void kbdc8042_device::at_8042_check_keyboard()
 {
-	if (!m_keyboard.received && !m_mouse.received && m_keyboard_dev.found())
+	if (!m_rx_hold && !m_keyboard.received && !m_mouse.received && m_keyboard_dev.found())
 	{
 		int data = m_keyboard_dev->read();
 		if (data)
@@ -158,7 +162,7 @@ void kbdc8042_device::at_8042_check_keyboard()
 
 void kbdc8042_device::at_8042_check_mouse()
 {
-	if ((m_keybtype == KBDC8042_PS2) && PS2_MOUSE_ON && !m_keyboard.received && !m_mouse.received)
+	if (!m_rx_hold && (m_keybtype == KBDC8042_PS2) && PS2_MOUSE_ON && !m_keyboard.received && !m_mouse.received)
 	{
 		if (m_mouse.reporting && (m_mouse.to_transmit == 0))
 		{
@@ -214,7 +218,16 @@ void kbdc8042_device::at_8042_clear_keyboard_received()
 	m_input_buffer_full_mouse_cb(0);
 	m_keyboard.received = 0;
 	m_mouse.received = 0;
-	m_data = 0;
+	// the output buffer keeps its byte: several handlers on the keyboard
+	// interrupt read port 60h in turn (KEYB, ScanDisk, Windows setup)
+}
+
+TIMER_CALLBACK_MEMBER(kbdc8042_device::rx_timer)
+{
+	m_rx_hold = false;
+	at_8042_check_keyboard();
+	if (m_mouse.on)
+		at_8042_check_mouse();
 }
 
 TIMER_CALLBACK_MEMBER(kbdc8042_device::update_timer)
@@ -263,10 +276,14 @@ uint8_t kbdc8042_device::data_r(offs_t offset)
 	switch (offset) {
 	case 0:
 		data = m_data;
-		at_8042_clear_keyboard_received();
-		at_8042_check_keyboard();
-		if (m_mouse.on)
-			at_8042_check_mouse();
+		if (!machine().side_effects_disabled() && (m_keyboard.received || m_mouse.received))
+		{
+			// the next byte comes after a serial transfer of about 1 ms, not
+			// at once, so a second read of the same interrupt sees this byte
+			at_8042_clear_keyboard_received();
+			m_rx_hold = true;
+			m_rx_timer->adjust(attotime::from_msec(1));
+		}
 		break;
 
 	case 1:
