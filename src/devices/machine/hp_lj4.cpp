@@ -235,7 +235,6 @@ Additional notes
 #include "hp_lj4.h"
 
 #include "hplj4.lh"
-#include "hplj4plus.lh"
 #include "hplj4ml.lh"
 
 #define LOG_REGS    (1U << 1)
@@ -2268,7 +2267,7 @@ void hp_lj4plus_device::device_add_mconfig(machine_config &config)
 	I80960KB(config, m_maincpu, 49'867'000 / 2);
 	m_maincpu->set_addrmap(AS_PROGRAM, &hp_lj4plus_device::mem_map);
 	common_config(config);
-	m_layout.set(layout_hplj4plus);
+	m_layout.set(layout_hplj4);   // same panel as the LaserJet 4
 	config.set_default_layout(m_layout.layout());
 
 	// four 72 pin SIMM sockets
