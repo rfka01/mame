@@ -22,19 +22,29 @@ public:
 
 	virtual uint8_t mem_r(offs_t offset) override;
 	virtual void mem_w(offs_t offset, uint8_t data) override;
+	virtual uint8_t mem_linear_r(offs_t offset) override;
+	virtual void mem_linear_w(offs_t offset, uint8_t data) override;
+
+	// memory fitted on the board (2, 4 or 8 MiB); the buffer is always vram_size
+	void set_installed_vram(u32 size) { m_installed_vram = size; }
+	u32 installed_vram() const { return m_installed_vram; }
 
 	// TODO: polarity select
 	bool vsync_status() { return vga_vblank(); }
 	u32 vcount_r() { return screen().vpos() & 0xfff; }
 
+	// drawing engine side, same window as the host sees
 	u8 read_memory(u32 address)
 	{
-		return vga.memory[address % vga.svga_intf.vram_size];
+		address %= vga.svga_intf.vram_size;
+		return (address < m_installed_vram) ? vga.memory[address] : 0xff;
 	}
 
 	void write_memory(u32 address, u8 data)
 	{
-		vga.memory[address % vga.svga_intf.vram_size] = data;
+		address %= vga.svga_intf.vram_size;
+		if (address < m_installed_vram)
+			vga.memory[address] = data;
 	}
 
 	virtual uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect) override;
@@ -77,6 +87,7 @@ private:
 	u8 m_crtcext_horz_half_count = 0;
 	bool m_mgamode = false;
 	bool m_interlace_mode = false;
+	u32 m_installed_vram = 8 * 1024 * 1024;
 
 	// RAMDAC
 	u8 ramdac_ext_indexed_r();

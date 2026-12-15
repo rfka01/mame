@@ -28,6 +28,7 @@ protected:
 	virtual space_config_vector memory_space_config() const override;
 
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
 	virtual void map_extra(uint64_t memory_window_start, uint64_t memory_window_end, uint64_t memory_offset, address_space *memory_space,
 						   uint64_t io_window_start, uint64_t io_window_end, uint64_t io_offset, address_space *io_space) override;
@@ -43,7 +44,12 @@ protected:
 
 	required_device<matrox_vga_device> m_vga;
 	required_memory_region m_bios;
+	required_ioport m_config;
 private:
+	u32 option_r();
+	void option_w(offs_t offset, u32 data, u32 mem_mask = ~0);
+	u32 m_option = 0;
+
 	u8 vram_r(offs_t offset);
 	void vram_w(offs_t offset, uint8_t data);
 
