@@ -1340,10 +1340,13 @@ Core Search Path Options
 **-fontpath** *<path>*
 
     Specifies one or more paths within which to find BDF (Adobe Glyph Bitmap
-    Distribution Format) font files.  Multiple paths can be specified by
-    separating them with semicolons.
+    Distribution Format) font files, and TrueType/OpenType font files used by
+    layout files (see :ref:`layfile-parts-fonts`).  Multiple paths can be
+    specified by separating them with semicolons.
 
-    The default is ``.`` (that is, search in the current working directory).
+    The default is ``.;fonts`` (that is, search in the current working directory
+    and in the ``fonts`` folder, which holds the free fonts used by internal
+    layouts).
 
     Example:
         .. code-block:: bash
@@ -2695,6 +2698,10 @@ Core Artwork Options
     character spacing (e.g. **Tahoma**, which is the default on Windows).  Using
     a font with wider character spacing or a fixed pitch font (e.g. a Courier
     family font) may result in text positioning issues.
+
+    Text components that name their own font with a ``font`` attribute are not
+    affected; the artwork font is only their fallback (see
+    :ref:`layfile-parts-fonts`).
 
     Example:
         .. code-block:: bash

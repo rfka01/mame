@@ -3381,6 +3381,7 @@ render_manager::render_manager(running_machine &machine, ui_event_sink &event_si
 	// create one container per screen
 	for (device_video_output_interface &screen : video_output_interface_enumerator(machine.root_device()))
 		screen.set_container(m_screen_container_list.emplace_back(*this, &screen));
+
 }
 
 
@@ -3601,6 +3602,11 @@ void render_manager::invalidate_all(void *refptr)
 
 void render_manager::resolve_tags()
 {
+	// layout fonts may come from the OSD font provider, so close them before
+	// the OSD shuts down: exit notifiers run in reverse order, and this one is
+	// added after the OSD's own
+	machine().add_notifier(MACHINE_NOTIFY_EXIT, machine_notify_delegate(&render_manager::layout_fonts_close, this));
+
 	for (render_target &target : m_targetlist)
 		target.resolve_tags();
 }
