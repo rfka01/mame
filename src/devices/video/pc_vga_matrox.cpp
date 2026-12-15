@@ -46,6 +46,8 @@ void matrox_vga_device::device_start()
 
 	save_item(NAME(m_pll_par));
 	save_pointer(NAME(m_pll_data), 12);
+
+	save_item(NAME(m_installed_vram));
 }
 
 void matrox_vga_device::device_reset()
@@ -632,7 +634,7 @@ void matrox_vga_device::palette_update()
 uint8_t matrox_vga_device::mem_r(offs_t offset)
 {
 	if (m_mgamode)
-		return svga_device::mem_linear_r(offset + (svga.bank_w * 0x10000));
+		return mem_linear_r(offset + (svga.bank_w * 0x10000));
 	return svga_device::mem_r(offset);
 }
 
@@ -640,10 +642,29 @@ void matrox_vga_device::mem_w(offs_t offset, uint8_t data)
 {
 	if (m_mgamode)
 	{
-		svga_device::mem_linear_w(offset + (svga.bank_w * 0x10000), data);
+		mem_linear_w(offset + (svga.bank_w * 0x10000), data);
 		return;
 	}
 	svga_device::mem_w(offset, data);
+}
+
+// Above the fitted memory nothing answers: the BIOS sizes the memory by
+// writing A5h at the last word of the page at 2 MiB and 5Ah at 4 MiB (CRTCEXT4
+// in MGA mode) and only counts a page that reads back, without an alias test,
+// so the missing memory must neither store nor mirror.
+// TODO: real open bus value unknown, assume FFh
+uint8_t matrox_vga_device::mem_linear_r(offs_t offset)
+{
+	if (offset >= m_installed_vram)
+		return 0xff;
+	return svga_device::mem_linear_r(offset);
+}
+
+void matrox_vga_device::mem_linear_w(offs_t offset, uint8_t data)
+{
+	if (offset >= m_installed_vram)
+		return;
+	svga_device::mem_linear_w(offset, data);
 }
 
 void matrox_vga_device::recompute_params()

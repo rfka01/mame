@@ -25,6 +25,7 @@ mga2064w_device::mga2064w_device(const machine_config &mconfig, const char *tag,
 	, device_memory_interface(mconfig, *this)
 	, m_vga(*this, "vga")
 	, m_bios(*this, "bios")
+	, m_config(*this, "CONFIG")
 {
 	set_ids(0x102b0519, 0x01, 0x030000, 0x00000000);
 	m_mgabase1_real_space_config = address_space_config("mgabase1_regs", ENDIANNESS_LITTLE, 32, 14, 0, address_map_constructor(FUNC(mga2064w_device::mgabase1_map), this));
@@ -50,6 +51,20 @@ const tiny_rom_entry *mga2064w_device::device_rom_region() const
 	return ROM_NAME(mga2064w);
 }
 
+static INPUT_PORTS_START( mga2064w )
+	PORT_START("CONFIG")
+	// 2 or 4 MiB on the board; 8 MiB is a 4 MiB board with an MGA-MEM module on top
+	PORT_CONFNAME( 0x03, 0x01, "Video RAM" )
+	PORT_CONFSETTING(    0x00, "2 MB" )
+	PORT_CONFSETTING(    0x01, "4 MB" )
+	PORT_CONFSETTING(    0x02, "8 MB (with MGA-MEM)" )
+INPUT_PORTS_END
+
+ioport_constructor mga2064w_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME( mga2064w );
+}
+
 void mga2064w_device::device_add_mconfig(machine_config &config)
 {
 	screen_device &screen(SCREEN(config, "screen"));
@@ -64,6 +79,9 @@ void mga2064w_device::device_add_mconfig(machine_config &config)
 void mga2064w_device::device_start()
 {
 	pci_card_device::device_start();
+
+	save_item(NAME(m_option));
+	save_item(NAME(m_mgabase1_real_index));
 	// NOTE: following is swapped on G400
 	add_map(    16*1024, M_MEM, FUNC(mga2064w_device::mgabase1_map));
 	add_map(8*1024*1024, M_MEM, FUNC(mga2064w_device::mgabase2_map));
@@ -80,6 +98,15 @@ void mga2064w_device::device_reset()
 	intr_pin = 1;
 	m_mgabase1_real_index = 0;
 	m_dwgreg.state = DRAW_IDLE;
+
+	// read at reset, as the memory sizing of the BIOS only runs at boot
+	static const u32 vram_sizes[] = { 2, 4, 8, 8 };
+	m_vga->set_installed_vram(vram_sizes[m_config->read() & 3] * 1024 * 1024);
+
+	// TODO: the reset values come from straps (VGA boot, BIOS enable);
+	// assumed: VGA I/O and BIOS on as on a card that boots as VGA
+	m_option = 0x40000100;
+	remap_cb();
 }
 
 device_memory_interface::space_config_vector mga2064w_device::memory_space_config() const
@@ -92,7 +119,7 @@ device_memory_interface::space_config_vector mga2064w_device::memory_space_confi
 void mga2064w_device::config_map(address_map &map)
 {
 	pci_card_device::config_map(map);
-//  map(0x40, 0x43) OPTION
+	map(0x40, 0x43).rw(FUNC(mga2064w_device::option_r), FUNC(mga2064w_device::option_w));
 	map(0x44, 0x47).rw(FUNC(mga2064w_device::mga_index_r), FUNC(mga2064w_device::mga_index_w));
 	map(0x48, 0x4b).rw(FUNC(mga2064w_device::mga_data_r), FUNC(mga2064w_device::mga_data_w));
 }
@@ -686,8 +713,35 @@ void mga2064w_device::map_extra(uint64_t memory_window_start, uint64_t memory_wi
 	if (BIT(command, 1))
 		memory_space->install_readwrite_handler(0xa0000, 0xbffff, read8sm_delegate(*this, FUNC(mga2064w_device::vram_r)), write8sm_delegate(*this, FUNC(mga2064w_device::vram_w)));
 
-	if (BIT(command, 0))
+	if (BIT(command, 0) && BIT(m_option, 8))
 		io_space->install_device(0x0000, 0xffff, *this, &mga2064w_device::legacy_io_map);
+}
+
+/*
+ * OPTION (PCI config 40h), as far as the BIOS and the Linux matroxfb driver use it
+ *
+ * x--- ---- ---- ---- ---- ---- ---- ---- powerpc (big endian host, kept by matroxfb)
+ * -x-- ---- ---- ---- ---- ---- ---- ---- biosen ROM enable
+ * --x- ---- ---- ---- ---- ---- ---- ---- noretry (BIOS sets it in some cases, matroxfb with nopciretry)
+ * ---- ---- --x- ---- ---- ---- ---- ---- set by BIOS and matroxfb (meaning unknown)
+ * ---- ---- ---- xxxx ---- ---- ---- ---- rfhcnt memory refresh counter (BIOS 0Ch)
+ * ---- ---- ---- ---- ---x ---- ---- ---- interleave (64-bit memory, 4 and 8 MiB)
+ * ---- ---- ---- ---- ---- ---x ---- ---- vgaioen VGA I/O enable
+ *
+ * TODO: biosen does not switch the expansion ROM off yet, read-only bits unknown
+ */
+u32 mga2064w_device::option_r()
+{
+	return m_option;
+}
+
+void mga2064w_device::option_w(offs_t offset, u32 data, u32 mem_mask)
+{
+	u32 const old = m_option;
+	COMBINE_DATA(&m_option);
+	LOG("OPTION %08x & %08x -> %08x\n", data, mem_mask, m_option);
+	if (BIT(old ^ m_option, 8))
+		remap_cb();
 }
 
 /*
