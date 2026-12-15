@@ -52,6 +52,7 @@ private:
 	// carriage: DC motor and encoder, 600 counts per inch
 	static constexpr double CR_VMAX = 20000.0;      // counts per second at full PWM (placeholder)
 	static constexpr double CR_TAU = 0.02;          // motor time constant in seconds (placeholder)
+	static constexpr double CR_VSTOP = 5.0;         // below this (counts per second) and without drive the carriage stands
 	static constexpr double CR_TRAVEL = 7650.0;     // counts between the end stops (from the firmware)
 	static constexpr double CR_PARK = 7000.0;       // carriage position at power on
 	static constexpr double PICK_CARRIAGE = 7000.0; // the carriage at the right end engages the pick
@@ -170,7 +171,9 @@ private:
 	void fire();
 	void step(int motor, u8 coils);
 
+	double carriage_drive() const;
 	void update_carriage();
+	void update_encoder_timer();
 	void encoder_count(u16 count);
 	void print_column(u16 count);
 	void plot(int x, int row, int ink);

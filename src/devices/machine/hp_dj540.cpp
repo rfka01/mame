@@ -100,6 +100,8 @@ Main components are....
 
 #include "hpdj540.lh"
 
+#include <cmath>
+
 //#define VERBOSE 1
 #include "logmacro.h"
 
@@ -279,9 +281,9 @@ void hp_dj540_device::device_start()
 	save_item(NAME(m_widen_last));
 	save_item(NAME(m_glyph_carry));
 
-	// the carriage is followed in steps of 0.1 ms so that the compare
-	// interrupts and the columns of a pass come at the right encoder counts
-	m_encoder_timer->adjust(attotime::from_usec(100), 0, attotime::from_usec(100));
+	// the carriage is followed in steps of 0.1 ms while it moves (see
+	// update_encoder_timer); it stands at power on
+	m_encoder_timer->adjust(attotime::never);
 }
 
 void hp_dj540_device::device_reset()
@@ -297,6 +299,9 @@ void hp_dj540_device::device_reset()
 	m_ack_pulse = false;
 	m_ecp_ack = false;
 	update_status();
+
+	// put the head in the paper view; the encoder steps start with the motor
+	update_carriage();
 }
 
 
@@ -444,16 +449,23 @@ TIMER_CALLBACK_MEMBER(hp_dj540_device::encoder_tick)
 // the carriage motor is modelled as a speed that follows the PWM duty (high
 // nibble * 13 + low nibble out of 208) and direction; the firmware homes by
 // driving into the end stops and stops on the position error
+double hp_dj540_device::carriage_drive() const
+{
+	if (!BIT(m_reg[0xa09], 7))
+		return 0.0;
+	u8 const pwm = m_reg[0xa03];
+	double const duty = ((pwm >> 4) * 13 + (pwm & 0x0f)) / 208.0;
+	return (m_reg[0xa07] == 1) ? duty : (m_reg[0xa07] == 2) ? -duty : 0.0;
+}
+
 void hp_dj540_device::update_carriage()
 {
 	attotime const now = machine().time();
 	double dt = (now - m_cr_time).as_double();
 	m_cr_time = now;
-	u8 const pwm = m_reg[0xa03];
-	double duty = ((pwm >> 4) * 13 + (pwm & 0x0f)) / 208.0;
-	if (!BIT(m_reg[0xa09], 7))
-		duty = 0.0;
-	double const drive = (m_reg[0xa07] == 1) ? duty : (m_reg[0xa07] == 2) ? -duty : 0.0;
+	double const drive = carriage_drive();
+	if ((drive == 0.0) && (m_cr_vel == 0.0))
+		dt = 0.0;   // standing: nothing to integrate over the idle time
 	while (dt > 0.0)
 	{
 		double const h = std::min(dt, 0.0002);
@@ -479,6 +491,28 @@ void hp_dj540_device::update_carriage()
 	}
 	// the head in the paper view (columns as in plot)
 	m_bitmap_printer->follow_head(s32(m_cr_pos) - m_cr_offset - PAPER_LEFT + SHEET_LEFT, 4);
+	update_encoder_timer();
+}
+
+// as on the real printer the encoder only gives counts while the carriage
+// moves: the 0.1 ms steps that bring the compare interrupts and the columns of
+// a pass at the right counts run only while the motor drives or the carriage
+// still runs out; a standing carriage is brought up to date when the firmware
+// reads the counter or changes the motor
+void hp_dj540_device::update_encoder_timer()
+{
+	bool const moving = (carriage_drive() != 0.0) || (std::abs(m_cr_vel) >= CR_VSTOP);
+	if (moving)
+	{
+		if (m_encoder_timer->expire().is_never())
+			m_encoder_timer->adjust(attotime::from_usec(100), 0, attotime::from_usec(100));
+	}
+	else
+	{
+		m_cr_vel = 0.0;
+		if (!m_encoder_timer->expire().is_never())
+			m_encoder_timer->adjust(attotime::never);
+	}
 }
 
 // the cartridge on the head in the paper view: black, or the three inks of the colour one
@@ -831,9 +865,12 @@ u8 hp_dj540_device::reg_r(offs_t offset)
 
 void hp_dj540_device::reg_w(offs_t offset, u8 data)
 {
-	if ((offset == 0xa03) || (offset == 0xa07) || (offset == 0xa09))
+	bool const motor = (offset == 0xa03) || (offset == 0xa07) || (offset == 0xa09);
+	if (motor)
 		update_carriage();
 	m_reg[offset] = data;
+	if (motor)
+		update_encoder_timer();
 	switch (offset + 0xfff400)
 	{
 	case 0xffffef: update_irq(); break;
