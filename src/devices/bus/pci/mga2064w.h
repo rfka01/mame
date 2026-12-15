@@ -93,12 +93,23 @@ private:
 		u32 ydstorg = 0;
 		u32 bcol = 0;
 		u32 fcol = 0;
+		u32 sgn = 0;
 		u8 sellin = 0;
 		drawing_state_t state;
 		s32 current_x, current_y;
 	} m_dwgreg;
 
+	void dwgreg_go_w(offs_t offset, u32 data, u32 mem_mask = ~0);
 	void draw_trigger();
+
+	// pixel level helpers of the drawing engine (addresses in pixels)
+	int pixel_bytes() const;
+	u32 read_pixel(u32 address);
+	void write_pixel(u32 address, u32 source, bool use_bop);
+	void plot(s32 x, s32 y, u32 source, bool use_bop = true);
+	void draw_rect();
+	void draw_line(bool autoinit, bool close);
+	void draw_bitblt_copy(bool fast);
 };
 
 DECLARE_DEVICE_TYPE(MGA2064W, mga2064w_device);
