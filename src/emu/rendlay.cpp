@@ -2460,6 +2460,44 @@ private:
 };
 
 
+// font of a text or counter component (font, bold and italic attributes)
+class layout_element::layout_font
+{
+public:
+	layout_font(environment &env, util::xml::data_node const &compnode)
+		: m_family(env.get_attribute_string(compnode, "font"))
+		, m_bold(env.get_attribute_bool(compnode, "bold", false))
+		, m_italic(env.get_attribute_bool(compnode, "italic", false))
+		, m_searchpath(env.search_path() ? env.search_path() : "")
+		, m_dirname(env.directory_name() ? env.directory_name() : "")
+	{
+	}
+
+	render_font &get(running_machine &machine)
+	{
+		// opened on first use and kept, so the font file is only searched once
+		if (!m_font)
+		{
+			m_font = machine.render().layout_font_alloc(
+					m_family,
+					m_bold,
+					m_italic,
+					m_searchpath.empty() ? nullptr : m_searchpath.c_str(),
+					m_dirname.empty() ? nullptr : m_dirname.c_str());
+		}
+		return *m_font;
+	}
+
+private:
+	std::string const               m_family;       // font family or file name, empty for the artwork font
+	bool const                      m_bold;         // bold face wanted
+	bool const                      m_italic;       // italic face wanted
+	std::string const               m_searchpath;   // artwork search path
+	std::string const               m_dirname;      // artwork directory name
+	std::unique_ptr<render_font>    m_font;         // opened font
+};
+
+
 // text string
 class layout_element::text_component : public component
 {
@@ -2467,6 +2505,7 @@ public:
 	// construction/destruction
 	text_component(environment &env, util::xml::data_node const &compnode)
 		: component(env, compnode)
+		, m_font(env, compnode)
 	{
 		m_string = env.get_attribute_string(compnode, "string");
 		m_textalign = env.get_attribute_int(compnode, "align", 0);
@@ -2476,14 +2515,14 @@ protected:
 	// overrides
 	virtual void draw_aligned(running_machine &machine, bitmap_argb32 &dest, const rectangle &bounds, int state) override
 	{
-		auto font = machine.render().font_alloc(machine.options().artwork_font());
-		draw_text(*font, dest, bounds, m_string, m_textalign, color(state));
+		draw_text(m_font.get(machine), dest, bounds, m_string, m_textalign, color(state));
 	}
 
 private:
 	// internal state
 	std::string         m_string;                   // string for text components
 	int                 m_textalign;                // text alignment to box
+	layout_font         m_font;                     // font for the text
 };
 
 
@@ -3048,6 +3087,7 @@ public:
 		, m_digits(env.get_attribute_int(compnode, "digits", 2))
 		, m_textalign(env.get_attribute_int(compnode, "align", 0))
 		, m_maxstate(env.get_attribute_int(compnode, "maxstate", 999))
+		, m_font(env, compnode)
 	{
 	}
 
@@ -3057,8 +3097,7 @@ protected:
 
 	virtual void draw_aligned(running_machine &machine, bitmap_argb32 &dest, const rectangle &bounds, int state) override
 	{
-		auto font = machine.render().font_alloc(machine.options().artwork_font());
-		draw_text(*font, dest, bounds, string_format("%0*d", m_digits, state), m_textalign, color(state));
+		draw_text(m_font.get(machine), dest, bounds, string_format("%0*d", m_digits, state), m_textalign, color(state));
 	}
 
 private:
@@ -3066,6 +3105,7 @@ private:
 	int const   m_digits;       // number of digits for simple counters
 	int const   m_textalign;    // text alignment to box
 	int const   m_maxstate;
+	layout_font m_font;         // font for the digits
 };
 
 

@@ -54,6 +54,10 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -701,6 +705,7 @@ public:
 
 	// fonts
 	std::unique_ptr<render_font> font_alloc(const char *filename = nullptr);
+	std::unique_ptr<render_font> layout_font_alloc(std::string_view family, bool bold, bool italic, char const *searchpath, char const *dirname);
 
 	// reference tracking
 	void invalidate_all(void *refptr);
@@ -709,6 +714,10 @@ public:
 	void resolve_tags();
 
 private:
+	// layout fonts (rendttf.cpp)
+	std::shared_ptr<std::vector<u8> const> layout_font_file(emu_file &file, std::string const &filename);
+	std::unique_ptr<osd_font> layout_font_open(std::string_view family, bool bold, bool italic, char const *searchpath, char const *dirname, int &height);
+
 	// config callbacks
 	void config_load(config_type cfg_type, config_level cfg_lvl, util::xml::data_node const *parentnode);
 	void config_save(config_type cfg_type, util::xml::data_node *parentnode);
@@ -729,6 +738,10 @@ private:
 	// containers for UI elements and for screens
 	std::list<render_container>     m_ui_containers;            // containers for drawing UI elements
 	std::list<render_container>     m_screen_container_list;    // list of containers for the screen
+
+	// layout fonts
+	std::unordered_map<std::string, std::shared_ptr<std::vector<u8> const> > m_layout_font_files; // loaded font files
+	std::set<std::string>           m_layout_font_warnings;     // fonts already warned about
 };
 
 #endif  // MAME_EMU_RENDER_H

@@ -75,9 +75,16 @@ bool osd_font_sdl3::open(std::string const &font_path, std::string const &_name,
 	// accept qualifiers from the name
 	bool const underline = (strreplace(name, "[U]", "") + strreplace(name, "[u]", "") > 0);
 	bool const strike = (strreplace(name, "[S]", "") + strreplace(name, "[s]", "") > 0);
+	bool const want_bold = (strreplace(name, "[B]", "") + strreplace(name, "[b]", "") > 0);
+	bool const want_italic = (strreplace(name, "[I]", "") + strreplace(name, "[i]", "") > 0);
 	std::string::size_type const separator = name.rfind('|');
 	std::string const family(name.substr(0, separator));
-	std::string const style((std::string::npos != separator) ? name.substr(separator + 1) : std::string());
+	std::string style((std::string::npos != separator) ? name.substr(separator + 1) : std::string());
+
+	// [B] and [I] qualifiers as on Windows; without a style, prefer the regular
+	// face over whichever face fontconfig lists first
+	if (style.empty())
+		style = (want_bold && want_italic) ? "Bold Italic" : want_bold ? "Bold" : want_italic ? "Italic" : "Regular";
 
 	// first up, try it as a filename
 	TTF_Font_ptr font = TTF_OpenFont_Magic(family, POINT_SIZE, 0);
@@ -157,10 +164,10 @@ void osd_font_sdl3::close()
 
 bool osd_font_sdl3::get_bitmap(char32_t chnum, bitmap_argb32 &bitmap, std::int32_t &width, std::int32_t &xoffs, std::int32_t &yoffs)
 {
-	SDL_Color const fcol = { 0xff, 0xff, 0xff };
+	SDL_Color const fcol = { 0xff, 0xff, 0xff, 0xff };
 	char ustr[16];
 	ustr[utf8_from_uchar(ustr, std::size(ustr), chnum)] = '\0';
-	std::unique_ptr<SDL_Surface, void (*)(SDL_Surface *)> const drawsurf(TTF_RenderText_Solid(m_font.get(), ustr, 0, fcol), &SDL_DestroySurface);
+	std::unique_ptr<SDL_Surface, void (*)(SDL_Surface *)> const drawsurf(TTF_RenderText_Blended(m_font.get(), ustr, 0, fcol), &SDL_DestroySurface);
 
 	// was nothing returned?
 	if (drawsurf)
@@ -172,11 +179,12 @@ bool osd_font_sdl3::get_bitmap(char32_t chnum, bitmap_argb32 &bitmap, std::int32
 		for (int y = 0; y < bitmap.height(); y++)
 		{
 			std::uint32_t *const dstrow = &bitmap.pix(y);
-			std::uint8_t const *const srcrow = reinterpret_cast<std::uint8_t const *>(drawsurf->pixels) + (y * drawsurf->pitch);
+			std::uint32_t const *const srcrow = reinterpret_cast<std::uint32_t const *>(reinterpret_cast<std::uint8_t const *>(drawsurf->pixels) + (y * drawsurf->pitch));
 
+			// blended rendering gives antialiased ARGB8888 - keep the coverage as alpha
 			for (int x = 0; x < drawsurf->w; x++)
 			{
-				dstrow[x] = srcrow[x] ? rgb_t(0xff, 0xff, 0xff, 0xff) : rgb_t(0x00, 0xff, 0xff, 0xff);
+				dstrow[x] = rgb_t(std::uint8_t(srcrow[x] >> 24), 0xff, 0xff, 0xff);
 			}
 		}
 

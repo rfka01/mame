@@ -515,7 +515,9 @@ text
     must be an integer, where 0 (zero) means centred, 1 (one) means
     left-aligned, 2 (two) means right-aligned, and 3 (three) means that the text
     will be stretched horizontally to fill its bounds.  If the ``align``
-    attribute is absent, the text will be centred.
+    attribute is absent, the text will be centred.  A different font may be
+    chosen with the ``font``, ``bold`` and ``italic`` attributes, see
+    :ref:`layfile-parts-fonts`.
 led7seg
     Draws a standard seven-segment (plus decimal point) digital LED/fluorescent
     display in the specified colour.  The low eight bits of the element’s state
@@ -568,6 +570,44 @@ simplecounter
     an integer, where 0 (zero) means centred, 1 (one) means left-aligned, and 3
     (three) means that the text will be stretched horizontally to fill its
     bounds.  If the ``align`` attribute is absent, the text will be centred.
+    The ``font``, ``bold`` and ``italic`` attributes may be used as for
+    ``text`` components.
+
+.. _layfile-parts-fonts:
+
+Fonts for text
+^^^^^^^^^^^^^^
+
+By default, ``text`` and ``simplecounter`` components use the artwork font set
+with the ``artwork_font`` option.  A component may ask for a different font
+with a ``font`` attribute, giving a font family name (for example
+``font="Carlito"``) or the name of a font file (for example
+``font="panel.ttf"``).  The optional ``bold`` and ``italic`` attributes
+(``yes`` or ``no``, default ``no``) select the face.  Without a ``font``
+attribute the artwork font is used as before.
+
+The font is looked for in this order:
+
+1. A font file in the same directory/archive as the layout file.
+2. A font file in the font path (``fontpath`` option, which includes the
+   ``fonts`` directory by default).  Free fonts used by internal layouts are
+   kept there.
+3. A font installed on the system.
+4. For a few well-known proprietary fonts, a metric-compatible free substitute
+   (Arial and Helvetica → Liberation Sans or Arimo, Times New Roman and Times →
+   Liberation Serif or Tinos, Courier New and Courier → Liberation Mono or
+   Cousine, Arial Narrow → Liberation Sans Narrow, Calibri → Carlito,
+   Cambria → Caladea), looked for in the same places.
+5. The artwork font.
+
+A message is printed if a substitute or the artwork font has to be used, so
+missing fonts can be noticed.
+
+Font files (TrueType or OpenType) are found by name: the family name with
+spaces removed, a dash and the face, followed by ``.ttf`` or ``.otf``.  The
+faces are ``Regular``, ``Italic``, ``Bold`` and ``BoldItalic``; for example
+``Carlito-Italic.ttf`` for ``font="Carlito" italic="yes"``.  If only some faces
+are available, missing bold and italic faces are synthesised.
 
 An example element that draws a static left-aligned text string:
 
@@ -575,6 +615,14 @@ An example element that draws a static left-aligned text string:
 
     <element name="label_reset_cpu">
         <text string="CPU" align="1"><color red="1.0" green="1.0" blue="1.0" /></text>
+    </element>
+
+The same in an italic face of a particular font:
+
+.. code-block:: XML
+
+    <element name="label_reset_cpu">
+        <text string="CPU" align="1" font="Carlito" italic="yes"><color red="1.0" green="1.0" blue="1.0" /></text>
     </element>
 
 An example element that displays a circular LED where the intensity depends on

@@ -9,6 +9,7 @@
 
 #ifdef SDLMAME_MACOSX
 
+#include "corestr.h"
 #include "emucore.h"
 #include "fileio.h"
 #include "osdcore.h"
@@ -52,9 +53,14 @@ private:
 	CGFloat m_height, m_baseline;
 };
 
-bool osd_font_osx::open(std::string const &font_path, std::string const &name, int &height)
+bool osd_font_osx::open(std::string const &font_path, std::string const &_name, int &height)
 {
-	osd_printf_verbose("osd_font_osx::open: name=\"%s\"\n", name);
+	osd_printf_verbose("osd_font_osx::open: name=\"%s\"\n", _name);
+
+	// [B] and [I] qualifiers as on Windows
+	std::string name(_name);
+	bool const want_bold = (strreplace(name, "[B]", "") + strreplace(name, "[b]", "") > 0);
+	bool const want_italic = (strreplace(name, "[I]", "") + strreplace(name, "[i]", "") > 0);
 
 	CFStringRef font_name;
 	if (name == "default")
@@ -89,8 +95,22 @@ bool osd_font_osx::open(std::string const &font_path, std::string const &name, i
 		return false;
 	}
 
-	CTFontRef const ct_font(CTFontCreateWithFontDescriptor(font_descriptor, POINT_SIZE, &CGAffineTransformIdentity));
+	CTFontRef ct_font(CTFontCreateWithFontDescriptor(font_descriptor, POINT_SIZE, &CGAffineTransformIdentity));
 	CFRelease(font_descriptor);
+	if (ct_font && (want_bold || want_italic))
+	{
+		CTFontSymbolicTraits const traits((want_bold ? kCTFontBoldTrait : 0) | (want_italic ? kCTFontItalicTrait : 0));
+		CTFontRef const styled(CTFontCreateCopyWithSymbolicTraits(ct_font, 0.0, nullptr, traits, traits));
+		if (styled)
+		{
+			CFRelease(ct_font);
+			ct_font = styled;
+		}
+		else
+		{
+			osd_printf_verbose("osd_font_osx::open: no bold/italic face for \"%s\"\n", name);
+		}
+	}
 	if (!ct_font)
 	{
 		osd_printf_verbose("osd_font_osx::open: failed to create CoreText font for \"%s\"\n", name);

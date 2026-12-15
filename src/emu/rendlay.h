@@ -157,6 +157,7 @@ private:
 	class image_component;
 	class rect_component;
 	class disk_component;
+	class layout_font;
 	class text_component;
 	class led7seg_component;
 	class led14seg_component;

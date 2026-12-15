@@ -25,6 +25,7 @@ class render_font
 
 	// construction/destruction
 	render_font(render_manager &manager, const char *filename);
+	render_font(render_manager &manager, std::unique_ptr<osd_font> &&font, int height);
 
 public:
 	virtual ~render_font();
@@ -98,6 +99,7 @@ private:
 	std::vector<char>   m_rawdata;          // pointer to the raw data for the font
 	u64                 m_rawsize;          // size of the raw font data
 	std::unique_ptr<osd_font> m_osdfont;    // handle to the OSD font
+	class ttf_memory_font *m_ttf = nullptr; // same, if it is a scalable font file
 
 	int                 m_height_cmd;       // height of the font, from ascent to descent
 	int                 m_yoffs_cmd;        // y offset from baseline to descent

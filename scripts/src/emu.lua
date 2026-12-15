@@ -194,6 +194,8 @@ files {
 	MAME_DIR .. "src/emu/rendertypes.h",
 	MAME_DIR .. "src/emu/rendfont.cpp",
 	MAME_DIR .. "src/emu/rendfont.h",
+	MAME_DIR .. "src/emu/rendttf.cpp",
+	MAME_DIR .. "src/emu/rendttf.h",
 	MAME_DIR .. "src/emu/rendlay.cpp",
 	MAME_DIR .. "src/emu/rendlay.h",
 	MAME_DIR .. "src/emu/rendutil.cpp",

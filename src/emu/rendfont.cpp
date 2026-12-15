@@ -10,6 +10,7 @@
 
 #include "emu.h"
 #include "rendfont.h"
+#include "rendttf.h"
 
 #include "emuopts.h"
 #include "fileio.h"
@@ -489,6 +490,30 @@ inline render_font::glyph &render_font::get_char(char32_t chnum)
 //**************************************************************************
 
 //-------------------------------------------------
+//  render_font - constructor for an already
+//  opened font (layout font files)
+//-------------------------------------------------
+
+render_font::render_font(render_manager &manager, std::unique_ptr<osd_font> &&font, int height)
+	: m_manager(manager)
+	, m_format(format::OSD)
+	, m_height(height)
+	, m_yoffs(0)
+	, m_defchar(-1)
+	, m_scale(1.0f / float(height))
+	, m_rawsize(0)
+	, m_osdfont(std::move(font))
+	, m_ttf(dynamic_cast<ttf_memory_font *>(m_osdfont.get()))
+	, m_height_cmd(0)
+	, m_yoffs_cmd(0)
+{
+	memset(m_glyphs, 0, sizeof(m_glyphs));
+	memset(m_glyphs_cmd, 0, sizeof(m_glyphs_cmd));
+	render_font_command_glyph();
+}
+
+
+//-------------------------------------------------
 //  render_font - constructor
 //-------------------------------------------------
 
@@ -767,6 +792,14 @@ void render_font::get_scaled_bitmap_and_bounds(bitmap_argb32 &dest, float height
 	// if the bitmap isn't big enough, bail
 	if (dest.width() < bounds.width() || dest.height() < bounds.height())
 		return;
+
+	// scalable font files are drawn at the displayed size rather than scaled
+	if (m_ttf)
+	{
+		bitmap_argb32 tempbitmap(&dest.pix(0), bounds.width(), bounds.height(), dest.rowpixels());
+		m_ttf->draw_scaled(chnum, aspect, tempbitmap, xoffs);
+		return;
+	}
 
 	// if no texture, fill the target
 	if (!gl.texture)
