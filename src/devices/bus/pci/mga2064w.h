@@ -94,10 +94,24 @@ private:
 		u32 bcol = 0;
 		u32 fcol = 0;
 		u32 sgn = 0;
+		u32 shift = 0;
 		u8 sellin = 0;
 		drawing_state_t state;
 		s32 current_x, current_y;
 	} m_dwgreg;
+
+	// ILOAD stream state
+	struct {
+		s32 width = 0;
+		s32 rows = 0;
+		u32 acc = 0;
+		int have = 0;
+		bool mono = false;
+		bool lsb_first = false;
+	} m_iload;
+	bool iload_pixel(u32 color, bool opaque);
+	bool pattern_bit(s32 x, s32 y) const;
+	u32 mono_color(bool bit, bool &draw) const;
 
 	void dwgreg_go_w(offs_t offset, u32 data, u32 mem_mask = ~0);
 	void draw_trigger();

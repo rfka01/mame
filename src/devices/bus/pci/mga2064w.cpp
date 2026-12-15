@@ -182,7 +182,9 @@ void mga2064w_device::dwgreg_map(address_map &map)
 	map(0x0010, 0x0017).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
 			LOGDRAW("dwgreg: PAT%d %08x & %08x\n", offset, data, mem_mask);
-			// TODO: alternate way to load SRC registers, in 8x8 Windows format
+			// 8x8 mono pattern, one byte per row, leftmost pixel in bit 7
+			// (X.org: BIT_ORDER_IN_BYTE_MSBFIRST); loads SRC0/SRC1
+			COMBINE_DATA(&m_dwgreg.src[offset]);
 		})
 	);
 	// PLNWT
@@ -247,7 +249,8 @@ void mga2064w_device::dwgreg_map(address_map &map)
 				, (data >> 16) & 0x7f
 				, (data >> 16) & 0x3f
 			);
-			// TODO: related to PAT0 / PAT1 registers
+			// x_off (bits 2-0) and y_off (bits 6-4) shift the 8x8 pattern
+			COMBINE_DATA(&m_dwgreg.shift);
 		})
 	);
 	// SGN
@@ -587,8 +590,25 @@ void mga2064w_device::plot(s32 x, s32 y, u32 source, bool use_bop)
 	write_pixel(u32(address), source, use_bop);
 }
 
-// TRAP with ARZERO/SGNZERO: rectangle or span, right edge exclusive
-// TODO: real trapezoids (AR0-AR6 edge steps), patterns (SRC0-3), transparency
+// 8x8 pattern from SRC0/SRC1 (PAT0/PAT1), screen origin, moved by SHIFT
+bool mga2064w_device::pattern_bit(s32 x, s32 y) const
+{
+	const int col = (x + (m_dwgreg.shift & 7)) & 7;
+	const int row = (y + ((m_dwgreg.shift >> 4) & 7)) & 7;
+	const u32 word = m_dwgreg.src[row >> 2];
+	return BIT(word, (row & 3) * 8 + (7 - col));
+}
+
+// colour of a monochrome source bit: FCOL for 1, BCOL for 0 unless transc
+u32 mga2064w_device::mono_color(bool bit, bool &draw) const
+{
+	draw = bit || !BIT(m_dwgreg.dwgctl, 30);
+	return bit ? m_dwgreg.fcol : m_dwgreg.bcol;
+}
+
+// TRAP with ARZERO/SGNZERO: rectangle or span, right edge exclusive;
+// solid uses FCOL, otherwise the 8x8 mono pattern (FCOL/BCOL, transc)
+// TODO: real trapezoids (AR0-AR6 edge steps), colour patterns
 void mga2064w_device::draw_rect()
 {
 	if (BIT(m_dwgreg.dwgctl, 7))
@@ -596,11 +616,26 @@ void mga2064w_device::draw_rect()
 		LOGWARN("\tTRAP in linear mode (unemulated)\n");
 		return;
 	}
-	if (!BIT(m_dwgreg.dwgctl, 11))
-		LOGWARN("\tTRAP without solid, pattern unemulated (filled with FCOL)\n");
+	const bool solid = BIT(m_dwgreg.dwgctl, 11);
+	const u8 bltmod = (m_dwgreg.dwgctl >> 25) & 0xf;
+	if (!solid && bltmod != 0 && bltmod != 4)
+		LOGWARN("\tTRAP pattern with bltmod %d unemulated (treated as mono)\n", bltmod);
 	for (int i = 0; i < m_dwgreg.len; i++)
+	{
+		const s32 y = m_dwgreg.ydst + i;
 		for (s32 x = m_dwgreg.fxleft; x < m_dwgreg.fxright; x++)
-			plot(x, m_dwgreg.ydst + i, m_dwgreg.fcol);
+		{
+			if (solid)
+				plot(x, y, m_dwgreg.fcol);
+			else
+			{
+				bool draw;
+				const u32 color = mono_color(pattern_bit(x, y), draw);
+				if (draw)
+					plot(x, y, color);
+			}
+		}
+	}
 	m_dwgreg.ydst += m_dwgreg.len;
 }
 
@@ -758,7 +793,7 @@ void mga2064w_device::draw_trigger()
 		{
 			if (BIT(m_dwgreg.dwgctl, 7))
 			{
-				// linear: BMONOLEF only for now (8 bpp)
+				// linear: BMONOLEF only for now (layout as found before, MSB first)
 				if (bltmod)
 				{
 					LOGWARN("\tlinear BITBLT bltmod %d (unemulated)\n", bltmod);
@@ -782,10 +817,10 @@ void mga2064w_device::draw_trigger()
 						const u8 char_data = m_vga->read_memory(source_base + char_position);
 						for (int xi = 0; xi < 8; xi ++)
 						{
-							const u8 pen_dot = (char_data >> (7-xi)) & 1;
-
-							u8 color_pen = (pen_dot ? m_dwgreg.fcol : m_dwgreg.bcol) & 0xff;
-							m_vga->write_memory((x + xi) + m_dwgreg.pitch * y, color_pen);
+							bool draw;
+							const u32 color = mono_color(BIT(char_data, 7 - xi), draw);
+							if (draw)
+								plot(x + xi, y, color);
 						}
 
 					}
@@ -793,7 +828,30 @@ void mga2064w_device::draw_trigger()
 			}
 			else
 			{
-				// TODO: monochrome expansion from the screen (BMONOLEF/BMONOWF in xy mode)
+				if (bltmod == 0 || bltmod == 4)
+				{
+					// colour expansion from the screen (X.org): AR3/AR0 are bit
+					// addresses, AR5 the bit step per row; BMONOLEF takes bit 0
+					// of a byte first, BMONOWF bit 7
+					const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+					const s32 step = util::sext(m_dwgreg.ar[5], 18);
+					s32 src = util::sext(m_dwgreg.ar[3], 24);
+					for (int i = 0; i < m_dwgreg.len; i++, src += step)
+					{
+						for (s32 xi = 0; xi < w; xi++)
+						{
+							const u32 bitaddr = u32(src + xi);
+							const u8 byte = m_vga->read_memory(bitaddr >> 3);
+							const bool bit = BIT(byte, bltmod ? (7 - (bitaddr & 7)) : (bitaddr & 7));
+							bool draw;
+							const u32 color = mono_color(bit, draw);
+							if (draw)
+								plot(m_dwgreg.fxleft + xi, m_dwgreg.ydst + i, color);
+						}
+					}
+					m_dwgreg.ydst += m_dwgreg.len;
+					break;
+				}
 				if (bltmod != 2)
 					LOGWARN("\txy BITBLT bltmod %d unemulated, copied as BFCOL\n", bltmod);
 				draw_bitblt_copy(false);
@@ -805,6 +863,16 @@ void mga2064w_device::draw_trigger()
 			m_dwgreg.state = DRAW_ILOAD;
 			m_dwgreg.current_x = 0;
 			m_dwgreg.current_y = 0;
+			m_iload.width = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+			m_iload.rows = m_dwgreg.len;
+			m_iload.acc = 0;
+			m_iload.have = 0;
+			m_iload.mono = (bltmod == 0 || bltmod == 4);
+			m_iload.lsb_first = (bltmod == 0);
+			if (!m_iload.mono && bltmod != 2)
+				LOGWARN("\tILOAD bltmod %d unemulated, loaded as BFCOL\n", bltmod);
+			if (m_iload.width <= 0 || m_iload.rows <= 0)
+				m_dwgreg.state = DRAW_IDLE;
 			break;
 		// IDUMP
 		case 0xa:
@@ -861,37 +929,71 @@ u32 mga2064w_device::dmawin_idump_r(offs_t offset, u32 mem_mask)
 	return res;
 }
 
+// one pixel of an ILOAD stream; true at the end of a row
+bool mga2064w_device::iload_pixel(u32 color, bool opaque)
+{
+	if (opaque)
+		plot(m_dwgreg.fxleft + m_dwgreg.current_x, m_dwgreg.ydst + m_dwgreg.current_y, color);
+	if (++m_dwgreg.current_x < m_iload.width)
+		return false;
+	m_dwgreg.current_x = 0;
+	m_dwgreg.current_y++;
+	if (--m_iload.rows <= 0)
+	{
+		m_dwgreg.state = DRAW_IDLE;
+		m_dwgreg.ydst += m_dwgreg.current_y;
+	}
+	return true;
+}
+
+/*
+ * ILOAD: the host writes the image to the DMA window, one dword at a time.
+ * Colour (BFCOL): packed pixels of the current width, each row padded to a dword.
+ * Mono (BMONOLEF: bit 0 first, BMONOWF: bit 7 of each byte first): 1 = FCOL,
+ * 0 = BCOL unless transc; in xy mode each row starts on a new dword, in linear
+ * mode the bits run on (X.org pads the width to 32 anyway).
+ * FXLEFT..FXRIGHT (included) and YDST/LEN give the area, CXBNDRY clips.
+ */
 void mga2064w_device::dmawin_iload_w(offs_t offset, u32 data, u32 mem_mask)
 {
-	// assume dword accesses unless something dull proves otherwise
 	LOGPIXELXFER("dmawin_iload_w [%08x] %08x & %08x %d %d (state %d)\n", offset * 4, data, mem_mask, m_dwgreg.current_x, m_dwgreg.current_y, m_dwgreg.state);
-	switch(m_dwgreg.state)
+	if (m_dwgreg.state != DRAW_ILOAD)
 	{
-		case DRAW_ILOAD:
+		LOGWARN("Unemulated ILOAD write state [%08x] %08x & %08x\n", offset * 4, data, mem_mask);
+		return;
+	}
+
+	if (m_iload.mono)
+	{
+		const bool linear = BIT(m_dwgreg.dwgctl, 7);
+		for (int b = 0; b < 4 && m_dwgreg.state == DRAW_ILOAD; b++)
 		{
-			const u32 y_base = m_dwgreg.pitch * (m_dwgreg.current_y + m_dwgreg.ydst);
-			const u32 x_base = m_dwgreg.current_x + m_dwgreg.fxleft;
-
-			for (int xi = 0; xi < 4; xi++)
+			const u8 byte = (data >> (b * 8)) & 0xff;
+			for (int k = 0; k < 8; k++)
 			{
-				u8 color_pen = (data >> (8 * xi)) & 0xff;
-				m_vga->write_memory((y_base) + (x_base + xi), color_pen);
+				const bool bit = BIT(byte, m_iload.lsb_first ? k : (7 - k));
+				bool draw;
+				const u32 color = mono_color(bit, draw);
+				if (iload_pixel(color, draw) && !linear)
+					return;   // the next row starts with the next dword
+				if (m_dwgreg.state != DRAW_ILOAD)
+					return;
 			}
-			m_dwgreg.current_x += 4;
-			if (m_dwgreg.current_x > m_dwgreg.ar[0])
-			{
-				m_dwgreg.current_x = 0;
-				m_dwgreg.current_y ++;
-				// Note: this is unnecessary, really changes with OPMODE
-				if (m_dwgreg.current_y > m_dwgreg.len)
-					m_dwgreg.state = DRAW_IDLE;
-			}
-
-			break;
 		}
-		default:
-			LOGWARN("Unemulated ILOAD write state [%08x] %08x & %08x\n", offset * 4, data, mem_mask);
-			break;
+		return;
+	}
+
+	const int n = pixel_bytes();
+	for (int b = 0; b < 4; b++)
+	{
+		m_iload.acc |= ((data >> (b * 8)) & 0xff) << (m_iload.have * 8);
+		if (++m_iload.have < n)
+			continue;
+		const u32 color = m_iload.acc;
+		m_iload.acc = 0;
+		m_iload.have = 0;
+		if (iload_pixel(color, true) || m_dwgreg.state != DRAW_ILOAD)
+			return;   // rows are padded to a dword
 	}
 }
 
