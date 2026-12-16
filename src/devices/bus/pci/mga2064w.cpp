@@ -646,7 +646,8 @@ void mga2064w_device::draw_rect()
  * AR0 = 2b, AR1 = 2b - a - sdy (error term), AR2 = 2b - 2a
  * SGN: sdydxl (bit 0) x is the major axis, sdxl (bit 1) x decreases, sdy (bit 2) y decreases
  * LINE starts at XDST/YDST and steps LEN times; AUTOLINE works it out from
- * XYSTRT (AR5/AR6) and XYEND (AR0/AR2). _OPEN leaves out the last pixel, _CLOSE draws it.
+ * XDST/YDST (loaded by XYSTRT) and XYEND (AR0/AR2) and leaves the end point
+ * as the next start. _OPEN leaves out the last pixel, _CLOSE draws it.
  */
 void mga2064w_device::draw_line(bool autoinit, bool close)
 {
@@ -654,12 +655,17 @@ void mga2064w_device::draw_line(bool autoinit, bool close)
 	int steps;
 	bool x_major, neg_x, neg_y;
 
+	s32 end_x = 0, end_y = 0;
 	if (autoinit)
 	{
-		x = s32(m_dwgreg.ar[5]);
-		y = s32(m_dwgreg.ar[6]);
-		const s32 dx = s32(m_dwgreg.ar[0]) - x;
-		const s32 dy = s32(m_dwgreg.ar[2]) - y;
+		// start at XDST/YDST: XYSTRT loads them (and AR5/AR6), a driver may also
+		// write them directly or rely on the end of the previous line
+		x = m_dwgreg.xdst;
+		y = m_dwgreg.ydst;
+		end_x = s32(m_dwgreg.ar[0]);
+		end_y = s32(m_dwgreg.ar[2]);
+		const s32 dx = end_x - x;
+		const s32 dy = end_y - y;
 		const s32 adx = std::abs(dx);
 		const s32 ady = std::abs(dy);
 		x_major = adx >= ady;
@@ -720,9 +726,17 @@ void mga2064w_device::draw_line(bool autoinit, bool close)
 		else
 			err += inc_major;
 	}
+	m_dwgreg.ar[1] = u32(err);
+	if (autoinit)
+	{
+		// the end point becomes the start of the next line (polylines)
+		x = end_x;
+		y = end_y;
+		m_dwgreg.ar[5] = u32(x);
+		m_dwgreg.ar[6] = u32(y);
+	}
 	m_dwgreg.xdst = x;
 	m_dwgreg.ydst = y;
-	m_dwgreg.ar[1] = u32(err);
 }
 
 /*
