@@ -597,10 +597,12 @@ void mga2064w_device::plot(s32 x, s32 y, u32 source, bool use_bop)
 	if (x < m_dwgreg.cxleft || x > m_dwgreg.cxright)
 		return;
 	// y is a row (xy format) or a line address in units of 32 pixels (linear format)
-	const s64 address = s64(m_dwgreg.ydstorg) + s64(y) * (m_dwgreg.ylin ? 32 : m_dwgreg.pitch) + x;
-	if (address < m_dwgreg.cytop || address > m_dwgreg.cybot)
+	const s64 line = s64(m_dwgreg.ydstorg) + s64(y) * (m_dwgreg.ylin ? 32 : m_dwgreg.pitch);
+	// YTOP/YBOT hold the addresses of the first and last line (both included),
+	// so the line address is compared, not the pixel address
+	if (line < m_dwgreg.cytop || line > m_dwgreg.cybot)
 		return;
-	write_pixel(u32(address), source, use_bop);
+	write_pixel(u32(line + x), source, use_bop);
 }
 
 // distance between two lines in the units of YDST
@@ -709,9 +711,9 @@ void mga2064w_device::draw_trap()
  * a = max(|dx|, |dy|), b = min(|dx|, |dy|)
  * AR0 = 2b, AR1 = 2b - a - 1 + bias (error term), AR2 = 2b - 2a; the minor axis
  * steps while the error term is >= 0
- * bias (AUTOLINE): 1 for x major lines going up and y major lines going left,
- * so a tie (exactly half a pixel) goes the same way as in GDI (the octants
- * 3, 5, 6 and 8 of Windows NT and Wine's DIB engine)
+ * bias (AUTOLINE): sdy, i.e. 1 for lines going up; a tie (exactly half a pixel)
+ * then falls as in the Win95 GDI reference (GDITEST 16 bpp: the octant rule of
+ * NT/Wine differed on the 2:1 rays to the lower left and upper right)
  * SGN: sdydxl (bit 0) x is the major axis, sdxl (bit 1) x decreases, sdy (bit 2) y decreases
  * LINE starts at XDST/YDST and steps LEN times; AUTOLINE works it out from
  * XDST/YDST (loaded by XYSTRT) and XYEND (AR0/AR2) and leaves the end point
@@ -742,7 +744,7 @@ void mga2064w_device::draw_line(bool autoinit, bool close)
 		const s32 a = x_major ? adx : ady;
 		const s32 b = x_major ? ady : adx;
 		inc_major = 2 * b;
-		const s32 bias = x_major ? (neg_y ? 1 : 0) : (neg_x ? 1 : 0);
+		const s32 bias = neg_y ? 1 : 0;
 		err = 2 * b - a - 1 + bias;
 		inc_minor = 2 * b - 2 * a;
 		steps = a;
