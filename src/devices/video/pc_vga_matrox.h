@@ -28,6 +28,8 @@ public:
 	// memory fitted on the board (2, 4 or 8 MiB); the buffer is always vram_size
 	void set_installed_vram(u32 size) { m_installed_vram = size; }
 	u32 installed_vram() const { return m_installed_vram; }
+	// OPTION interleave: memory 64 bits wide, CRTC offset and start address in larger units
+	void set_interleave(bool state) { m_interleave = state; }
 
 	// TODO: polarity select
 	bool vsync_status() { return vga_vblank(); }
@@ -88,6 +90,7 @@ private:
 	bool m_mgamode = false;
 	bool m_interlace_mode = false;
 	u32 m_installed_vram = 8 * 1024 * 1024;
+	bool m_interleave = false;
 
 	// RAMDAC
 	u8 ramdac_ext_indexed_r();

@@ -48,6 +48,7 @@ void matrox_vga_device::device_start()
 	save_pointer(NAME(m_pll_data), 12);
 
 	save_item(NAME(m_installed_vram));
+	save_item(NAME(m_interleave));
 }
 
 void matrox_vga_device::device_reset()
@@ -688,18 +689,19 @@ void matrox_vga_device::recompute_params()
 
 uint16_t matrox_vga_device::offset()
 {
-	// SuperVGA modes expects a fixed offset multiplier of x16
-	// TODO: is multiplex ratio taken into account here?
+	// MGA mode: units of 128 bits with interleaved memory (OPTION bit 12),
+	// 64 bits without (Linux matroxfb; Win95 switches interleave off for 800x600)
 	if (m_mgamode)
-		return (vga.crtc.offset << 4);
+		return (vga.crtc.offset << (m_interleave ? 4 : 3));
 
 	return svga_device::offset();
 }
 
 uint32_t matrox_vga_device::latch_start_addr()
 {
+	// MGA mode: units of 64 bits interleaved, 32 bits otherwise
 	if (m_mgamode)
-		return (vga.crtc.start_addr_latch << 3);
+		return (vga.crtc.start_addr_latch << (m_interleave ? 3 : 2));
 
 	return vga.crtc.start_addr_latch;
 }

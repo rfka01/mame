@@ -115,6 +115,7 @@ void mga2064w_device::device_reset()
 	// TODO: the reset values come from straps (VGA boot, BIOS enable);
 	// assumed: VGA I/O and BIOS on as on a card that boots as VGA
 	m_option = 0x40000100;
+	m_vga->set_interleave(BIT(m_option, 12));
 	remap_cb();
 }
 
@@ -1125,6 +1126,9 @@ void mga2064w_device::option_w(offs_t offset, u32 data, u32 mem_mask)
 	u32 const old = m_option;
 	COMBINE_DATA(&m_option);
 	LOG("OPTION %08x & %08x -> %08x\n", data, mem_mask, m_option);
+	// interleave (bit 12) sets the units of the CRTC offset and start address
+	if (BIT(old ^ m_option, 12))
+		m_vga->set_interleave(BIT(m_option, 12));
 	if (BIT(old ^ m_option, 8))
 		remap_cb();
 }
