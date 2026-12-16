@@ -852,7 +852,7 @@ void mga2064w_device::draw_bitblt_copy(bool fast)
 
 /*
  * BITBLT with a monochrome source (colour expansion)
- * AR3 start bit address in video memory; BMONOLEF takes bit 0 of a byte first,
+ * AR3 start bit address in video memory (26 bits for 8 MB); BMONOLEF takes bit 0 of a byte first,
  * BMONOWF bit 7. xy (X.org): AR5 is the bit step from row to row; linear (Win95
  * text): the bits run on from row to row. 1 = FCOL, 0 = BCOL unless transc.
  * FXLEFT..FXRIGHT (included) and YDST/LEN give the area.
@@ -865,7 +865,8 @@ void mga2064w_device::draw_bitblt_mono(bool linear)
 		return;
 	const s32 step = linear ? w : util::sext(m_dwgreg.ar[5], 18);
 	const s32 ystep = BIT(m_dwgreg.sgn, 2) ? -row_step() : row_step();
-	u32 src = m_dwgreg.ar[3] & 0xffffff;
+	// bit address: 8 MB need 26 bits (Win95 1024x768x24/32 keeps its font cache above 2 MB)
+	u32 src = m_dwgreg.ar[3] & 0x3ffffff;
 	s32 y = m_dwgreg.ydst;
 	for (int i = 0; i < m_dwgreg.len; i++, src += step, y += ystep)
 	{
@@ -880,7 +881,7 @@ void mga2064w_device::draw_bitblt_mono(bool linear)
 				plot(m_dwgreg.fxleft + xi, y, color);
 		}
 	}
-	m_dwgreg.ar[3] = src & 0xffffff;
+	m_dwgreg.ar[3] = src & 0x3ffffff;
 	m_dwgreg.ydst = y;
 }
 
