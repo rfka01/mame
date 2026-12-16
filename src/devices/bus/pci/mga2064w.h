@@ -96,6 +96,7 @@ private:
 		u32 sgn = 0;
 		u32 shift = 0;
 		u8 sellin = 0;
+		bool ylin = false;
 		drawing_state_t state;
 		s32 current_x, current_y;
 	} m_dwgreg;
@@ -121,9 +122,11 @@ private:
 	u32 read_pixel(u32 address);
 	void write_pixel(u32 address, u32 source, bool use_bop);
 	void plot(s32 x, s32 y, u32 source, bool use_bop = true);
-	void draw_rect();
+	s32 row_step() const;
+	void draw_trap();
 	void draw_line(bool autoinit, bool close);
 	void draw_bitblt_copy(bool fast);
+	void draw_bitblt_mono(bool linear);
 };
 
 DECLARE_DEVICE_TYPE(MGA2064W, mga2064w_device);

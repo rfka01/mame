@@ -322,6 +322,7 @@ void mga2064w_device::dwgreg_map(address_map &map)
 	map(0x008c, 0x008f).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
 			m_dwgreg.pitch = data & 0xfff;
+			m_dwgreg.ylin = BIT(data, 15);
 			LOGDRAW("dwgreg: PITCH %08x & %08x %d|ylin %d %s\n"
 				, data, mem_mask
 				, m_dwgreg.pitch
@@ -332,10 +333,11 @@ void mga2064w_device::dwgreg_map(address_map &map)
 	// YDST
 	map(0x0090, 0x0093).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
-			// signed 22-bit (a row in xy mode)
+			// xy format (PITCH ylin = 0): signed 22-bit row
+			// linear format (ylin = 1): address of the line in units of 32 pixels,
+			// sellin then holds the low bits of y for the pattern row
 			m_dwgreg.ydst = util::sext(data & 0x3fffff, 22);
 			m_dwgreg.sellin = (data >> 29) & 7;
-			// TODO: depends on ylin for bit meaning
 			LOGDRAW("dwgreg: YDST %08x & %08x|ydst %08x|sellin %d\n"
 				, data, mem_mask
 				, m_dwgreg.ydst
@@ -441,6 +443,15 @@ void mga2064w_device::dwgctl_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	COMBINE_DATA(&m_dwgreg.dwgctl);
 	LOGDRAW("dwgreg: DWGCTL -> %08x & %08x\n", data, mem_mask);
+	// arzero/sgnzero/shftzero clear the registers when DWGCTL is written;
+	// drivers write AR0-AR6/SGN afterwards and those values count (Win95 trapezoids,
+	// Linux matroxfb sets SGN for upward copies after a DWGCTL with sgnzero)
+	if (BIT(m_dwgreg.dwgctl, 12))
+		std::fill(std::begin(m_dwgreg.ar), std::end(m_dwgreg.ar), 0);
+	if (BIT(m_dwgreg.dwgctl, 13))
+		m_dwgreg.sgn = 0;
+	if (BIT(m_dwgreg.dwgctl, 14))
+		m_dwgreg.shift = 0;
 	const char *const opcode_mnemonics[16] = {
 		"LINE_OPEN", "AUTOLINE_OPEN", "LINE_CLOSE", "AUTOLINE_CLOSE",
 		"TRAP",      "TEXTURE_TRAP",  "<reserved>", "<reserved>",
@@ -584,10 +595,17 @@ void mga2064w_device::plot(s32 x, s32 y, u32 source, bool use_bop)
 {
 	if (x < m_dwgreg.cxleft || x > m_dwgreg.cxright)
 		return;
-	const s64 address = s64(m_dwgreg.ydstorg) + s64(y) * m_dwgreg.pitch + x;
+	// y is a row (xy format) or a line address in units of 32 pixels (linear format)
+	const s64 address = s64(m_dwgreg.ydstorg) + s64(y) * (m_dwgreg.ylin ? 32 : m_dwgreg.pitch) + x;
 	if (address < m_dwgreg.cytop || address > m_dwgreg.cybot)
 		return;
 	write_pixel(u32(address), source, use_bop);
+}
+
+// distance between two lines in the units of YDST
+s32 mga2064w_device::row_step() const
+{
+	return m_dwgreg.ylin ? (m_dwgreg.pitch >> 5) : 1;
 }
 
 // 8x8 pattern from SRC0/SRC1 (PAT0/PAT1), screen origin, moved by SHIFT
@@ -606,10 +624,32 @@ u32 mga2064w_device::mono_color(bool bit, bool &draw) const
 	return bit ? m_dwgreg.fcol : m_dwgreg.bcol;
 }
 
-// TRAP with ARZERO/SGNZERO: rectangle or span, right edge exclusive;
-// solid uses FCOL, otherwise the 8x8 mono pattern (FCOL/BCOL, transc)
-// TODO: real trapezoids (AR0-AR6 edge steps), colour patterns
-void mga2064w_device::draw_rect()
+/*
+ * TRAP: trapezoid fill, a rectangle when AR0-AR6 are zero (arzero)
+ *
+ * Each line fills FXLEFT up to FXRIGHT (excluded) if FXLEFT < FXRIGHT.
+ * Left edge: AR0 = dy, AR1 = error term, AR2 = -|dx|, SGN sdxl (bit 1) x decreases
+ * Right edge: AR6 = dy, AR4 = error term, AR5 = -|dx|, SGN sdxr (bit 5) x decreases
+ * After a line the edge moves one step in x while the error term is negative,
+ * adding dy each time, then the error term gets -|dx|. This is the stepping X.org
+ * relies on (error term = -|dx| - e with its own Bresenham error e), and the
+ * Win95 driver's values give the rounded edge positions with it.
+ * SGN sdy (bit 2): the lines go upwards.
+ * Solid uses FCOL, otherwise the 8x8 mono pattern (FCOL/BCOL, transc).
+ * TODO: colour patterns, TRAP in linear mode
+ */
+static inline void trap_edge_step(s32 &x, s32 &err, s32 dy, s32 minor, s32 sx)
+{
+	if (err < 0 && dy > 0)
+	{
+		const s32 n = (-err + dy - 1) / dy;
+		x += sx * n;
+		err += n * dy;
+	}
+	err += minor;
+}
+
+void mga2064w_device::draw_trap()
 {
 	if (BIT(m_dwgreg.dwgctl, 7))
 	{
@@ -620,30 +660,57 @@ void mga2064w_device::draw_rect()
 	const u8 bltmod = (m_dwgreg.dwgctl >> 25) & 0xf;
 	if (!solid && bltmod != 0 && bltmod != 4)
 		LOGWARN("\tTRAP pattern with bltmod %d unemulated (treated as mono)\n", bltmod);
+
+	const u32 sgn = m_dwgreg.sgn;
+	const s32 dyl = util::sext(m_dwgreg.ar[0], 18);
+	s32 errl = util::sext(m_dwgreg.ar[1], 18);
+	const s32 incl = util::sext(m_dwgreg.ar[2], 18);
+	s32 errr = util::sext(m_dwgreg.ar[4], 18);
+	const s32 incr = util::sext(m_dwgreg.ar[5], 18);
+	const s32 dyr = util::sext(m_dwgreg.ar[6], 18);
+	const s32 sxl = BIT(sgn, 1) ? -1 : 1;
+	const s32 sxr = BIT(sgn, 5) ? -1 : 1;
+	const s32 ystep = BIT(sgn, 2) ? -row_step() : row_step();
+	s32 xl = m_dwgreg.fxleft;
+	s32 xr = m_dwgreg.fxright;
+	s32 y = m_dwgreg.ydst;
+
 	for (int i = 0; i < m_dwgreg.len; i++)
 	{
-		const s32 y = m_dwgreg.ydst + i;
-		for (s32 x = m_dwgreg.fxleft; x < m_dwgreg.fxright; x++)
+		// the pattern row comes from sellin in linear format
+		const s32 prow = m_dwgreg.ylin ? (m_dwgreg.sellin + (BIT(sgn, 2) ? -i : i)) : y;
+		for (s32 x = std::max<s32>(xl, m_dwgreg.cxleft); x < xr && x <= m_dwgreg.cxright; x++)
 		{
 			if (solid)
 				plot(x, y, m_dwgreg.fcol);
 			else
 			{
 				bool draw;
-				const u32 color = mono_color(pattern_bit(x, y), draw);
+				const u32 color = mono_color(pattern_bit(x, prow), draw);
 				if (draw)
 					plot(x, y, color);
 			}
 		}
+		trap_edge_step(xl, errl, dyl, incl, sxl);
+		trap_edge_step(xr, errr, dyr, incr, sxr);
+		y += ystep;
 	}
-	m_dwgreg.ydst += m_dwgreg.len;
+	m_dwgreg.fxleft = s16(xl);
+	m_dwgreg.fxright = s16(xr);
+	m_dwgreg.ar[1] = u32(errl);
+	m_dwgreg.ar[4] = u32(errr);
+	m_dwgreg.ydst = y;
 }
 
 /*
  * LINE / AUTOLINE (Bresenham)
  *
  * a = max(|dx|, |dy|), b = min(|dx|, |dy|)
- * AR0 = 2b, AR1 = 2b - a - sdy (error term), AR2 = 2b - 2a
+ * AR0 = 2b, AR1 = 2b - a - 1 + bias (error term), AR2 = 2b - 2a; the minor axis
+ * steps while the error term is >= 0
+ * bias (AUTOLINE): 1 for x major lines going up and y major lines going left,
+ * so a tie (exactly half a pixel) goes the same way as in GDI (the octants
+ * 3, 5, 6 and 8 of Windows NT and Wine's DIB engine)
  * SGN: sdydxl (bit 0) x is the major axis, sdxl (bit 1) x decreases, sdy (bit 2) y decreases
  * LINE starts at XDST/YDST and steps LEN times; AUTOLINE works it out from
  * XDST/YDST (loaded by XYSTRT) and XYEND (AR0/AR2) and leaves the end point
@@ -674,7 +741,8 @@ void mga2064w_device::draw_line(bool autoinit, bool close)
 		const s32 a = x_major ? adx : ady;
 		const s32 b = x_major ? ady : adx;
 		inc_major = 2 * b;
-		err = 2 * b - a - (neg_y ? 1 : 0);
+		const s32 bias = x_major ? (neg_y ? 1 : 0) : (neg_x ? 1 : 0);
+		err = 2 * b - a - 1 + bias;
 		inc_minor = 2 * b - 2 * a;
 		steps = a;
 		// the engine leaves its working values behind as with LINE
@@ -696,7 +764,7 @@ void mga2064w_device::draw_line(bool autoinit, bool close)
 		inc_major = util::sext(m_dwgreg.ar[0], 18);
 		err = util::sext(m_dwgreg.ar[1], 18);
 		inc_minor = util::sext(m_dwgreg.ar[2], 18);
-		const u32 sgn = BIT(m_dwgreg.dwgctl, 13) ? 0 : m_dwgreg.sgn;   // sgnzero
+		const u32 sgn = m_dwgreg.sgn;
 		x_major = BIT(sgn, 0);
 		neg_x = BIT(sgn, 1);
 		neg_y = BIT(sgn, 2);
@@ -744,7 +812,7 @@ void mga2064w_device::draw_line(bool autoinit, bool close)
  *
  * AR3 source start, AR0 source end (pixel addresses), AR5 source y step (signed),
  * FXLEFT..FXRIGHT destination columns (right edge included), YDST/LEN rows.
- * SGN (unless sgnzero) scanleft: AR3 is the right end of the line; sdy: the rows go upwards
+ * SGN scanleft: AR3 is the right end of the line; sdy: the rows go upwards
  * (Linux matroxfb and X.org program it this way).
  * FBITBLT is the fast copy without boolean op and plane mask (always left to right).
  * Each line goes through a buffer, so overlapping copies on one line are right.
@@ -754,9 +822,9 @@ void mga2064w_device::draw_bitblt_copy(bool fast)
 	const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
 	if (w <= 0)
 		return;
-	const u32 sgn = BIT(m_dwgreg.dwgctl, 13) ? 0 : m_dwgreg.sgn;   // sgnzero
+	const u32 sgn = m_dwgreg.sgn;
 	const bool scanleft = !fast && BIT(sgn, 0);
-	const s32 dy = BIT(sgn, 2) ? -1 : 1;
+	const s32 dy = BIT(sgn, 2) ? -row_step() : row_step();
 	const s32 src_step = util::sext(m_dwgreg.ar[5], 18);
 	s32 src = util::sext(m_dwgreg.ar[3], 24);
 	s32 y = m_dwgreg.ydst;
@@ -781,6 +849,40 @@ void mga2064w_device::draw_bitblt_copy(bool fast)
 	m_dwgreg.ydst = y;
 }
 
+/*
+ * BITBLT with a monochrome source (colour expansion)
+ * AR3 start bit address in video memory; BMONOLEF takes bit 0 of a byte first,
+ * BMONOWF bit 7. xy (X.org): AR5 is the bit step from row to row; linear (Win95
+ * text): the bits run on from row to row. 1 = FCOL, 0 = BCOL unless transc.
+ * FXLEFT..FXRIGHT (included) and YDST/LEN give the area.
+ */
+void mga2064w_device::draw_bitblt_mono(bool linear)
+{
+	const bool lsb_first = ((m_dwgreg.dwgctl >> 25) & 0xf) == 0;
+	const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+	if (w <= 0)
+		return;
+	const s32 step = linear ? w : util::sext(m_dwgreg.ar[5], 18);
+	const s32 ystep = BIT(m_dwgreg.sgn, 2) ? -row_step() : row_step();
+	u32 src = m_dwgreg.ar[3] & 0xffffff;
+	s32 y = m_dwgreg.ydst;
+	for (int i = 0; i < m_dwgreg.len; i++, src += step, y += ystep)
+	{
+		for (s32 xi = 0; xi < w; xi++)
+		{
+			const u32 bitaddr = (src + xi) & 0x3ffffff;
+			const u8 byte = m_vga->read_memory(bitaddr >> 3);
+			const bool bit = BIT(byte, lsb_first ? (bitaddr & 7) : (7 - (bitaddr & 7)));
+			bool draw;
+			const u32 color = mono_color(bit, draw);
+			if (draw)
+				plot(m_dwgreg.fxleft + xi, y, color);
+		}
+	}
+	m_dwgreg.ar[3] = src & 0xffffff;
+	m_dwgreg.ydst = y;
+}
+
 void mga2064w_device::draw_trigger()
 {
 	LOGDRAW("\tstart trigger\n");
@@ -800,70 +902,27 @@ void mga2064w_device::draw_trigger()
 			break;
 		// TRAP / RECT
 		case 4:
-			draw_rect();
+			draw_trap();
 			break;
 		// BITBLT
 		case 8:
 		{
 			if (BIT(m_dwgreg.dwgctl, 7))
 			{
-				// linear: BMONOLEF only for now (layout as found before, MSB first)
-				if (bltmod)
+				// linear source: a mono bit stream from AR3 to AR0 without gaps
+				// (Win95 text from the font cache: AR0 = AR3 + width * LEN - 1)
+				if (bltmod != 0 && bltmod != 4)
 				{
 					LOGWARN("\tlinear BITBLT bltmod %d (unemulated)\n", bltmod);
 					return;
 				}
-
-				const s32 ystart = m_dwgreg.ydst;
-				const s32 yend = ystart + m_dwgreg.len;
-				const s32 xstart = m_dwgreg.fxleft;
-				const s32 xend = m_dwgreg.fxright;
-				const u32 source_base = m_dwgreg.ar[3] & 0xffffff;
-				// TODO: verify me, may be 18
-				const s32 source_pitch = util::sext(m_dwgreg.ar[5], 17);
-				int src_x = 0;
-				int src_y = 0;
-				for (int y = ystart; y < yend; y ++, src_y ++)
-				{
-					for (int x = xstart; x < xend; x+=8, src_x ++)
-					{
-						const u32 char_position = (src_x + src_y * source_pitch);
-						const u8 char_data = m_vga->read_memory(source_base + char_position);
-						for (int xi = 0; xi < 8; xi ++)
-						{
-							bool draw;
-							const u32 color = mono_color(BIT(char_data, 7 - xi), draw);
-							if (draw)
-								plot(x + xi, y, color);
-						}
-
-					}
-				}
+				draw_bitblt_mono(true);
 			}
 			else
 			{
 				if (bltmod == 0 || bltmod == 4)
 				{
-					// colour expansion from the screen (X.org): AR3/AR0 are bit
-					// addresses, AR5 the bit step per row; BMONOLEF takes bit 0
-					// of a byte first, BMONOWF bit 7
-					const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
-					const s32 step = util::sext(m_dwgreg.ar[5], 18);
-					s32 src = util::sext(m_dwgreg.ar[3], 24);
-					for (int i = 0; i < m_dwgreg.len; i++, src += step)
-					{
-						for (s32 xi = 0; xi < w; xi++)
-						{
-							const u32 bitaddr = u32(src + xi);
-							const u8 byte = m_vga->read_memory(bitaddr >> 3);
-							const bool bit = BIT(byte, bltmod ? (7 - (bitaddr & 7)) : (bitaddr & 7));
-							bool draw;
-							const u32 color = mono_color(bit, draw);
-							if (draw)
-								plot(m_dwgreg.fxleft + xi, m_dwgreg.ydst + i, color);
-						}
-					}
-					m_dwgreg.ydst += m_dwgreg.len;
+					draw_bitblt_mono(false);
 					break;
 				}
 				if (bltmod != 2)
@@ -947,7 +1006,7 @@ u32 mga2064w_device::dmawin_idump_r(offs_t offset, u32 mem_mask)
 bool mga2064w_device::iload_pixel(u32 color, bool opaque)
 {
 	if (opaque)
-		plot(m_dwgreg.fxleft + m_dwgreg.current_x, m_dwgreg.ydst + m_dwgreg.current_y, color);
+		plot(m_dwgreg.fxleft + m_dwgreg.current_x, m_dwgreg.ydst + m_dwgreg.current_y * row_step(), color);
 	if (++m_dwgreg.current_x < m_iload.width)
 		return false;
 	m_dwgreg.current_x = 0;
@@ -955,7 +1014,7 @@ bool mga2064w_device::iload_pixel(u32 color, bool opaque)
 	if (--m_iload.rows <= 0)
 	{
 		m_dwgreg.state = DRAW_IDLE;
-		m_dwgreg.ydst += m_dwgreg.current_y;
+		m_dwgreg.ydst += m_dwgreg.current_y * row_step();
 	}
 	return true;
 }
