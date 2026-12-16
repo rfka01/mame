@@ -116,6 +116,10 @@ private:
 
 	// pen identification
 	bool m_pen_sense;
+	int m_pen;                  // cartridge in the carriage (PEN_*), follows the configuration through a swap
+	int m_swap_stage;           // cartridge swap in progress (0 none, 1 removed, 2 inserted)
+	bool m_swap_door;           // the access door is held open for a swap
+	emu_timer *m_swap_timer;
 
 	// steppers: 0 paper feed, 1 service station
 	s8 m_phase[2];
@@ -160,6 +164,7 @@ private:
 	TIMER_CALLBACK_MEMBER(servo_tick);
 	TIMER_CALLBACK_MEMBER(encoder_tick);
 	TIMER_CALLBACK_MEMBER(ack_end);
+	TIMER_CALLBACK_MEMBER(swap_step);
 	void update_tick();
 	u16 tick_count() const;
 	void update_step_timer();

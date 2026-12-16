@@ -223,6 +223,7 @@ void hp_dj540_device::device_start()
 	m_servo_timer = timer_alloc(FUNC(hp_dj540_device::servo_tick), this);
 	m_encoder_timer = timer_alloc(FUNC(hp_dj540_device::encoder_tick), this);
 	m_ack_timer = timer_alloc(FUNC(hp_dj540_device::ack_end), this);
+	m_swap_timer = timer_alloc(FUNC(hp_dj540_device::swap_step), this);
 
 	std::fill(std::begin(m_reg), std::end(m_reg), 0);
 	m_irq_pending = 0;
@@ -232,6 +233,9 @@ void hp_dj540_device::device_start()
 	m_byte_waiting = false;
 	m_host_ready = false;
 	m_pen_sense = false;
+	m_pen = PEN_BLACK;
+	m_swap_stage = 0;
+	m_swap_door = false;
 	m_phase[0] = m_phase[1] = -1;
 	m_cr_pos = CR_PARK;
 	m_cr_vel = 0.0;
@@ -264,6 +268,9 @@ void hp_dj540_device::device_start()
 	save_item(NAME(m_byte_waiting));
 	save_item(NAME(m_host_ready));
 	save_item(NAME(m_pen_sense));
+	save_item(NAME(m_pen));
+	save_item(NAME(m_swap_stage));
+	save_item(NAME(m_swap_door));
 	save_item(NAME(m_phase));
 	save_item(NAME(m_cr_pos));
 	save_item(NAME(m_cr_vel));
@@ -288,6 +295,11 @@ void hp_dj540_device::device_start()
 
 void hp_dj540_device::device_reset()
 {
+	// at power on the configured cartridge is in the carriage
+	m_pen = m_config->read() & 0x03;
+	m_swap_stage = 0;
+	m_swap_door = false;
+	m_swap_timer->adjust(attotime::never);
 	update_head_marking();
 	m_irq_pending = 0;
 	m_irq_vector = 24;
@@ -518,7 +530,7 @@ void hp_dj540_device::update_encoder_timer()
 // the cartridge on the head in the paper view: black, or the three inks of the colour one
 void hp_dj540_device::update_head_marking()
 {
-	switch (m_config->read() & 0x03)
+	switch (m_pen)
 	{
 	case 1:  m_bitmap_printer->set_head_marking({ 0x202020 }); break;
 	case 2:  m_bitmap_printer->set_head_marking({ 0x00a0e0, 0xe0007f, 0xf0d000 }); break;   // cyan, magenta, yellow
@@ -526,9 +538,51 @@ void hp_dj540_device::update_head_marking()
 	}
 }
 
+// changing the cartridge in the configuration goes through a swap as on the
+// printer: the access door opens and the firmware brings the carriage to the
+// middle, the old cartridge comes out and the firmware sees an empty carriage,
+// the new one goes in and the door closes, after which the firmware identifies
+// it.  Without the empty carriage the firmware keeps printing for the old
+// cartridge: a black page then comes out in bands of the three inks.  The
+// times are generous (assumed, not measured); a door already opened in the
+// configuration stays open.
 INPUT_CHANGED_MEMBER(hp_dj540_device::cartridge_changed)
 {
-	update_head_marking();
+	if (m_swap_stage || ((m_config->read() & 0x03) == m_pen))
+		return;
+	m_swap_door = true;
+	m_swap_stage = 1;
+	m_swap_timer->adjust(attotime::from_seconds(5));
+}
+
+TIMER_CALLBACK_MEMBER(hp_dj540_device::swap_step)
+{
+	int const wanted = m_config->read() & 0x03;
+	switch (m_swap_stage)
+	{
+	case 1:     // the door is open and the carriage has come out: take out the cartridge
+		m_pen = PEN_NONE;
+		update_head_marking();
+		m_swap_stage = 2;
+		m_swap_timer->adjust(attotime::from_seconds(5));
+		break;
+	case 2:     // the carriage has been seen empty: put in the new cartridge
+		m_pen = wanted;
+		update_head_marking();
+		m_swap_stage = 3;
+		m_swap_timer->adjust(attotime::from_seconds(5));
+		break;
+	case 3:     // close the door, or swap again if the setting changed meanwhile
+		if (wanted != m_pen)
+		{
+			m_swap_stage = 1;
+			m_swap_timer->adjust(attotime::from_seconds(5));
+			break;
+		}
+		m_swap_door = false;
+		m_swap_stage = 0;
+		break;
+	}
 }
 
 void hp_dj540_device::encoder_count(u16 count)
@@ -734,7 +788,7 @@ void hp_dj540_device::transpose()
 
 int hp_dj540_device::pen() const
 {
-	return m_config->read() & 0x03;
+	return m_pen;
 }
 
 // pen ID: the firmware fires nozzle addresses 2E/2F (FFF600-FFF60F, two words for
@@ -955,8 +1009,8 @@ u8 hp_dj540_device::port_in(int port)
 				r &= ~0x40;
 			if (BIT(keys, 1))
 				r |= 0x08;
-			if (!BIT(cfg, 3))
-				r |= 0x10;
+			if (!BIT(cfg, 3) && !m_swap_door)
+				r |= 0x10;  // access door closed
 			if (paper_sensor())
 				r |= 0x20;
 			return r;
