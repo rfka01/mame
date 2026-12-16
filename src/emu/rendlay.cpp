@@ -2475,17 +2475,14 @@ public:
 
 	render_font &get(running_machine &machine)
 	{
-		// opened on first use and kept, so the font file is only searched once
-		if (!m_font)
-		{
-			m_font = machine.render().layout_font_alloc(
-					m_family,
-					m_bold,
-					m_italic,
-					m_searchpath.empty() ? nullptr : m_searchpath.c_str(),
-					m_dirname.empty() ? nullptr : m_dirname.c_str());
-		}
-		return *m_font;
+		// the render manager keeps the fonts, shared between components, and
+		// closes them before the OSD font provider shuts down
+		return machine.render().layout_font(
+				m_family,
+				m_bold,
+				m_italic,
+				m_searchpath.empty() ? nullptr : m_searchpath.c_str(),
+				m_dirname.empty() ? nullptr : m_dirname.c_str());
 	}
 
 private:
@@ -2494,7 +2491,6 @@ private:
 	bool const                      m_italic;       // italic face wanted
 	std::string const               m_searchpath;   // artwork search path
 	std::string const               m_dirname;      // artwork directory name
-	std::unique_ptr<render_font>    m_font;         // opened font
 };
 
 

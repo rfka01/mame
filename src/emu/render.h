@@ -706,6 +706,7 @@ public:
 	// fonts
 	std::unique_ptr<render_font> font_alloc(const char *filename = nullptr);
 	std::unique_ptr<render_font> layout_font_alloc(std::string_view family, bool bold, bool italic, char const *searchpath, char const *dirname);
+	render_font &layout_font(std::string_view family, bool bold, bool italic, char const *searchpath, char const *dirname);
 
 	// reference tracking
 	void invalidate_all(void *refptr);
@@ -716,6 +717,7 @@ public:
 private:
 	// layout fonts (rendttf.cpp)
 	std::shared_ptr<std::vector<u8> const> layout_font_file(emu_file &file, std::string const &filename);
+	void layout_fonts_close();
 	std::unique_ptr<osd_font> layout_font_open(std::string_view family, bool bold, bool italic, char const *searchpath, char const *dirname, int &height);
 
 	// config callbacks
@@ -741,6 +743,8 @@ private:
 
 	// layout fonts
 	std::unordered_map<std::string, std::shared_ptr<std::vector<u8> const> > m_layout_font_files; // loaded font files
+	std::unordered_map<std::string, std::unique_ptr<render_font> > m_layout_fonts; // fonts of layout text, by request
+	bool                            m_layout_fonts_closed = false; // OSD fonts may no longer be opened
 	std::set<std::string>           m_layout_font_warnings;     // fonts already warned about
 };
 

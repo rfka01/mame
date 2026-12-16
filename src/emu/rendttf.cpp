@@ -514,3 +514,36 @@ std::unique_ptr<render_font> render_manager::layout_font_alloc(std::string_view 
 		osd_printf_warning("Layout font %s not found (looked next to the layout, in -fontpath and in the system fonts), using the artwork font\n", desc);
 	return font_alloc(machine().options().artwork_font());
 }
+
+
+//-------------------------------------------------
+//  layout_font - shared font for layout text
+//  components, opened on first use
+//-------------------------------------------------
+
+render_font &render_manager::layout_font(std::string_view family, bool bold, bool italic, char const *searchpath, char const *dirname)
+{
+	std::string key(util::string_format("%s|%d|%d|%s|%s", family, bold ? 1 : 0, italic ? 1 : 0, searchpath ? searchpath : "", dirname ? dirname : ""));
+	if (m_layout_fonts_closed)
+		key = "|closed";
+	auto found(m_layout_fonts.find(key));
+	if (m_layout_fonts.end() == found)
+	{
+		// after exit has begun only the built-in font is safe to open
+		std::unique_ptr<render_font> font(m_layout_fonts_closed ? font_alloc(nullptr) : layout_font_alloc(family, bold, italic, searchpath, dirname));
+		found = m_layout_fonts.emplace(std::move(key), std::move(font)).first;
+	}
+	return *found->second;
+}
+
+
+//-------------------------------------------------
+//  layout_fonts_close - release layout fonts
+//  while the OSD font provider still runs
+//-------------------------------------------------
+
+void render_manager::layout_fonts_close()
+{
+	m_layout_fonts.clear();
+	m_layout_fonts_closed = true;
+}
