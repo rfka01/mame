@@ -2042,6 +2042,23 @@ u16 svga_device::line_compare_mask()
 	return 0x3ff;
 }
 
+// Scan doubling (CR09 maximum scan line / bit 7): the SVGA renderers below draw
+// one bitmap line per memory row, the remaining lines of the row repeat it.
+void svga_device::svga_repeat_line(bitmap_rgb32 &bitmap, const rectangle &cliprect, int line, int height, int lines)
+{
+	if (line < bitmap.cliprect().top() || line > bitmap.cliprect().bottom())
+		return;
+	const int left = cliprect.left();
+	const int width = cliprect.width();
+	for (int yi = 1; yi < height; yi++)
+	{
+		const int y = line + yi;
+		if (y >= lines || y < cliprect.top() || y > cliprect.bottom())
+			continue;
+		std::copy_n(&bitmap.pix(line, left), width, &bitmap.pix(y, left));
+	}
+}
+
 void svga_device::svga_vh_rgb8(bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
 	const int height = vga.crtc.maximum_scan_line * (vga.crtc.scan_doubling + 1);
@@ -2131,6 +2148,7 @@ void svga_device::svga_vh_rgb15(bitmap_rgb32 &bitmap, const rectangle &cliprect)
 				bitmapline[dest_x] = IV | (r << 16) | (g << 8) | (b << 0);
 			}
 		}
+		svga_repeat_line(bitmap, cliprect, line, height, TLINES);
 	}
 }
 
@@ -2174,6 +2192,7 @@ void svga_device::svga_vh_rgb16(bitmap_rgb32 &bitmap, const rectangle &cliprect)
 				bitmapline[dest_x] = IV | (r << 16) | (g << 8) | (b << 0);
 			}
 		}
+		svga_repeat_line(bitmap, cliprect, line, height, TLINES);
 	}
 }
 
@@ -2215,6 +2234,7 @@ void svga_device::svga_vh_rgb24(bitmap_rgb32 &bitmap, const rectangle &cliprect)
 				bitmapline[dest_x] = ID | (r << 16) | (g << 8) | (b << 0);
 			}
 		}
+		svga_repeat_line(bitmap, cliprect, line, height, TLINES);
 	}
 }
 
@@ -2255,6 +2275,7 @@ void svga_device::svga_vh_rgb32(bitmap_rgb32 &bitmap, const rectangle &cliprect)
 				bitmapline[c+xi] = ID | (r << 16) | (g << 8) | (b << 0);
 			}
 		}
+		svga_repeat_line(bitmap, cliprect, line, height, TLINES);
 	}
 }
 

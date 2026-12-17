@@ -348,6 +348,7 @@ protected:
 	void unchained_mem_w(offs_t offset, u32 bank_offset, u8 data);
 
 	void svga_vh_rgb8(bitmap_rgb32 &bitmap, const rectangle &cliprect);
+	void svga_repeat_line(bitmap_rgb32 &bitmap, const rectangle &cliprect, int line, int height, int lines);
 	void svga_vh_rgb15(bitmap_rgb32 &bitmap, const rectangle &cliprect);
 	void svga_vh_rgb16(bitmap_rgb32 &bitmap, const rectangle &cliprect);
 	void svga_vh_rgb24(bitmap_rgb32 &bitmap, const rectangle &cliprect);
