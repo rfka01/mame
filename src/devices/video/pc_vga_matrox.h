@@ -123,6 +123,7 @@ private:
 
 	// PLL
 	u8 pll_data_r(offs_t offset);
+	u32 pixel_pll_clock() const;
 	void pll_data_w(offs_t offset, u8 data);
 
 	u8 m_pll_par = 0;

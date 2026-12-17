@@ -427,6 +427,28 @@ void matrox_vga_device::pll_data_w(offs_t offset, u8 data)
 	if (par == 3)
 		return;
 	m_pll_data[(offset << 2) | par] = data;
+	// the address of this PLL steps N -> M -> P -> status after each write
+	// (BIOS and Linux matroxfb write N, M, P in a row, then poll the status)
+	m_pll_par = (m_pll_par & ~(3 << (offset * 2))) | ((par + 1) << (offset * 2));
+	if (offset == 0)
+		recompute_params();
+}
+
+/*
+ * Pixel clock from the TVP3026 pixel PLL
+ * fVCO = 8 * fREF * (65 - M) / (65 - N), fPLL = fVCO >> P, fREF = 14.31818 MHz
+ * (Linux matroxfb: ref_freq 114545 kHz = 8 * fREF, in = 64 - N<5:0>, feed = 64 - M<5:0>)
+ * P bit 7 enables the PLL; returns 0 when it is off or not set up
+ */
+u32 matrox_vga_device::pixel_pll_clock() const
+{
+	const u8 n = m_pll_data[0] & 0x3f;
+	const u8 m = m_pll_data[1] & 0x3f;
+	const u8 p = m_pll_data[2];
+	if (!BIT(p, 7) || n >= 63 || m >= 63)
+		return 0;
+	const u64 vco = u64(XTAL(14'318'181).value()) * 8 * (65 - m) / (65 - n);
+	return u32(vco >> (p & 3));
 }
 
 void matrox_vga_device::ramdac_indexed_map(address_map &map)
@@ -677,10 +699,12 @@ void matrox_vga_device::recompute_params()
 	{
 		case 0: xtal = XTAL(25'174'800).value(); break;
 		case 1: xtal = XTAL(28'636'363).value(); break;
-		// TODO: stub, derives from RAMDAC PLLs (MGA2064W has usual rates of 220 MHz)
+		// pixel PLL of the TVP3026; 50 MHz until it is programmed
 		case 2:
 		default:
-			xtal = XTAL(50'000'000).value();
+			xtal = pixel_pll_clock();
+			if (xtal < 1'000'000)
+				xtal = XTAL(50'000'000).value();
 			break;
 	}
 
