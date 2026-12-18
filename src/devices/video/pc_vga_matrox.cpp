@@ -126,7 +126,9 @@ void matrox_vga_device::crtcext_map(address_map &map)
  */
 u8 matrox_vga_device::crtcext0_address_gen_r()
 {
-	u8 res = ((vga.crtc.start_addr >> 16) & 0xf);
+	// the register value, not the scaled scanout address in vga.crtc.start_addr (that one
+	// is shifted by 2 or 3 in MGA mode, and Win95 read-modify-writes CRTCEXT0)
+	u8 res = ((vga.crtc.start_addr_latch >> 16) & 0xf);
 	res   |= ((vga.crtc.offset >> 8) & 3) << 4;
 	res   |= (m_interlace_mode) << 7;
 	return res;
