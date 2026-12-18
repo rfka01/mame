@@ -45,6 +45,7 @@ void matrox_vga_device::device_start()
 	save_item(NAME(m_multiplex_ctrl));
 
 	save_item(NAME(m_pll_par));
+	save_item(NAME(m_tvp_reg));
 	save_pointer(NAME(m_pll_data), 12);
 
 	save_item(NAME(m_installed_vram));
@@ -466,13 +467,19 @@ void matrox_vga_device::ramdac_indexed_map(address_map &map)
 			m_cursor_ccr = data;
 		})
 	);
-//  map(0x0f, 0x0f) LCR latch control
+	// registers kept as written: LCR latch control, CSR clock selection,
+	// palette page, GCR general control, IOC GPIO control, colour key (TODO:
+	// keying itself), MKC MCLK/loop clock control
+	for (const u8 i : { 0x0f, 0x1a, 0x1c, 0x1d, 0x2a, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39 })
+	{
+		map(i, i).lrw8(
+			NAME(([this, i] (offs_t offset) { return m_tvp_reg[i]; })),
+			NAME(([this, i] (offs_t offset, u8 data) { m_tvp_reg[i] = data; }))
+		);
+	}
 
 	map(0x18, 0x18).rw(FUNC(matrox_vga_device::truecolor_ctrl_r), FUNC(matrox_vga_device::truecolor_ctrl_w));
 	map(0x19, 0x19).rw(FUNC(matrox_vga_device::multiplex_ctrl_r), FUNC(matrox_vga_device::multiplex_ctrl_w));
-//  map(0x1a, 0x1a) CSR clock selection
-//  map(0x1c, 0x1c) palette page
-//  map(0x1d, 0x1d) GCR general control
 	// MSC misc control
 	map(0x1e, 0x1e).lrw8(
 		NAME([this] (offs_t offset) {
@@ -486,8 +493,19 @@ void matrox_vga_device::ramdac_indexed_map(address_map &map)
 			m_msc = data;
 		})
 	);
-//  map(0x2a, 0x2a) IOC GPIO control (bits 4-0, 1 = data bit as output, 0 = data bit as input)
-//  map(0x2b, 0x2b) GPIO data (bits 4-0)
+	// IOC GPIO control $2a: bits 4-0, 1 = data bit as output, 0 = data bit as input
+	// GPIO data (bits 4-0): the Millennium runs DDC over these pins
+	// (Linux i2c-matroxfb: clock bit 4, data bit 2), open drain with pull-ups;
+	// a pin set as input reads 1, no monitor answers on DDC
+	map(0x2b, 0x2b).lrw8(
+		NAME([this] (offs_t offset) {
+			const u8 ctrl = m_tvp_reg[0x2a] & 0x1f;
+			return u8((m_tvp_reg[0x2b] & ctrl) | (~ctrl & 0x1f));
+		}),
+		NAME([this] (offs_t offset, u8 data) {
+			m_tvp_reg[0x2b] = data & 0x1f;
+		})
+	);
 	// PLL Address Register
 	// bits 5-4 Loop clock PLL, 3-2 MCLK PLL, 1-0 Pixel clock PLL
 	map(0x2c, 0x2c).lrw8(
@@ -501,10 +519,6 @@ void matrox_vga_device::ramdac_indexed_map(address_map &map)
 		})
 	);
 	map(0x2d, 0x2f).rw(FUNC(matrox_vga_device::pll_data_r), FUNC(matrox_vga_device::pll_data_w));
-//  map(0x30, 0x31) color key overlay
-//  map(0x32, 0x37) color key r/g/b
-//  map(0x38, 0x38) CKC color key control
-//  map(0x39, 0x39) MKC MCLK & loop clock control
 //  map(0x3a, 0x3a) sense test
 //  map(0x3b, 0x3b) Test mode data (r/o)
 //  map(0x3c, 0x3d) CRC signal test (r/o)

@@ -127,6 +127,7 @@ private:
 	void pll_data_w(offs_t offset, u8 data);
 
 	u8 m_pll_par = 0;
+	u8 m_tvp_reg[0x40]{};
 	u8 m_pll_data[12]{};
 };
 

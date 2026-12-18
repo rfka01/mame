@@ -84,6 +84,9 @@ void mga2064w_device::device_start()
 	pci_card_device::device_start();
 
 	save_item(NAME(m_option));
+	save_item(NAME(m_ien));
+	save_item(NAME(m_opmode));
+	save_item(NAME(m_softreset));
 	save_item(NAME(m_mgabase1_real_index));
 	// NOTE: following is swapped on G400
 	add_map(    16*1024, M_MEM, FUNC(mga2064w_device::mgabase1_map));
@@ -115,6 +118,9 @@ void mga2064w_device::device_reset()
 	// TODO: the reset values come from straps (VGA boot, BIOS enable);
 	// assumed: VGA I/O and BIOS on as on a card that boots as VGA
 	m_option = 0x40000100;
+	m_ien = 0;
+	m_opmode = 0;
+	m_softreset = 0;
 	m_vga->set_interleave(BIT(m_option, 12));
 	remap_cb();
 }
@@ -143,11 +149,32 @@ void mga2064w_device::mgabase1_map(address_map &map)
 //  map(0x1e00, 0x1eff) HSTREG Host registers
 	map(0x1e10, 0x1e13).r(FUNC(mga2064w_device::fifo_status_r));
 	map(0x1e14, 0x1e17).r(FUNC(mga2064w_device::status_r));
-//  map(0x1e18, 0x1e1b) ICLEAR
-//  map(0x1e1c, 0x1e1f) IEN
+	// ICLEAR: no interrupt sources are emulated yet, nothing to clear
+	map(0x1e18, 0x1e1b).lw32(NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
+		LOG("ICLEAR %08x & %08x\n", data, mem_mask);
+	}));
+	// IEN, kept as written (TODO: VSYNC / drawing engine interrupts)
+	map(0x1e1c, 0x1e1f).lrw32(
+		NAME([this] (offs_t offset) { return m_ien; }),
+		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
+			COMBINE_DATA(&m_ien);
+			LOG("IEN %08x & %08x -> %08x\n", data, mem_mask, m_ien);
+		})
+	);
 	map(0x1e20, 0x1e23).r(m_vga, FUNC(matrox_vga_device::vcount_r));
-//  map(0x1e40, 0x1e43) Reset
-//  map(0x1e54, 0x1e57) OPMODE
+	// RESET (bit 0 soft reset of the drawing engine), kept as written
+	map(0x1e40, 0x1e43).lrw32(
+		NAME([this] (offs_t offset) { return m_softreset; }),
+		NAME([this] (offs_t offset, u32 data, u32 mem_mask) { COMBINE_DATA(&m_softreset); })
+	);
+	// OPMODE: dmamod (bits 3-2) selects how writes to the DMA window are taken;
+	// only blit mode (ILOAD data) is emulated, the Win95 driver switches
+	// between 0 and blit mode around every ILOAD
+	// TODO: general purpose / vector DMA (register packets), dirdatasiz byte swapping
+	map(0x1e54, 0x1e57).lrw32(
+		NAME([this] (offs_t offset) { return m_opmode; }),
+		NAME([this] (offs_t offset, u32 data, u32 mem_mask) { COMBINE_DATA(&m_opmode); })
+	);
 //  map(0x1f00, 0x1fff) VGA CRTC linear I/O
 	map(0x1fb0, 0x1fdf).m(m_vga, FUNC(matrox_vga_device::io_map));
 	map(0x3c00, 0x3c1f).m(m_vga, FUNC(matrox_vga_device::ramdac_ext_map));

@@ -49,6 +49,9 @@ private:
 	u32 option_r();
 	void option_w(offs_t offset, u32 data, u32 mem_mask = ~0);
 	u32 m_option = 0;
+	u32 m_ien = 0;
+	u32 m_opmode = 0;
+	u32 m_softreset = 0;
 
 	u8 vram_r(offs_t offset);
 	void vram_w(offs_t offset, uint8_t data);
