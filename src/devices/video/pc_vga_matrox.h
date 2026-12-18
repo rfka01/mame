@@ -91,6 +91,7 @@ private:
 	bool m_interlace_mode = false;
 	u32 m_installed_vram = 8 * 1024 * 1024;
 	bool m_interleave = false;
+	u64 m_geometry_logged = 0;
 
 	// RAMDAC
 	u8 ramdac_ext_indexed_r();

@@ -112,8 +112,21 @@ private:
 		int have = 0;
 		bool mono = false;
 		bool lsb_first = false;
+		u8 bltmod = 0;
 	} m_iload;
 	bool iload_pixel(u32 color, bool opaque);
+	u32 host_to_pixel(u32 data, u8 bltmod) const;
+
+	// IDUMP stream state
+	struct {
+		s32 row = 0;      // pixel address of the current source row
+		s32 step = 0;     // source row step (AR5)
+		s32 width = 0;
+		s32 rows = 0;
+		s32 x = 0;
+		u32 acc = 0;      // bytes of a pixel that did not fit in the last dword (24 bpp)
+		int have = 0;
+	} m_idump;
 	bool pattern_bit(s32 x, s32 y) const;
 	u32 mono_color(bool bit, bool &draw) const;
 

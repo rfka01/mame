@@ -751,6 +751,23 @@ u16 matrox_vga_device::line_compare_mask()
 
 uint32_t matrox_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
+	// log the scanout geometry whenever it changes (debug aid for mode setting)
+	const u64 geometry = u64(m_mgamode) | (u64(m_interleave) << 1)
+		| (u64(svga.rgb8_en) << 2) | (u64(svga.rgb15_en) << 3) | (u64(svga.rgb16_en) << 4)
+		| (u64(svga.rgb24_en) << 5) | (u64(svga.rgb32_en) << 6)
+		| (u64(vga.crtc.offset & 0x3ff) << 8) | (u64(vga.crtc.horz_disp_end & 0x1ff) << 18)
+		| (u64(vga.crtc.vert_disp_end & 0x7ff) << 27) | (u64(vga.crtc.start_addr_latch & 0xfffff) << 38)
+		| (u64(vga.crtc.maximum_scan_line & 0x1f) << 58);
+	if (geometry != m_geometry_logged)
+	{
+		m_geometry_logged = geometry;
+		logerror("scanout: mga %d interleave %d rgb8/15/16/24/32 %d%d%d%d%d offset %03x (%d bytes) start %05x (%d bytes) hdisp %d vdisp %d maxscan %d\n"
+			, m_mgamode, m_interleave
+			, svga.rgb8_en, svga.rgb15_en, svga.rgb16_en, svga.rgb24_en, svga.rgb32_en
+			, vga.crtc.offset, offset(), vga.crtc.start_addr_latch, latch_start_addr()
+			, vga.crtc.horz_disp_end + 1, vga.crtc.vert_disp_end + 1, vga.crtc.maximum_scan_line);
+	}
+
 	svga_device::screen_update(screen, bitmap, cliprect);
 	// HW cursor
 	const u8 cursor_mode = (BIT(m_cursor_ccr, 7) ? m_cursor_dcc : m_cursor_ccr) & 3;

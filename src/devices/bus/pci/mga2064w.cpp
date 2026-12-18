@@ -973,7 +973,8 @@ void mga2064w_device::draw_trigger()
 			m_iload.have = 0;
 			m_iload.mono = (bltmod == 0 || bltmod == 4);
 			m_iload.lsb_first = (bltmod == 0);
-			if (!m_iload.mono && bltmod != 2)
+			m_iload.bltmod = bltmod;
+			if (!m_iload.mono && bltmod != 2 && bltmod != 3 && bltmod != 7 && bltmod != 0xb && bltmod != 0xf)
 				LOGWARN("\tILOAD bltmod %d unemulated, loaded as BFCOL\n", bltmod);
 			if (m_iload.width <= 0 || m_iload.rows <= 0)
 				m_dwgreg.state = DRAW_IDLE;
@@ -983,6 +984,19 @@ void mga2064w_device::draw_trigger()
 			m_dwgreg.state = DRAW_IDUMP;
 			m_dwgreg.current_x = 0;
 			m_dwgreg.current_y = 0;
+			m_idump.row = util::sext(m_dwgreg.ar[3], 24);
+			m_idump.step = BIT(m_dwgreg.dwgctl, 7) ? 0 : util::sext(m_dwgreg.ar[5], 18);
+			m_idump.width = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+			m_idump.rows = m_dwgreg.len;
+			m_idump.x = 0;
+			m_idump.acc = 0;
+			m_idump.have = 0;
+			if (!m_idump.step)
+				m_idump.step = m_idump.width;   // linear: the rows follow each other
+			if (bltmod != 2 && bltmod != 7)
+				LOGWARN("	IDUMP bltmod %d unemulated, dumped as BFCOL\n", bltmod);
+			if (m_idump.width <= 0 || m_idump.rows <= 0)
+				m_dwgreg.state = DRAW_IDLE;
 			break;
 		// FBITBLT
 		case 0xc:
@@ -1001,36 +1015,82 @@ void mga2064w_device::draw_trigger()
 	LOGDRAW("\n");
 }
 
+/*
+ * IDUMP: the host reads a screen area through the DMA window.
+ * AR3 source start, AR5 source row step (pixel addresses, as BITBLT), the width
+ * is FXRIGHT - FXLEFT + 1 and LEN the number of rows. Packed pixels in the frame
+ * buffer format, each row padded to a dword (Win95 at 32 bpp reads exactly
+ * width * LEN dwords for its BU32RGB dumps).
+ */
 u32 mga2064w_device::dmawin_idump_r(offs_t offset, u32 mem_mask)
 {
-	u32 res = 0;
-	LOGPIXELXFER("dmawin_idump_r [%08x] & %08x %d %d (state %d)\n", offset * 4, mem_mask, m_dwgreg.current_x, m_dwgreg.current_y, m_dwgreg.state);
-	switch(m_dwgreg.state)
+	LOGPIXELXFER("dmawin_idump_r [%08x] & %08x %d %d (state %d)\n", offset * 4, mem_mask, m_idump.x, m_idump.rows, m_dwgreg.state);
+	if (m_dwgreg.state != DRAW_IDUMP)
 	{
-		case DRAW_IDUMP:
-		{
-			const u32 y_base = m_dwgreg.pitch * (m_dwgreg.current_y + m_dwgreg.ydst);
-			const u32 x_base = m_dwgreg.current_x + m_dwgreg.fxleft;
-
-			for (int xi = 0; xi < 4; xi ++)
-				res |= m_vga->read_memory((y_base) + (x_base + xi)) << (xi * 8);
-			m_dwgreg.current_x += 4;
-			if (m_dwgreg.current_x > m_dwgreg.ar[0])
-			{
-				m_dwgreg.current_x = 0;
-				m_dwgreg.current_y ++;
-				if (m_dwgreg.current_y > m_dwgreg.len)
-					m_dwgreg.state = DRAW_IDLE;
-			}
-
-			return res;
-		}
-		default:
+		if (!machine().side_effects_disabled())
 			LOGWARN("Unemulated IDUMP read state [%08x] mem_mask %08x\n", offset * 4, mem_mask);
-			res = 0xdeadbeef;
-			break;
+		return 0;
+	}
+	if (machine().side_effects_disabled())
+		return 0;
+
+	// the pixel bytes run on within a row (24 bpp pixels may straddle two dwords)
+	const int n = pixel_bytes();
+	u32 res = 0;
+	int b = 0;
+	while (b < 4)
+	{
+		if (!m_idump.have)
+		{
+			if (m_idump.x >= m_idump.width)
+				break;
+			m_idump.acc = read_pixel(u32(m_idump.row + m_idump.x));
+			m_idump.have = n;
+			m_idump.x++;
+		}
+		res |= (m_idump.acc & 0xff) << (b * 8);
+		m_idump.acc >>= 8;
+		m_idump.have--;
+		b++;
+	}
+	if (m_idump.x >= m_idump.width && !m_idump.have)
+	{
+		m_idump.x = 0;
+		m_idump.row += m_idump.step;
+		if (--m_idump.rows <= 0)
+		{
+			m_dwgreg.state = DRAW_IDLE;
+			m_dwgreg.ar[3] = u32(m_idump.row);
+		}
 	}
 	return res;
+}
+
+/*
+ * Host colour formats of ILOAD: BU32RGB/BU24RGB hold 8:8:8 with red in the top
+ * byte (as the 32 bpp frame buffer), the BGR forms have red and blue swapped.
+ * They are reduced to the frame buffer format (16 bpp 5:6:5 or 5:5:5, no dither).
+ * TODO: 8 bpp (palette) has no direct conversion
+ */
+u32 mga2064w_device::host_to_pixel(u32 data, u8 bltmod) const
+{
+	if (bltmod != 3 && bltmod != 7 && bltmod != 0xb && bltmod != 0xf)
+		return data;
+	u8 r = (data >> 16) & 0xff, g = (data >> 8) & 0xff, b = data & 0xff;
+	if (bltmod == 3 || bltmod == 0xb)
+		std::swap(r, b);
+	switch (m_dwgreg.maccess & 3)
+	{
+		case 1:
+			if (BIT(m_dwgreg.maccess, 31))   // dit555
+				return ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+			return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+		case 2:
+		case 3:
+			return (r << 16) | (g << 8) | b;
+		default:
+			return data & 0xff;
+	}
 }
 
 // one pixel of an ILOAD stream; true at the end of a row
@@ -1087,13 +1147,15 @@ void mga2064w_device::dmawin_iload_w(offs_t offset, u32 data, u32 mem_mask)
 		return;
 	}
 
-	const int n = pixel_bytes();
+	// BU32BGR/BU32RGB: one dword per pixel, BU24BGR/BU24RGB: three bytes, else frame buffer format
+	const u8 bltmod = m_iload.bltmod;
+	const int n = (bltmod == 3 || bltmod == 7) ? 4 : (bltmod == 0xb || bltmod == 0xf) ? 3 : pixel_bytes();
 	for (int b = 0; b < 4; b++)
 	{
 		m_iload.acc |= ((data >> (b * 8)) & 0xff) << (m_iload.have * 8);
 		if (++m_iload.have < n)
 			continue;
-		const u32 color = m_iload.acc;
+		const u32 color = host_to_pixel(m_iload.acc, bltmod);
 		m_iload.acc = 0;
 		m_iload.have = 0;
 		if (iload_pixel(color, true) || m_dwgreg.state != DRAW_ILOAD)
