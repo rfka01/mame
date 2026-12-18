@@ -49,6 +49,12 @@ public:
 	void cpu_a20_w(int state);
 	void cpu_reset_w(int state);
 
+	// PCI interrupt inputs PIRQ0#-PIRQ3#, for pci_root_device::set_pin_mapper / set_irq_handler
+	int pci_pin_map(int pin) { return pin; }
+	void pci_irq_w(int pirq, int state);
+	// for boards that wire PCI INTx# to ISA IRQs with jumpers instead (bit n = IRQn)
+	void board_irq_lines_w(u16 lines);
+
 	auto rtcale() { return m_rtcale.bind(); }
 	auto rtccs_read() { return m_rtccs_read.bind(); }
 	auto rtccs_write() { return m_rtccs_write.bind(); }
@@ -116,6 +122,11 @@ private:
 	u8 m_ubcsb;
 	u8 m_mar[3];
 	u8 m_pirq[4];
+	u8 m_pirq_state;
+	u16 m_isa_irq;
+	u16 m_pci_irq;
+	u16 m_board_irq;
+	u8 m_elcr[2];
 	u16 m_bios_timer_base;
 	u8 m_smicntl;
 	u16 m_smien;
@@ -188,10 +199,9 @@ private:
 	void pc_irq10_w(int state);
 	void pc_irq11_w(int state);
 
-//  void pc_pirqa_w(int state);
-//  void pc_pirqb_w(int state);
-//  void pc_pirqc_w(int state);
-//  void pc_pirqd_w(int state);
+	void isa_irq_w(int line, int state);
+	void set_pic_irq(int line);
+	void update_pci_irqs();
 //  void pc_mirq0_w(int state);
 //  void pc_mirq1_w(int state);
 //  void pc_mirq2_w(int state);

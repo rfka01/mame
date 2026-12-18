@@ -161,8 +161,12 @@ void i82378zb_sio_device::device_start()
 	m_isabus->space(isa16_device::AS_ISA_MEM).unmap_value_high();
 	m_isabus->space(isa16_device::AS_ISA_IO).unmap_value_high();
 
-//  m_pci_root->set_pin_mapper(pci_pin_mapper(*this, FUNC(i82378zb_sio_device::pin_mapper)));
-//  m_pci_root->set_irq_handler(pci_irq_handler(*this, FUNC(i82378zb_sio_device::irq_handler)));
+	// PCI interrupt routing is hooked up by the machine config (BeBox has its own):
+	// pci.set_pin_mapper(... pci_pin_map) / pci.set_irq_handler(... pci_irq_w)
+	m_pirq_state = 0;
+	m_isa_irq = 0;
+	m_pci_irq = 0;
+	m_board_irq = 0;
 
 	save_item(NAME(m_pcicon));
 	save_item(NAME(m_pac));
@@ -182,6 +186,11 @@ void i82378zb_sio_device::device_start()
 	save_item(NAME(m_ubcsb));
 	save_item(NAME(m_mar));
 	save_item(NAME(m_pirq));
+	save_item(NAME(m_pirq_state));
+	save_item(NAME(m_isa_irq));
+	save_item(NAME(m_pci_irq));
+	save_item(NAME(m_board_irq));
+	save_item(NAME(m_elcr));
 	save_item(NAME(m_bios_timer_base));
 	save_item(NAME(m_smicntl));
 	save_item(NAME(m_smien));
@@ -250,6 +259,8 @@ void i82378zb_sio_device::device_reset()
 	m_ubcsb = 0x4f;
 	std::fill(std::begin(m_mar), std::end(m_mar), 0U);
 	std::fill(std::begin(m_pirq), std::end(m_pirq), 0x80U);
+	m_elcr[0] = m_elcr[1] = 0x00;
+	update_pci_irqs();
 	m_bios_timer_base = 0x0078;
 	m_smicntl = 0x08;
 	m_smien = 0x0000;
@@ -453,6 +464,7 @@ void i82378zb_sio_device::config_map(address_map &map)
 		NAME([this] (offs_t offset, u8 data) {
 			LOG("%02Xh: PIRQ%d PIRQ Route Control %02x\n", offset + 0x60, offset, data);
 			m_pirq[offset] = data & 0x8f;
+			update_pci_irqs();
 		})
 	);
 
@@ -562,6 +574,17 @@ void i82378zb_sio_device::internal_io_map(address_map &map)
 	map(0x00a0, 0x00a1).rw(m_pic[1], FUNC(pic8259_device::read), FUNC(pic8259_device::write));
 	map(0x00c0, 0x00df).rw(FUNC(i82378zb_sio_device::at_dma8237_2_r), FUNC(i82378zb_sio_device::at_dma8237_2_w));
 
+	// Edge/Level Control (INT CNTRL-1/-2), stored only: the PICs stay edge triggered
+	map(0x04d0, 0x04d1).lrw8(
+		NAME([this] (offs_t offset) {
+			return m_elcr[offset];
+		}),
+		NAME([this] (offs_t offset, u8 data) {
+			LOG("%04X: ELCR%d Edge/Level Control %02x\n", offset + 0x4d0, offset + 1, data);
+			// IRQ0, 1, 2, 8# and 13 are always edge triggered
+			m_elcr[offset] = data & (offset ? 0xde : 0xf8);
+		})
+	);
 	map(0x0480, 0x048f).rw(FUNC(i82378zb_sio_device::dma_page_high_r), FUNC(i82378zb_sio_device::dma_page_high_w));
 
 	// timestamp for this southbridge?
@@ -677,18 +700,75 @@ void i82378zb_sio_device::pic_int_w(int state)
 }
 
 void i82378zb_sio_device::pc_irq1_w(int state)   { m_pic[0]->ir1_w(state); }
-void i82378zb_sio_device::pc_irq3_w(int state)   { m_pic[0]->ir3_w(state); }
-void i82378zb_sio_device::pc_irq4_w(int state)   { m_pic[0]->ir4_w(state); }
-void i82378zb_sio_device::pc_irq5_w(int state)   { m_pic[0]->ir5_w(state); }
-void i82378zb_sio_device::pc_irq6_w(int state)   { m_pic[0]->ir6_w(state); }
-void i82378zb_sio_device::pc_irq7_w(int state)   { m_pic[0]->ir7_w(state); }
+void i82378zb_sio_device::pc_irq3_w(int state)   { isa_irq_w(3, state); }
+void i82378zb_sio_device::pc_irq4_w(int state)   { isa_irq_w(4, state); }
+void i82378zb_sio_device::pc_irq5_w(int state)   { isa_irq_w(5, state); }
+void i82378zb_sio_device::pc_irq6_w(int state)   { isa_irq_w(6, state); }
+void i82378zb_sio_device::pc_irq7_w(int state)   { isa_irq_w(7, state); }
 void i82378zb_sio_device::pc_irq8n_w(int state)  { m_pic[1]->ir0_w(state); }
-void i82378zb_sio_device::pc_irq9_w(int state)   { m_pic[1]->ir1_w(state); }
-void i82378zb_sio_device::pc_irq10_w(int state)  { m_pic[1]->ir2_w(state); }
-void i82378zb_sio_device::pc_irq11_w(int state)  { m_pic[1]->ir3_w(state); }
-void i82378zb_sio_device::pc_irq12m_w(int state) { m_pic[1]->ir4_w(state); }
-void i82378zb_sio_device::pc_irq14_w(int state)  { m_pic[1]->ir6_w(state); }
-void i82378zb_sio_device::pc_irq15_w(int state)  { m_pic[1]->ir7_w(state); }
+void i82378zb_sio_device::pc_irq9_w(int state)   { isa_irq_w(9, state); }
+void i82378zb_sio_device::pc_irq10_w(int state)  { isa_irq_w(10, state); }
+void i82378zb_sio_device::pc_irq11_w(int state)  { isa_irq_w(11, state); }
+void i82378zb_sio_device::pc_irq12m_w(int state) { isa_irq_w(12, state); }
+void i82378zb_sio_device::pc_irq14_w(int state)  { isa_irq_w(14, state); }
+void i82378zb_sio_device::pc_irq15_w(int state)  { isa_irq_w(15, state); }
+
+/*
+ * PCI interrupts: PIRQ0#-PIRQ3# are steered through the PIRQ Route Control
+ * registers (60h-63h) into IRQ3-7, 9-12, 14 or 15. Several PIRQs may share an
+ * IRQ, and an IRQ may also be shared with an ISA source; the PIC input is the
+ * OR of all of them.
+ */
+
+void i82378zb_sio_device::set_pic_irq(int line)
+{
+	const int state = BIT(m_isa_irq | m_pci_irq | m_board_irq, line);
+	if (line < 8)
+		m_pic[0]->set_irq_line(line, state);
+	else
+		m_pic[1]->set_irq_line(line - 8, state);
+}
+
+void i82378zb_sio_device::isa_irq_w(int line, int state)
+{
+	const u16 old = m_isa_irq;
+	m_isa_irq = state ? (m_isa_irq | (1 << line)) : (m_isa_irq & ~(1 << line));
+	if (old != m_isa_irq)
+		set_pic_irq(line);
+}
+
+void i82378zb_sio_device::update_pci_irqs()
+{
+	// IRQ0-2, 8 and 13 are reserved routing values
+	constexpr u16 VALID = 0xdef8;
+	u16 lines = 0;
+	for (int i = 0; i < 4; i++)
+		if (BIT(m_pirq_state, i) && !BIT(m_pirq[i], 7))
+			lines |= (1 << (m_pirq[i] & 0x0f)) & VALID;
+
+	const u16 changed = lines ^ m_pci_irq;
+	m_pci_irq = lines;
+	for (int line = 0; line < 16; line++)
+		if (BIT(changed, line))
+			set_pic_irq(line);
+}
+
+void i82378zb_sio_device::board_irq_lines_w(u16 lines)
+{
+	const u16 changed = lines ^ m_board_irq;
+	m_board_irq = lines;
+	for (int line = 0; line < 16; line++)
+		if (BIT(changed, line))
+			set_pic_irq(line);
+}
+
+void i82378zb_sio_device::pci_irq_w(int pirq, int state)
+{
+	if (pirq < 0 || pirq >= 4)
+		return;
+	m_pirq_state = state ? (m_pirq_state | (1 << pirq)) : (m_pirq_state & ~(1 << pirq));
+	update_pci_irqs();
+}
 
 uint8_t i82378zb_sio_device::get_slave_ack(offs_t offset)
 {

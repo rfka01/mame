@@ -24,6 +24,8 @@ public:
 
 	template <typename T> void set_cpu_tag(T &&tag) { m_host_cpu.set_tag(std::forward<T>(tag)); }
 	void set_ram_size(int ram_size) { m_ram_size = ram_size; }
+	// SCC[7:5] power-on straps (inverted A[31:29]): cache size 00 none, 10 256K, 11 512K; bit 5 burst SRAM
+	void set_scc_strap(u8 strap) { m_scc_strap = strap & 0xe0; }
 
 protected:
 //  i82434nx_pcmc_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
@@ -48,6 +50,7 @@ private:
 	std::vector<uint32_t> m_ram;
 
 	u32 m_ram_size = 0;
+	u8 m_scc_strap = 0;
 
 	void map_shadowram(address_space *memory_space, offs_t start_offs, offs_t end_offs, u8 setting);
 

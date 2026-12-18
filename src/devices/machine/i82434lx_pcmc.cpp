@@ -76,8 +76,8 @@ void i82434nx_pcmc_device::device_reset()
 	// NX: 0xa2 for default 60 Mhz, we are under 66 MHz
 	m_hcs = 0xa3;
 	m_dfc = 0x80;
-	// TODO: strapping for bits 7-5
-	m_scc = 0x0a;
+	// bits 7-5 from board strapping
+	m_scc = m_scc_strap | 0x0a;
 	m_hbc = 0x00;
 	m_pbc = 0x00;
 

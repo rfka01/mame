@@ -20,8 +20,9 @@ Regular SIO is reused by earlier I420ZX "Saturn II" chipset and in BeBox
 
 TODO:
 - Remaining X-Bus peripherals for SIO (FDC, COM x2, LPT);
-- Implement remaining features in north/southbridges (SMI and PIRQ not enabled by these BIOSes,
+- Implement remaining features in north/southbridges (SMI not enabled by these BIOSes,
   needs to be tested in a Windows install);
+- PCI slot INTA#-INTD# wiring is a guess (PIRQ0#-PIRQ3# on pcd5h/sy029c2, J4-J7 jumpers on ga586ip);
 - ga586ip: loads a NCRPCI-3.06.00 BIOS module if it finds a 53C810 SCSI card, hangs there just
   like ncr53c825;
 
@@ -65,6 +66,9 @@ public:
 	void sy029c2(machine_config &config) ATTR_COLD;
 
 protected:
+	void i430nx_base(machine_config &config) ATTR_COLD;
+
+protected:
 	i430lx_state(const machine_config &mconfig, device_type type, const char *tag, const char *flash_tag, const char *keybc_tag)
 		: driver_device(mconfig, type, tag)
 		, m_maincpu(*this, "maincpu")
@@ -87,6 +91,33 @@ protected:
 	void x86_softlists(machine_config &config);
 	void main_io(address_map &map) ATTR_COLD;
 	void main_map(address_map &map) ATTR_COLD;
+};
+
+class ga586ip_state : public i430lx_state
+{
+public:
+	ga586ip_state(const machine_config &mconfig, device_type type, const char *tag)
+		: i430lx_state(mconfig, type, tag)
+		, m_sio(*this, "pci:02.0")
+		, m_jumpers(*this, "JUMPERS")
+	{ }
+
+	void ga586ip(machine_config &config) ATTR_COLD;
+
+	DECLARE_INPUT_CHANGED_MEMBER(jumpers_changed);
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+
+private:
+	required_device<i82378zb_sio_device> m_sio;
+	required_ioport m_jumpers;
+
+	u8 m_int_state = 0;
+
+	int pci_pin_map(int pin) { return pin; }
+	void pci_int_w(int pin, int state);
+	void update_pci_ints();
 };
 
 class pcd5h_state : public i430lx_state
@@ -124,6 +155,17 @@ void i430lx_state::x86_softlists(machine_config &config)
 
 void i430lx_state::i430nx(machine_config &config)
 {
+	i430nx_base(config);
+
+	// 4x PCI slots
+	PCI_SLOT(config, "pci:1", pci_cards, 7, 0, 1, 2, 3, "gd5446");
+	PCI_SLOT(config, "pci:2", pci_cards, 6, 1, 2, 3, 0, nullptr);
+	PCI_SLOT(config, "pci:3", pci_cards, 5, 2, 3, 0, 1, nullptr);
+	PCI_SLOT(config, "pci:4", pci_cards, 4, 3, 0, 1, 2, nullptr);
+}
+
+void i430lx_state::i430nx_base(machine_config &config)
+{
 	// Socket 5 / PGA320
 	// FSB 60/66 MHz
 	PENTIUM(config, m_maincpu, 66'000'000);
@@ -139,7 +181,9 @@ void i430lx_state::i430nx(machine_config &config)
 //  m_rtc->irq().set ...
 
 	// config space not verified, but should be good given how BIOSes accesses at $cxxx
-	PCI_ROOT(config, "pci");
+	pci_root_device &pci(PCI_ROOT(config, "pci"));
+	pci.set_pin_mapper(pci_pin_mapper(*this, "pci:02.0", FUNC(i82378zb_sio_device::pci_pin_map)));
+	pci.set_irq_handler(pci_irq_handler(*this, "pci:02.0", FUNC(i82378zb_sio_device::pci_irq_w)));
 	// max RAM 512MB
 	I82434NX_PCMC(config, "pci:00.0", "maincpu", 64*1024*1024);
 
@@ -179,14 +223,88 @@ void i430lx_state::i430nx(machine_config &config)
 	ISA16_SLOT(config, "isa3", 0, "pci:02.0:isabus", pc_isa16_cards, nullptr, false);
 	ISA16_SLOT(config, "isa4", 0, "pci:02.0:isabus", pc_isa16_cards, nullptr, false);
 
-	// 4x PCI slots
-	PCI_SLOT(config, "pci:1", pci_cards, 7, 0, 1, 2, 3, "gd5446");
-	PCI_SLOT(config, "pci:2", pci_cards, 6, 1, 2, 3, 0, nullptr);
-	PCI_SLOT(config, "pci:3", pci_cards, 5, 2, 3, 0, 1, nullptr);
-	PCI_SLOT(config, "pci:4", pci_cards, 4, 3, 0, 1, 2, nullptr);
-
 	x86_softlists(config);
 }
+
+/*
+ * Gigabyte GA-586IP
+ *
+ * The PCI INTA#-INTD# lines don't go through the SIO PIRQ inputs: jumpers J4-J7
+ * connect each one straight to one of two ISA IRQs (manual section 3.3), and the
+ * BIOS setup "PCI Slot Configuration" page only has to be told about the choice.
+ * The setup page lists slot 1-4 config space at C3xx-C6xx, i.e. IDSEL device 3-6.
+ */
+
+void ga586ip_state::ga586ip(machine_config &config)
+{
+	i430nx_base(config);
+
+	// J15 1-2: 256KB cache in 8x 32Kx8 asynchronous SRAMs, as fitted on rev. 1A boards
+	subdevice<i82434nx_pcmc_device>("pci:00.0")->set_scc_strap(0x80);
+
+	pci_root_device &pci(*subdevice<pci_root_device>("pci"));
+	pci.set_pin_mapper(pci_pin_mapper(*this, FUNC(ga586ip_state::pci_pin_map)));
+	pci.set_irq_handler(pci_irq_handler(*this, FUNC(ga586ip_state::pci_int_w)));
+
+	// 4x PCI slots
+	// TODO: slot INTA# to board INTA#-INTD# rotation not verified
+	PCI_SLOT(config, "pci:1", pci_cards, 3, 0, 1, 2, 3, "gd5446");
+	PCI_SLOT(config, "pci:2", pci_cards, 4, 1, 2, 3, 0, nullptr);
+	PCI_SLOT(config, "pci:3", pci_cards, 5, 2, 3, 0, 1, nullptr);
+	PCI_SLOT(config, "pci:4", pci_cards, 6, 3, 0, 1, 2, nullptr);
+}
+
+void ga586ip_state::machine_start()
+{
+	save_item(NAME(m_int_state));
+}
+
+void ga586ip_state::pci_int_w(int pin, int state)
+{
+	if (pin < 0 || pin >= 4)
+		return;
+	m_int_state = state ? (m_int_state | (1 << pin)) : (m_int_state & ~(1 << pin));
+	update_pci_ints();
+}
+
+void ga586ip_state::update_pci_ints()
+{
+	// J7 INTA#, J6 INTB#, J5 INTC#, J4 INTD#; 0 = open, else IRQ number
+	const u32 jumpers = m_jumpers->read();
+	u16 lines = 0;
+	for (int i = 0; i < 4; i++)
+	{
+		const u8 irq = (jumpers >> (i * 4)) & 0x0f;
+		if (BIT(m_int_state, i) && irq)
+			lines |= 1 << irq;
+	}
+	m_sio->board_irq_lines_w(lines);
+}
+
+INPUT_CHANGED_MEMBER(ga586ip_state::jumpers_changed)
+{
+	update_pci_ints();
+}
+
+static INPUT_PORTS_START( ga586ip )
+	PORT_START("JUMPERS")
+	PORT_CONFNAME( 0x000f, 0x0009, "J7: PCI INTA#" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ga586ip_state::jumpers_changed), 0)
+	PORT_CONFSETTING(      0x0000, "Open" )
+	PORT_CONFSETTING(      0x0009, "IRQ 9" )
+	PORT_CONFSETTING(      0x000e, "IRQ 14" )
+	PORT_CONFNAME( 0x00f0, 0x00a0, "J6: PCI INTB#" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ga586ip_state::jumpers_changed), 0)
+	PORT_CONFSETTING(      0x0000, "Open" )
+	PORT_CONFSETTING(      0x00a0, "IRQ 10" )
+	PORT_CONFSETTING(      0x00f0, "IRQ 15" )
+	PORT_CONFNAME( 0x0f00, 0x0b00, "J5: PCI INTC#" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ga586ip_state::jumpers_changed), 0)
+	PORT_CONFSETTING(      0x0000, "Open" )
+	PORT_CONFSETTING(      0x0b00, "IRQ 11" )
+	PORT_CONFSETTING(      0x0c00, "IRQ 12" )
+	PORT_CONFNAME( 0xf000, 0x0000, "J4: PCI INTD#" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ga586ip_state::jumpers_changed), 0)
+	PORT_CONFSETTING(      0x0000, "Open" )
+	PORT_CONFSETTING(      0xe000, "IRQ 14" )
+	PORT_CONFSETTING(      0x5000, "IRQ 5" )
+INPUT_PORTS_END
 
 // very similar to ga586ip, with unknown RTC type and extra ISA slot
 void i430lx_state::sy029c2(machine_config &config)
@@ -207,7 +325,9 @@ void pcd5h_state::pcd5h(machine_config &config)
 	DS12885(config, m_rtc, XTAL(32'768));
 	m_rtc->set_binary(true);
 
-	PCI_ROOT(config, "pci");
+	pci_root_device &pci(PCI_ROOT(config, "pci"));
+	pci.set_pin_mapper(pci_pin_mapper(*this, "pci:01.0", FUNC(i82378zb_sio_device::pci_pin_map)));
+	pci.set_irq_handler(pci_irq_handler(*this, "pci:01.0", FUNC(i82378zb_sio_device::pci_irq_w)));
 	I82434NX_PCMC(config, "pci:00.0", "maincpu", 64*1024*1024);
 
 	i82378zb_sio_device &isa(I82378ZB_SIO(config, "pci:01.0", 0, "maincpu"));
@@ -301,6 +421,6 @@ ROM_END
 // ...
 
 // NX chipset
-COMP( 1994, ga586ip, 0, 0,      i430nx,  0, i430lx_state, empty_init, "Gigabyte",        "GA-586IP (Intel I430NX Neptune chipset)", MACHINE_NOT_WORKING )
+COMP( 1994, ga586ip, 0, 0,      ga586ip, ga586ip, ga586ip_state, empty_init, "Gigabyte",        "GA-586IP (Intel I430NX Neptune chipset)", MACHINE_NOT_WORKING )
 COMP( 1995, pcd5h,   0, 0,      pcd5h,   0, pcd5h_state,  empty_init, "Siemens Nixdorf", "PCD-5H (Intel I430NX Neptune chipset)",   MACHINE_NOT_WORKING )
 COMP( 1994, sy029c2, 0, 0,      sy029c2, 0, i430lx_state, empty_init, "Soyo",            "SY-029C2 (Intel I430NX Neptune chipset)", MACHINE_NOT_WORKING )
