@@ -48993,6 +48993,9 @@ metamaq2
 mcom4_02
 minicom
 
+@source:umax/umaxpc2100.cpp
+umaxpc2100
+
 @source:umc/pc486vl.cpp
 md4duv
 pccm912
