@@ -384,15 +384,17 @@ void vga_device::crtc_data_w(offs_t offset, u8 data)
 u8 vga_device::input_status_1_r(offs_t offset)
 {
 	u8 res = 0;
-	u8 hsync, vsync;
+	u8 hsync, vblank;
 	vga.attribute.state = 0;
 
 	// TODO: calculate hsync properly
 	hsync = screen().hblank() & 1;
-	vsync = vga_vsync(); //screen().vblank() & 1;
+	vblank = vga_vblank(); //screen().vblank() & 1;
 
-	res |= (hsync | vsync) & 1; // DD - display disable register
-	res |= (vsync & 1) << 3; // VRetrace register
+	res |= (hsync | vblank) & 1; // DD - display disable register
+	// VRetrace is the sync pulse only, which starts some lines into vertical blanking:
+	// Archon Ultra flips its page when display disable is set but retrace isn't yet
+	res |= (vga_vsync() & 1) << 3; // VRetrace register
 
 	/* ega diagnostic readback enough for oak bios */
 	// TODO: move to OAK
@@ -1688,15 +1690,38 @@ void vga_device::recompute_params()
 		recompute_params_clock(1, ((vga.miscellaneous_output & 0xc) ? XTAL(28'636'363) : XTAL(25'174'800)).value());
 }
 
+/*
+ * Vertical sync pulse: from CR10/CR07 vertical retrace start until the
+ * low 4 bits of the line counter match CR11 bits 3-0
+ */
+int vga_device::vsync_lines() const
+{
+	int const lines = (vga.crtc.vert_retrace_end - vga.crtc.vert_retrace_start) & 0xf;
+	return lines ? lines : 16;
+}
+
 uint8_t vga_device::vga_vsync()
+{
+	const u16 total = vga.crtc.vert_total;
+	const u16 start = vga.crtc.vert_retrace_start;
+	// no sensible timing programmed: fall back to the whole blanking period
+	if (!total || start > total)
+		return vga_vblank();
+
+	const u16 vpos = screen().vpos();
+	const u16 lines = (vpos >= start) ? (vpos - start) : (vpos + total + 1 - start);
+	return (lines < vsync_lines()) ? 1 : 0;
+}
+
+uint8_t vga_device::vga_vblank()
 {
 	uint8_t res;
 	uint16_t vblank_start,vblank_end,vpos;
 
 	/* calculate vblank start / end positions */
 	res = 0;
-	vblank_start = vga.crtc.vert_retrace_start;
-	vblank_end = vga.crtc.vert_retrace_start + vga.crtc.vert_retrace_end;
+	vblank_start = vga.crtc.vert_blank_start;
+	vblank_end = vga.crtc.vert_blank_start + vga.crtc.vert_blank_end;
 	vpos = screen().vpos();
 
 	/* check if we are under vblank period */
@@ -1915,7 +1940,7 @@ TIMER_CALLBACK_MEMBER(vga_device::vblank_timer_cb)
 		for (int i = 0; i < 16; i++)
 			vga.pens[i] = pen((vga.attribute.data[i] & attr_base_mask) | attr_color_select);
 
-		m_vblank_timer->adjust( screen().time_until_pos(vga.crtc.vert_retrace_start + vga.crtc.vert_retrace_end), 1 );
+		m_vblank_timer->adjust( screen().time_until_pos((vga.crtc.vert_retrace_start + vsync_lines()) % (vga.crtc.vert_total + 1)), 1 );
 	}
 }
 
