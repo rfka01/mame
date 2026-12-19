@@ -390,7 +390,9 @@ u8 vga_device::input_status_1_r(offs_t offset)
 	vsync = vga_vblank(); //screen().vblank() & 1;
 
 	res |= (hsync | vsync) & 1; // DD - display disable register
-	res |= (vsync & 1) << 3; // VRetrace register
+	// VRetrace is the sync pulse only, which starts some lines into vertical blanking:
+	// Archon Ultra flips its page when display disable is set but retrace isn't yet
+	res |= (vga_vretrace() & 1) << 3; // VRetrace register
 
 	/* ega diagnostic readback enough for oak bios */
 	// TODO: move to OAK
@@ -1682,6 +1684,26 @@ void vga_device::recompute_params()
 		LOGWARN("Warning: VGA external clock latch selected\n");
 	else
 		recompute_params_clock(1, ((vga.miscellaneous_output & 0xc) ? XTAL(28'636'363) : XTAL(25'174'800)).value());
+}
+
+/*
+ * Vertical retrace (sync pulse): from CR10/CR07 vertical retrace start until the
+ * low 4 bits of the line counter match CR11 bits 3-0
+ */
+uint8_t vga_device::vga_vretrace()
+{
+	const u16 total = vga.crtc.vert_total;
+	const u16 start = vga.crtc.vert_retrace_start;
+	// no sensible timing programmed: fall back to the whole blanking period
+	if (!total || start > total)
+		return vga_vblank();
+
+	u16 width = (vga.crtc.vert_retrace_end - start) & 0xf;
+	if (!width)
+		width = 16;
+	const u16 vpos = screen().vpos();
+	const u16 lines = (vpos >= start) ? (vpos - start) : (vpos + total + 1 - start);
+	return (lines < width) ? 1 : 0;
 }
 
 uint8_t vga_device::vga_vblank()
