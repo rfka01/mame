@@ -771,6 +771,39 @@ uint32_t matrox_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &b
 	}
 
 	svga_device::screen_update(screen, bitmap, cliprect);
+
+	// TVP3026 true colour (truecolor control bit 6): each colour component goes
+	// through its own palette RAM column, used as gamma table (Matrox colour
+	// control: contrast, colour temperature). Direct colour (bit 6 clear) bypasses it.
+	// The renderers have already widened 5/6 bit components to 8 bits by
+	// replicating the top bits, which is taken as the palette address.
+	if (m_mgamode && BIT(m_truecolor_ctrl, 6) && (svga.rgb15_en || svga.rgb16_en || svga.rgb24_en || svga.rgb32_en))
+	{
+		u8 lut_r[256], lut_g[256], lut_b[256];
+		bool identity = true;
+		for (int i = 0; i < 256; i++)
+		{
+			const rgb_t c = pen_color(i);
+			lut_r[i] = c.r();
+			lut_g[i] = c.g();
+			lut_b[i] = c.b();
+			if (lut_r[i] != i || lut_g[i] != i || lut_b[i] != i)
+				identity = false;
+		}
+		if (!identity)
+		{
+			for (int y = cliprect.min_y; y <= cliprect.max_y; y++)
+			{
+				u32 *const line = &bitmap.pix(y);
+				for (int x = cliprect.min_x; x <= cliprect.max_x; x++)
+				{
+					const rgb_t p(line[x]);
+					line[x] = rgb_t(lut_r[p.r()], lut_g[p.g()], lut_b[p.b()]);
+				}
+			}
+		}
+	}
+
 	// HW cursor
 	const u8 cursor_mode = (BIT(m_cursor_ccr, 7) ? m_cursor_dcc : m_cursor_ccr) & 3;
 
