@@ -47,7 +47,10 @@ void matrox_vga_device::device_start()
 	save_item(NAME(m_multiplex_ctrl));
 
 	save_item(NAME(m_pll_par));
+	save_item(NAME(m_tvp_reg));
 	save_item(NAME(m_pll_data));
+
+	save_item(NAME(m_installed_vram));
 }
 
 void matrox_vga_device::device_reset()
@@ -126,7 +129,9 @@ void matrox_vga_device::crtcext_map(address_map &map)
  */
 u8 matrox_vga_device::crtcext0_address_gen_r()
 {
-	u8 res = ((vga.crtc.start_addr >> 16) & 0xf);
+	// the register value, not the scaled scanout address in vga.crtc.start_addr (that one
+	// is shifted by 2 or 3 in MGA mode, and Win95 read-modify-writes CRTCEXT0)
+	u8 res = ((vga.crtc.start_addr_latch >> 16) & 0xf);
 	res   |= ((vga.crtc.offset >> 8) & 3) << 4;
 	res   |= (m_interlace_mode) << 7;
 	return res;
@@ -428,6 +433,28 @@ void matrox_vga_device::pll_data_w(offs_t offset, u8 data)
 	if (par == 3)
 		return;
 	m_pll_data[(offset << 2) | par] = data;
+	// the address of this PLL steps N -> M -> P -> status after each write
+	// (BIOS and Linux matroxfb write N, M, P in a row, then poll the status)
+	m_pll_par = (m_pll_par & ~(3 << (offset * 2))) | ((par + 1) << (offset * 2));
+	if (offset == 0)
+		recompute_params();
+}
+
+/*
+ * Pixel clock from the TVP3026 pixel PLL
+ * fVCO = 8 * fREF * (65 - M) / (65 - N), fPLL = fVCO >> P, fREF = 14.31818 MHz
+ * (Linux matroxfb: ref_freq 114545 kHz = 8 * fREF, in = 64 - N<5:0>, feed = 64 - M<5:0>)
+ * P bit 7 enables the PLL; returns 0 when it is off or not set up
+ */
+u32 matrox_vga_device::pixel_pll_clock() const
+{
+	const u8 n = m_pll_data[0] & 0x3f;
+	const u8 m = m_pll_data[1] & 0x3f;
+	const u8 p = m_pll_data[2];
+	if (!BIT(p, 7) || n >= 63 || m >= 63)
+		return 0;
+	const u64 vco = u64(XTAL(14'318'181).value()) * 8 * (65 - m) / (65 - n);
+	return u32(vco >> (p & 3));
 }
 
 void matrox_vga_device::ramdac_indexed_map(address_map &map)
@@ -445,13 +472,19 @@ void matrox_vga_device::ramdac_indexed_map(address_map &map)
 			m_cursor_ccr = data;
 		})
 	);
-//  map(0x0f, 0x0f) LCR latch control
+	// registers kept as written: LCR latch control, CSR clock selection,
+	// palette page, GCR general control, IOC GPIO control, colour key (TODO:
+	// keying itself), MKC MCLK/loop clock control
+	for (const u8 i : { 0x0f, 0x1a, 0x1c, 0x1d, 0x2a, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39 })
+	{
+		map(i, i).lrw8(
+			NAME(([this, i] (offs_t offset) { return m_tvp_reg[i]; })),
+			NAME(([this, i] (offs_t offset, u8 data) { m_tvp_reg[i] = data; }))
+		);
+	}
 
 	map(0x18, 0x18).rw(FUNC(matrox_vga_device::truecolor_ctrl_r), FUNC(matrox_vga_device::truecolor_ctrl_w));
 	map(0x19, 0x19).rw(FUNC(matrox_vga_device::multiplex_ctrl_r), FUNC(matrox_vga_device::multiplex_ctrl_w));
-//  map(0x1a, 0x1a) CSR clock selection
-//  map(0x1c, 0x1c) palette page
-//  map(0x1d, 0x1d) GCR general control
 	// MSC misc control
 	map(0x1e, 0x1e).lrw8(
 		NAME([this] (offs_t offset) {
@@ -465,8 +498,19 @@ void matrox_vga_device::ramdac_indexed_map(address_map &map)
 			m_msc = data;
 		})
 	);
-//  map(0x2a, 0x2a) IOC GPIO control (bits 4-0, 1 = data bit as output, 0 = data bit as input)
-//  map(0x2b, 0x2b) GPIO data (bits 4-0)
+	// IOC GPIO control $2a: bits 4-0, 1 = data bit as output, 0 = data bit as input
+	// GPIO data (bits 4-0): the Millennium runs DDC over these pins
+	// (Linux i2c-matroxfb: clock bit 4, data bit 2), open drain with pull-ups;
+	// a pin set as input reads 1, no monitor answers on DDC
+	map(0x2b, 0x2b).lrw8(
+		NAME([this] (offs_t offset) {
+			const u8 ctrl = m_tvp_reg[0x2a] & 0x1f;
+			return u8((m_tvp_reg[0x2b] & ctrl) | (~ctrl & 0x1f));
+		}),
+		NAME([this] (offs_t offset, u8 data) {
+			m_tvp_reg[0x2b] = data & 0x1f;
+		})
+	);
 	// PLL Address Register
 	// bits 5-4 Loop clock PLL, 3-2 MCLK PLL, 1-0 Pixel clock PLL
 	map(0x2c, 0x2c).lrw8(
@@ -480,10 +524,6 @@ void matrox_vga_device::ramdac_indexed_map(address_map &map)
 		})
 	);
 	map(0x2d, 0x2f).rw(FUNC(matrox_vga_device::pll_data_r), FUNC(matrox_vga_device::pll_data_w));
-//  map(0x30, 0x31) color key overlay
-//  map(0x32, 0x37) color key r/g/b
-//  map(0x38, 0x38) CKC color key control
-//  map(0x39, 0x39) MKC MCLK & loop clock control
 //  map(0x3a, 0x3a) sense test
 //  map(0x3b, 0x3b) Test mode data (r/o)
 //  map(0x3c, 0x3d) CRC signal test (r/o)
@@ -639,9 +679,11 @@ uint8_t matrox_vga_device::mem_r(offs_t offset)
 	{
 		const u8 bank = svga.bank_w;
 		if (BIT(vga.sequencer.data[4], 3))
-			return svga_device::mem_linear_r(offset + (bank * 0x10000));
+			return mem_linear_r(offset + (bank * 0x10000));
 
 		// Virtual Pool/SDD banked wants it this way
+		if ((bank * 0x40000) + (offset << 2) >= m_installed_vram)
+			return 0xff;
 		return svga_device::unchained_mem_r(offset, bank * 0x40000);
 	}
 	return svga_device::mem_r(offset);
@@ -653,12 +695,31 @@ void matrox_vga_device::mem_w(offs_t offset, uint8_t data)
 	{
 		const u8 bank = svga.bank_w;
 		if (BIT(vga.sequencer.data[4], 3))
-			svga_device::mem_linear_w(offset + (bank * 0x10000), data);
-		else
+			mem_linear_w(offset + (bank * 0x10000), data);
+		else if ((bank * 0x40000) + (offset << 2) < m_installed_vram)
 			svga_device::unchained_mem_w(offset, bank * 0x40000, data);
 		return;
 	}
 	svga_device::mem_w(offset, data);
+}
+
+// Above the fitted memory nothing answers: the BIOS sizes the memory by
+// writing A5h at the last word of the page at 2 MiB and 5Ah at 4 MiB (CRTCEXT4
+// in MGA mode) and only counts a page that reads back, without an alias test,
+// so the missing memory must neither store nor mirror.
+// TODO: real open bus value unknown, assume FFh
+uint8_t matrox_vga_device::mem_linear_r(offs_t offset)
+{
+	if (offset >= m_installed_vram)
+		return 0xff;
+	return svga_device::mem_linear_r(offset);
+}
+
+void matrox_vga_device::mem_linear_w(offs_t offset, uint8_t data)
+{
+	if (offset >= m_installed_vram)
+		return;
+	svga_device::mem_linear_w(offset, data);
 }
 
 void matrox_vga_device::recompute_params()
@@ -670,11 +731,12 @@ void matrox_vga_device::recompute_params()
 	{
 		case 0: xtal = XTAL(25'174'800).value(); break;
 		case 1: xtal = XTAL(28'636'363).value(); break;
-		// TODO: stub, derives from RAMDAC PLLs
-		// MGA2064W can go up to 220 MHz from a base of 14'318'181
+		// pixel PLL of the TVP3026; 50 MHz until it is programmed
 		case 2:
 		default:
-			xtal = XTAL(50'000'000).value();
+			xtal = pixel_pll_clock();
+			if (xtal < 1'000'000)
+				xtal = XTAL(50'000'000).value();
 			break;
 	}
 
@@ -683,8 +745,8 @@ void matrox_vga_device::recompute_params()
 
 uint16_t matrox_vga_device::offset()
 {
-	// SuperVGA modes expects a fixed offset multiplier of x16
-	// win98se 800x600 expects x8 out of having interleave memory off
+	// MGA mode: units of 128 bits with interleaved memory (OPTION bit 12),
+	// 64 bits without (Linux matroxfb; win95 and win98se switch it off for 800x600)
 	if (m_mgamode)
 		return vga.crtc.offset << (3 + m_interleave_memory);
 
@@ -693,6 +755,7 @@ uint16_t matrox_vga_device::offset()
 
 uint32_t matrox_vga_device::latch_start_addr()
 {
+	// MGA mode: units of 64 bits interleaved, 32 bits otherwise
 	if (m_mgamode)
 		return vga.crtc.start_addr_latch << (2 + m_interleave_memory);
 
@@ -706,7 +769,57 @@ u16 matrox_vga_device::line_compare_mask()
 
 uint32_t matrox_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
+	// log the scanout geometry whenever it changes (debug aid for mode setting)
+	const u64 geometry = u64(m_mgamode) | (u64(m_interleave_memory) << 1)
+		| (u64(svga.rgb8_en) << 2) | (u64(svga.rgb15_en) << 3) | (u64(svga.rgb16_en) << 4)
+		| (u64(svga.rgb24_en) << 5) | (u64(svga.rgb32_en) << 6)
+		| (u64(vga.crtc.offset & 0x3ff) << 8) | (u64(vga.crtc.horz_disp_end & 0x1ff) << 18)
+		| (u64(vga.crtc.vert_disp_end & 0x7ff) << 27) | (u64(vga.crtc.start_addr_latch & 0xfffff) << 38)
+		| (u64(vga.crtc.maximum_scan_line & 0x1f) << 58);
+	if (geometry != m_geometry_logged)
+	{
+		m_geometry_logged = geometry;
+		logerror("scanout: mga %d interleave %d rgb8/15/16/24/32 %d%d%d%d%d offset %03x (%d bytes) start %05x (%d bytes) hdisp %d vdisp %d maxscan %d\n"
+			, m_mgamode, m_interleave_memory
+			, svga.rgb8_en, svga.rgb15_en, svga.rgb16_en, svga.rgb24_en, svga.rgb32_en
+			, vga.crtc.offset, offset(), vga.crtc.start_addr_latch, latch_start_addr()
+			, vga.crtc.horz_disp_end + 1, vga.crtc.vert_disp_end + 1, vga.crtc.maximum_scan_line);
+	}
+
 	svga_device::screen_update(screen, bitmap, cliprect);
+
+	// TVP3026 true colour (truecolor control bit 6): each colour component goes
+	// through its own palette RAM column, used as gamma table (Matrox colour
+	// control: contrast, colour temperature). Direct colour (bit 6 clear) bypasses it.
+	// The renderers have already widened 5/6 bit components to 8 bits by
+	// replicating the top bits, which is taken as the palette address.
+	if (m_mgamode && BIT(m_truecolor_ctrl, 6) && (svga.rgb15_en || svga.rgb16_en || svga.rgb24_en || svga.rgb32_en))
+	{
+		u8 lut_r[256], lut_g[256], lut_b[256];
+		bool identity = true;
+		for (int i = 0; i < 256; i++)
+		{
+			const rgb_t c = pen_color(i);
+			lut_r[i] = c.r();
+			lut_g[i] = c.g();
+			lut_b[i] = c.b();
+			if (lut_r[i] != i || lut_g[i] != i || lut_b[i] != i)
+				identity = false;
+		}
+		if (!identity)
+		{
+			for (int y = cliprect.min_y; y <= cliprect.max_y; y++)
+			{
+				u32 *const line = &bitmap.pix(y);
+				for (int x = cliprect.min_x; x <= cliprect.max_x; x++)
+				{
+					const rgb_t p(line[x]);
+					line[x] = rgb_t(lut_r[p.r()], lut_g[p.g()], lut_b[p.b()]);
+				}
+			}
+		}
+	}
+
 	// HW cursor
 	const u8 cursor_mode = (BIT(m_cursor_ccr, 7) ? m_cursor_dcc : m_cursor_ccr) & 3;
 

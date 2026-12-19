@@ -13,7 +13,7 @@
 class matrox_vga_device :  public svga_device
 {
 public:
-	// SDD refresh rates are doubled (warrants PLL hookup), overlay
+	// TODO: overlay, interlace
 	static constexpr feature_type imperfect_features() { return feature::GRAPHICS; }
 
 	matrox_vga_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
@@ -22,12 +22,33 @@ public:
 
 	virtual uint8_t mem_r(offs_t offset) override;
 	virtual void mem_w(offs_t offset, uint8_t data) override;
+	virtual uint8_t mem_linear_r(offs_t offset) override;
+	virtual void mem_linear_w(offs_t offset, uint8_t data) override;
+
+	// memory fitted on the board (2, 4 or 8 MiB); the buffer is always vram_size
+	void set_installed_vram(u32 size) { m_installed_vram = size; }
+	u32 installed_vram() const { return m_installed_vram; }
 
 	// TODO: polarity select
 	bool vsync_status() { return vga_vsync(); }
 	u32 vcount_r() { return screen().vpos() & 0xfff; }
 
-	void set_option_interleave(u8 state) { m_interleave_memory = state;	}
+	// OPTION interleave: memory 64 bits wide, CRTC offset and start address in larger units
+	void set_option_interleave(u8 state) { m_interleave_memory = state; }
+
+	// drawing engine side, same window as the host sees
+	u8 read_memory(u32 address)
+	{
+		address %= vga.svga_intf.vram_size;
+		return (address < m_installed_vram) ? vga.memory[address] : 0xff;
+	}
+
+	void write_memory(u32 address, u8 data)
+	{
+		address %= vga.svga_intf.vram_size;
+		if (address < m_installed_vram)
+			vga.memory[address] = data;
+	}
 
 	virtual uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect) override;
 
@@ -69,7 +90,9 @@ private:
 	u8 m_crtcext_horz_half_count = 0;
 	bool m_mgamode = false;
 	bool m_interlace_mode = false;
-	u8 m_interleave_memory;
+	u8 m_interleave_memory = 0;
+	u32 m_installed_vram = 8 * 1024 * 1024;
+	u64 m_geometry_logged = 0;
 
 	// RAMDAC
 	u8 ramdac_ext_indexed_r();
@@ -102,9 +125,11 @@ private:
 
 	// PLL
 	u8 pll_data_r(offs_t offset);
+	u32 pixel_pll_clock() const;
 	void pll_data_w(offs_t offset, u8 data);
 
 	u8 m_pll_par = 0;
+	u8 m_tvp_reg[0x40]{};
 	u8 m_pll_data[12]{};
 };
 

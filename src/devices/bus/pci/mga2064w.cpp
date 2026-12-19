@@ -13,6 +13,9 @@
 //#define LOG_OUTPUT_FUNC osd_printf_info
 #include "logmacro.h"
 
+#include <cstdlib>
+#include <vector>
+
 #define LOGWARN(...)            LOGMASKED(LOG_WARN, __VA_ARGS__)
 #define LOGALIAS(...)           LOGMASKED(LOG_ALIAS, __VA_ARGS__)
 #define LOGDRAW(...)            LOGMASKED(LOG_DRAW, __VA_ARGS__)
@@ -25,7 +28,7 @@ mga2064w_device::mga2064w_device(const machine_config &mconfig, const char *tag,
 	, device_memory_interface(mconfig, *this)
 	, m_vga(*this, "vga")
 	, m_bios(*this, "bios")
-	, m_option(0)
+	, m_config(*this, "CONFIG")
 {
 	// TODO: class code strapped thru vgaboot strap pin MDQ<5>
 	// i.e. can be 0x038000 if that's off
@@ -53,6 +56,20 @@ const tiny_rom_entry *mga2064w_device::device_rom_region() const
 	return ROM_NAME(mga2064w);
 }
 
+static INPUT_PORTS_START( mga2064w )
+	PORT_START("CONFIG")
+	// 2 or 4 MiB on the board; 8 MiB is a 4 MiB board with an MGA-MEM module on top
+	PORT_CONFNAME( 0x03, 0x01, "Video RAM" )
+	PORT_CONFSETTING(    0x00, "2 MB" )
+	PORT_CONFSETTING(    0x01, "4 MB" )
+	PORT_CONFSETTING(    0x02, "8 MB (with MGA-MEM)" )
+INPUT_PORTS_END
+
+ioport_constructor mga2064w_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME( mga2064w );
+}
+
 void mga2064w_device::device_add_mconfig(machine_config &config)
 {
 	screen_device &screen(SCREEN(config, "screen"));
@@ -67,39 +84,53 @@ void mga2064w_device::device_add_mconfig(machine_config &config)
 void mga2064w_device::device_start()
 {
 	pci_card_device::device_start();
+
+	save_item(NAME(m_option));
+	save_item(NAME(m_ien));
+	save_item(NAME(m_opmode));
+	save_item(NAME(m_softreset));
+	save_item(NAME(m_mgabase1_real_index));
 	// NOTE: following is swapped on G400
-	add_map(    16*1024, M_MEM,          FUNC(mga2064w_device::mgabase1_map));
+	add_map(    16*1024, M_MEM, FUNC(mga2064w_device::mgabase1_map));
 	add_map(8*1024*1024, M_MEM | M_PREF, FUNC(mga2064w_device::mgabase2_map));
 	//  add_rom_from_region();
 
 	add_rom((u8 *)m_bios->base(), 0x10000);
-
-	save_item(NAME(m_option));
-	save_item(NAME(m_mgabase1_real_index));
 }
 
 void mga2064w_device::device_reset()
 {
 	pci_card_device::device_reset();
 
-	// bit 7 (PCI reserved) hardwired to 1 for continouous address/data stepping for read access
+	// bit 7 hardwired to 1 for continuous address/data stepping
 	command = 0x0080;
-	// VGA snoop enabled only if OPTION vgaioen is enabled
+	// I/O, memory and VGA palette snoop
 	command_mask = 0x0023;
-	// fast back-to-back capable, medium DEVSEL#
+	// fast back-to-back capable, medium DEVSEL# (same as lspci shows for a real card)
 	status = 0x0280;
 
 	// INTA#
 	intr_pin = 1;
-
-	// TODO: strapped
-	m_option = (1 << 30) | (1 << 8);
-	m_vga->set_option_interleave(0);
-
-	// TODO: under soft reset
 	m_mgabase1_real_index = 0;
 	m_dwgreg.state = DRAW_IDLE;
+	// TODO: real reset values unknown; no clipping and all planes writable
+	m_dwgreg.plnwt = ~0U;
+	m_dwgreg.cxleft = 0;
+	m_dwgreg.cxright = 0x7ff;
+	m_dwgreg.cytop = 0;
+	m_dwgreg.cybot = 0x7fffff;
 
+	// read at reset, as the memory sizing of the BIOS only runs at boot
+	static const u32 vram_sizes[] = { 2, 4, 8, 8 };
+	m_vga->set_installed_vram(vram_sizes[m_config->read() & 3] * 1024 * 1024);
+
+	// TODO: the reset values come from straps (VGA boot, BIOS enable);
+	// assumed: VGA I/O and BIOS on as on a card that boots as VGA
+	m_option = 0x40000100;
+	m_ien = 0;
+	m_opmode = 0;
+	m_softreset = 0;
+	m_vga->set_option_interleave(BIT(m_option, 12));
 	remap_cb();
 }
 
@@ -121,22 +152,38 @@ void mga2064w_device::config_map(address_map &map)
 void mga2064w_device::mgabase1_map(address_map &map)
 {
 	map(0x0000, 0x1bff).rw(FUNC(mga2064w_device::dmawin_idump_r), FUNC(mga2064w_device::dmawin_iload_w));
-	// TODO: Power PC endian mode applies to ranges $1c00 ~ $1eff
 	map(0x1c00, 0x1cff).m(FUNC(mga2064w_device::dwgreg_map));
-	map(0x1d00, 0x1dff).lw32(
-		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
-			space(AS_IO).write_dword(0x1c00 + offset * 4, data, mem_mask);
-			draw_trigger();
-		})
-	);
+	// same registers, a write here also starts the drawing engine
+	map(0x1d00, 0x1dff).w(FUNC(mga2064w_device::dwgreg_go_w));
 //  map(0x1e00, 0x1eff) HSTREG Host registers
 	map(0x1e10, 0x1e13).r(FUNC(mga2064w_device::fifo_status_r));
 	map(0x1e14, 0x1e17).r(FUNC(mga2064w_device::status_r));
-//  map(0x1e18, 0x1e1b) ICLEAR
-//  map(0x1e1c, 0x1e1f) IEN
+	// ICLEAR: no interrupt sources are emulated yet, nothing to clear
+	map(0x1e18, 0x1e1b).lw32(NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
+		LOG("ICLEAR %08x & %08x\n", data, mem_mask);
+	}));
+	// IEN, kept as written (TODO: VSYNC / drawing engine interrupts)
+	map(0x1e1c, 0x1e1f).lrw32(
+		NAME([this] (offs_t offset) { return m_ien; }),
+		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
+			COMBINE_DATA(&m_ien);
+			LOG("IEN %08x & %08x -> %08x\n", data, mem_mask, m_ien);
+		})
+	);
 	map(0x1e20, 0x1e23).r(m_vga, FUNC(matrox_vga_device::vcount_r));
-//  map(0x1e40, 0x1e43) Reset
-//  map(0x1e54, 0x1e57) OPMODE
+	// RESET (bit 0 soft reset of the drawing engine), kept as written
+	map(0x1e40, 0x1e43).lrw32(
+		NAME([this] (offs_t offset) { return m_softreset; }),
+		NAME([this] (offs_t offset, u32 data, u32 mem_mask) { COMBINE_DATA(&m_softreset); })
+	);
+	// OPMODE: dmamod (bits 3-2) selects how writes to the DMA window are taken;
+	// only blit mode (ILOAD data) is emulated, the Win95 driver switches
+	// between 0 and blit mode around every ILOAD
+	// TODO: general purpose / vector DMA (register packets), dirdatasiz byte swapping
+	map(0x1e54, 0x1e57).lrw32(
+		NAME([this] (offs_t offset) { return m_opmode; }),
+		NAME([this] (offs_t offset, u32 data, u32 mem_mask) { COMBINE_DATA(&m_opmode); })
+	);
 //  map(0x1f00, 0x1fff) VGA CRTC linear I/O
 	map(0x1fb0, 0x1fdf).m(m_vga, FUNC(matrox_vga_device::io_map));
 	map(0x3c00, 0x3c1f).m(m_vga, FUNC(matrox_vga_device::ramdac_ext_map));
@@ -150,7 +197,7 @@ void mga2064w_device::mgabase2_map(address_map &map)
 
 // assume all registers to work with dword accesses only
 // all signed registers are in two's complement.
-// Accessing 0x1dxx mirrors this map and starts the drawing engine
+// Accessing 0x1dxx mirrors this map and starts the drawing engine (dwgreg_go_w),
 // will otherwise treat iload / idump access as register access,
 // it's also necessary for anything like BMONOLEF to work at least.
 void mga2064w_device::dwgreg_map(address_map &map)
@@ -172,7 +219,9 @@ void mga2064w_device::dwgreg_map(address_map &map)
 	map(0x0010, 0x0017).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
 			LOGDRAW("dwgreg: PAT%d %08x & %08x\n", offset, data, mem_mask);
-			// TODO: alternate way to load SRC registers, in 8x8 Windows format
+			// 8x8 mono pattern, one byte per row, leftmost pixel in bit 7
+			// (X.org: BIT_ORDER_IN_BYTE_MSBFIRST); loads SRC0/SRC1
+			COMBINE_DATA(&m_dwgreg.src[offset]);
 		})
 	);
 	// PLNWT
@@ -205,30 +254,23 @@ void mga2064w_device::dwgreg_map(address_map &map)
 		})
 	);
 	// XYSTRT
-	// alternate way to load up XDST/YDST/AR[5]/AR[6]
 	map(0x0040, 0x0043).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
 			LOGDRAW("dwgreg: XYSTRT %08x & %08x\n", data, mem_mask);
-			if (ACCESSING_BITS_0_15)
-			{
-				const s32 lo_data = util::sext(data & 0xffff, 16);
-				m_dwgreg.xdst = lo_data;
-				m_dwgreg.ar[5] = lo_data;
-			}
-
-			if (ACCESSING_BITS_16_31)
-			{
-				const s32 hi_data = util::sext(data >> 16, 16);
-				m_dwgreg.ydst = hi_data;
-				m_dwgreg.ar[6] = hi_data;
-			}
+			// loads XDST and AR5 with x, YDST and AR6 with y (signed 16-bit each)
+			m_dwgreg.xdst = s16(data & 0xffff);
+			m_dwgreg.ydst = s16(data >> 16);
+			m_dwgreg.ar[5] = u32(s32(s16(data & 0xffff)));
+			m_dwgreg.ar[6] = u32(s32(s16(data >> 16)));
 		})
 	);
 	// XYEND
 	map(0x0044, 0x0047).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
 			LOGDRAW("dwgreg: XYEND %08x & %08x\n", data, mem_mask);
-			// TODO: alternate way to load AR0 / AR2
+			// loads AR0 with the end x and AR2 with the end y (AUTOLINE only)
+			m_dwgreg.ar[0] = u32(s32(s16(data & 0xffff)));
+			m_dwgreg.ar[2] = u32(s32(s16(data >> 16)));
 		})
 	);
 	// SHIFT
@@ -244,7 +286,8 @@ void mga2064w_device::dwgreg_map(address_map &map)
 				, (data >> 16) & 0x7f
 				, (data >> 16) & 0x3f
 			);
-			// TODO: related to PAT0 / PAT1 registers
+			// x_off (bits 2-0) and y_off (bits 6-4) shift the 8x8 pattern
+			COMBINE_DATA(&m_dwgreg.shift);
 		})
 	);
 	// SGN
@@ -252,7 +295,6 @@ void mga2064w_device::dwgreg_map(address_map &map)
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
 			LOGDRAW("dwgreg: SGN %08x & %08x\n", data, mem_mask);
 			COMBINE_DATA(&m_dwgreg.sgn);
-
 			LOGDRAW("\tsdydxl %s|scanleft %d|sdxl %s|sdy %s|sdxr %d\n"
 				, BIT(data, 0) ? "x major axis" : "y major axis"
 				// sdydxl and scanleft are shared
@@ -302,14 +344,14 @@ void mga2064w_device::dwgreg_map(address_map &map)
 		})
 	);
 	// YDSTLEN
-	// alternative way to access YDST (bits 31-16) and LEN (15-0) with a single dword
 	map(0x0088, 0x008b).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
+			// alternative way to access YDST (bits 31-16) and LEN (15-0) with a single dword
 			m_dwgreg.len = data & 0xffff;
 			m_dwgreg.ydst = util::sext(data >> 16, 16);
 			LOGDRAW("dwgreg: YDSTLEN %08x & %08x (YDST %d|LEN %d)\n"
 				, data, mem_mask
-				, data >> 16, m_dwgreg.len
+				, m_dwgreg.ydst, m_dwgreg.len
 			);
 		})
 	);
@@ -321,17 +363,18 @@ void mga2064w_device::dwgreg_map(address_map &map)
 			LOGDRAW("dwgreg: PITCH %08x & %08x %d|ylin %d %s\n"
 				, data, mem_mask
 				, m_dwgreg.pitch
-				, m_dwgreg.ylin, m_dwgreg.ylin ? "linear format" : "xy format"
+				, BIT(data, 15), BIT(data, 15) ? "linear format" : "xy format"
 			);
 		})
 	);
 	// YDST
 	map(0x0090, 0x0093).lw32(
 		NAME([this] (offs_t offset, u32 data, u32 mem_mask) {
-			// signed 22-bits here
+			// xy format (PITCH ylin = 0): signed 22-bit row
+			// linear format (ylin = 1): address of the line in units of 32 pixels,
+			// sellin then holds the low bits of y for the pattern row
 			m_dwgreg.ydst = util::sext(data & 0x3fffff, 22);
 			m_dwgreg.sellin = (data >> 29) & 7;
-			// TODO: depends on ylin for bit meaning
 			LOGDRAW("dwgreg: YDST %08x & %08x|ydst %08x|sellin %d\n"
 				, data, mem_mask
 				, m_dwgreg.ydst
@@ -437,14 +480,15 @@ void mga2064w_device::dwgctl_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	COMBINE_DATA(&m_dwgreg.dwgctl);
 	LOGDRAW("dwgreg: DWGCTL -> %08x & %08x\n", data, mem_mask);
+	// arzero/sgnzero/shftzero clear the registers when DWGCTL is written;
+	// drivers write AR0-AR6/SGN afterwards and those values count (Win95 trapezoids,
+	// Linux matroxfb sets SGN for upward copies after a DWGCTL with sgnzero)
 	if (BIT(m_dwgreg.dwgctl, 12))
 		std::fill(std::begin(m_dwgreg.ar), std::end(m_dwgreg.ar), 0);
 	if (BIT(m_dwgreg.dwgctl, 13))
 		m_dwgreg.sgn = 0;
-	// TODO: handle once we have SHIFT handling
-	//if (BIT(m_dwgreg.dwgctl, 14))
-	//	m_dwgreg.shift = 0;
-
+	if (BIT(m_dwgreg.dwgctl, 14))
+		m_dwgreg.shift = 0;
 	const char *const opcode_mnemonics[16] = {
 		"LINE_OPEN", "AUTOLINE_OPEN", "LINE_CLOSE", "AUTOLINE_CLOSE",
 		"TRAP",      "TEXTURE_TRAP",  "<reserved>", "<reserved>",
@@ -495,7 +539,7 @@ void mga2064w_device::dwgctl_w(offs_t offset, u32 data, u32 mem_mask)
 void mga2064w_device::maccess_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	const char *const pwidth_mnemonics[4] = {
-		"PW8", "PW16", "PW32", "PW16"
+		"PW8", "PW16", "PW32", "PW24"
 	};
 	COMBINE_DATA(&m_dwgreg.maccess);
 	LOGDRAW("dwgreg: MACCESS %08x & %08x\n", data, mem_mask);
@@ -534,20 +578,399 @@ u32 mga2064w_device::status_r()
 	return m_vga->vsync_status() << 3;
 }
 
+void mga2064w_device::dwgreg_go_w(offs_t offset, u32 data, u32 mem_mask)
+{
+	space(AS_IO).write_dword(0x1c00 + offset * 4, data, mem_mask);
+	draw_trigger();
+}
+
+/*
+ * Drawing engine, pixel level
+ *
+ * In xy mode a pixel is at YDSTORG + y * PITCH + x (in pixels), MACCESS pwidth
+ * gives its size. Clipping: CXLEFT <= x <= CXRIGHT, YTOP <= YDSTORG + y * PITCH <= YBOT
+ * (YTOP/YBOT are pixel addresses, as X.org programs them). PLNWT masks the bits
+ * written, the boolean op (bop) combines source S and destination D.
+ */
+int mga2064w_device::pixel_bytes() const
+{
+	static const int bytes[4] = { 1, 2, 4, 3 };
+	return bytes[m_dwgreg.maccess & 3];
+}
+
+u32 mga2064w_device::read_pixel(u32 address)
+{
+	const int n = pixel_bytes();
+	const u32 byte_address = address * n;
+	u32 res = 0;
+	for (int i = 0; i < n; i++)
+		res |= m_vga->read_memory(byte_address + i) << (i * 8);
+	return res;
+}
+
+void mga2064w_device::write_pixel(u32 address, u32 source, bool use_bop)
+{
+	const int n = pixel_bytes();
+	const u32 byte_address = address * n;
+	const u32 dest = read_pixel(address);
+	u32 res = source;
+	if (use_bop)
+	{
+		// bop is the truth table of S and D: bit (S << 1 | D)
+		const u8 bop = (m_dwgreg.dwgctl >> 16) & 0xf;
+		res = (BIT(bop, 0) ? (~source & ~dest) : 0)
+			| (BIT(bop, 1) ? (~source & dest) : 0)
+			| (BIT(bop, 2) ? (source & ~dest) : 0)
+			| (BIT(bop, 3) ? (source & dest) : 0);
+	}
+	res = (dest & ~m_dwgreg.plnwt) | (res & m_dwgreg.plnwt);
+	for (int i = 0; i < n; i++)
+		m_vga->write_memory(byte_address + i, (res >> (i * 8)) & 0xff);
+}
+
+void mga2064w_device::plot(s32 x, s32 y, u32 source, bool use_bop)
+{
+	if (x < m_dwgreg.cxleft || x > m_dwgreg.cxright)
+		return;
+	// y is a row (xy format) or a line address in units of 32 pixels (linear format)
+	const s64 line = s64(m_dwgreg.ydstorg) + s64(y) * (m_dwgreg.ylin ? 32 : m_dwgreg.pitch);
+	// YTOP/YBOT hold the addresses of the first and last line (both included),
+	// so the line address is compared, not the pixel address
+	if (line < m_dwgreg.cytop || line > m_dwgreg.cybot)
+		return;
+	write_pixel(u32(line + x), source, use_bop);
+}
+
+// distance between two lines in the units of YDST
+s32 mga2064w_device::row_step() const
+{
+	return m_dwgreg.ylin ? (m_dwgreg.pitch >> 5) : 1;
+}
+
+// 8x8 pattern from SRC0/SRC1 (PAT0/PAT1), screen origin, moved by SHIFT
+bool mga2064w_device::pattern_bit(s32 x, s32 y) const
+{
+	const int col = (x + (m_dwgreg.shift & 7)) & 7;
+	const int row = (y + ((m_dwgreg.shift >> 4) & 7)) & 7;
+	const u32 word = m_dwgreg.src[row >> 2];
+	return BIT(word, (row & 3) * 8 + (7 - col));
+}
+
+// colour of a monochrome source bit: FCOL for 1, BCOL for 0 unless transc
+u32 mga2064w_device::mono_color(bool bit, bool &draw) const
+{
+	draw = bit || !BIT(m_dwgreg.dwgctl, 30);
+	return bit ? m_dwgreg.fcol : m_dwgreg.bcol;
+}
+
+/*
+ * TRAP: trapezoid fill, a rectangle when AR0-AR6 are zero (arzero)
+ *
+ * Each line fills FXLEFT up to FXRIGHT (excluded) if FXLEFT < FXRIGHT.
+ * Left edge: AR0 = dy, AR1 = error term, AR2 = -|dx|, SGN sdxl (bit 1) x decreases
+ * Right edge: AR6 = dy, AR4 = error term, AR5 = -|dx|, SGN sdxr (bit 5) x decreases
+ * After a line the edge moves one step in x while the error term is negative,
+ * adding dy each time, then the error term gets -|dx|. This is the stepping X.org
+ * relies on (error term = -|dx| - e with its own Bresenham error e), and the
+ * Win95 driver's values give the rounded edge positions with it.
+ * SGN sdy (bit 2): the lines go upwards.
+ * Solid uses FCOL, otherwise the 8x8 mono pattern (FCOL/BCOL, transc).
+ * TODO: colour patterns, TRAP in linear mode
+ */
+static inline void trap_edge_step(s32 &x, s32 &err, s32 dy, s32 minor, s32 sx)
+{
+	if (err < 0 && dy > 0)
+	{
+		const s32 n = (-err + dy - 1) / dy;
+		x += sx * n;
+		err += n * dy;
+	}
+	err += minor;
+}
+
+void mga2064w_device::draw_trap()
+{
+	if (BIT(m_dwgreg.dwgctl, 7))
+	{
+		LOGWARN("\tTRAP in linear mode (unemulated)\n");
+		return;
+	}
+	const bool solid = BIT(m_dwgreg.dwgctl, 11);
+	const u8 bltmod = (m_dwgreg.dwgctl >> 25) & 0xf;
+	if (!solid && bltmod != 0 && bltmod != 4)
+		LOGWARN("\tTRAP pattern with bltmod %d unemulated (treated as mono)\n", bltmod);
+
+	const u32 sgn = m_dwgreg.sgn;
+	const s32 dyl = util::sext(m_dwgreg.ar[0], 18);
+	s32 errl = util::sext(m_dwgreg.ar[1], 18);
+	const s32 incl = util::sext(m_dwgreg.ar[2], 18);
+	s32 errr = util::sext(m_dwgreg.ar[4], 18);
+	const s32 incr = util::sext(m_dwgreg.ar[5], 18);
+	const s32 dyr = util::sext(m_dwgreg.ar[6], 18);
+	const s32 sxl = BIT(sgn, 1) ? -1 : 1;
+	const s32 sxr = BIT(sgn, 5) ? -1 : 1;
+	const s32 ystep = BIT(sgn, 2) ? -row_step() : row_step();
+	s32 xl = m_dwgreg.fxleft;
+	s32 xr = m_dwgreg.fxright;
+	s32 y = m_dwgreg.ydst;
+
+	for (int i = 0; i < m_dwgreg.len; i++)
+	{
+		// the pattern row comes from sellin in linear format
+		const s32 prow = m_dwgreg.ylin ? (m_dwgreg.sellin + (BIT(sgn, 2) ? -i : i)) : y;
+		for (s32 x = std::max<s32>(xl, m_dwgreg.cxleft); x < xr && x <= m_dwgreg.cxright; x++)
+		{
+			if (solid)
+				plot(x, y, m_dwgreg.fcol);
+			else
+			{
+				bool draw;
+				const u32 color = mono_color(pattern_bit(x, prow), draw);
+				if (draw)
+					plot(x, y, color);
+			}
+		}
+		trap_edge_step(xl, errl, dyl, incl, sxl);
+		trap_edge_step(xr, errr, dyr, incr, sxr);
+		y += ystep;
+	}
+	m_dwgreg.fxleft = s16(xl);
+	m_dwgreg.fxright = s16(xr);
+	m_dwgreg.ar[1] = u32(errl);
+	m_dwgreg.ar[4] = u32(errr);
+	m_dwgreg.ydst = y;
+}
+
+/*
+ * LINE / AUTOLINE (Bresenham)
+ *
+ * a = max(|dx|, |dy|), b = min(|dx|, |dy|)
+ * AR0 = 2b, AR1 = 2b - a - 1 + bias (error term), AR2 = 2b - 2a; the minor axis
+ * steps while the error term is >= 0
+ * bias (AUTOLINE): sdy, i.e. 1 for lines going up; a tie (exactly half a pixel)
+ * then falls as in the Win95 GDI reference (GDITEST 16 bpp: the octant rule of
+ * NT/Wine differed on the 2:1 rays to the lower left and upper right)
+ * SGN: sdydxl (bit 0) x is the major axis, sdxl (bit 1) x decreases, sdy (bit 2) y decreases
+ * LINE starts at XDST/YDST and steps LEN times; AUTOLINE works it out from
+ * XDST/YDST (loaded by XYSTRT) and XYEND (AR0/AR2) and leaves the end point
+ * as the next start. _OPEN leaves out the last pixel, _CLOSE draws it.
+ */
+void mga2064w_device::draw_line(bool autoinit, bool close)
+{
+	s32 x, y, err, inc_minor, inc_major;
+	int steps;
+	bool x_major, neg_x, neg_y;
+
+	s32 end_x = 0, end_y = 0;
+	if (autoinit)
+	{
+		// start at XDST/YDST: XYSTRT loads them (and AR5/AR6), a driver may also
+		// write them directly or rely on the end of the previous line
+		x = m_dwgreg.xdst;
+		y = m_dwgreg.ydst;
+		end_x = s32(m_dwgreg.ar[0]);
+		end_y = s32(m_dwgreg.ar[2]);
+		const s32 dx = end_x - x;
+		const s32 dy = end_y - y;
+		const s32 adx = std::abs(dx);
+		const s32 ady = std::abs(dy);
+		x_major = adx >= ady;
+		neg_x = dx < 0;
+		neg_y = dy < 0;
+		const s32 a = x_major ? adx : ady;
+		const s32 b = x_major ? ady : adx;
+		inc_major = 2 * b;
+		const s32 bias = neg_y ? 1 : 0;
+		err = 2 * b - a - 1 + bias;
+		inc_minor = 2 * b - 2 * a;
+		steps = a;
+		// the engine leaves its working values behind as with LINE
+		m_dwgreg.ar[0] = u32(inc_major);
+		m_dwgreg.ar[1] = u32(err);
+		m_dwgreg.ar[2] = u32(inc_minor);
+		m_dwgreg.sgn = (x_major ? 1 : 0) | (neg_x ? 2 : 0) | (neg_y ? 4 : 0);
+		m_dwgreg.len = a;
+	}
+	else
+	{
+		if (BIT(m_dwgreg.dwgctl, 7))
+		{
+			LOGWARN("\tLINE in linear mode (unemulated)\n");
+			return;
+		}
+		x = m_dwgreg.xdst;
+		y = m_dwgreg.ydst;
+		inc_major = util::sext(m_dwgreg.ar[0], 18);
+		err = util::sext(m_dwgreg.ar[1], 18);
+		inc_minor = util::sext(m_dwgreg.ar[2], 18);
+		const u32 sgn = m_dwgreg.sgn;
+		x_major = BIT(sgn, 0);
+		neg_x = BIT(sgn, 1);
+		neg_y = BIT(sgn, 2);
+		steps = m_dwgreg.len;
+	}
+
+	if (!BIT(m_dwgreg.dwgctl, 11))
+		LOGWARN("\tLINE without solid, line style unemulated (drawn solid)\n");
+
+	const s32 sx = neg_x ? -1 : 1;
+	const s32 sy = neg_y ? -1 : 1;
+	for (int i = 0; i < steps + (close ? 1 : 0); i++)
+	{
+		plot(x, y, m_dwgreg.fcol);
+		if (x_major)
+			x += sx;
+		else
+			y += sy;
+		if (err >= 0)
+		{
+			if (x_major)
+				y += sy;
+			else
+				x += sx;
+			err += inc_minor;
+		}
+		else
+			err += inc_major;
+	}
+	m_dwgreg.ar[1] = u32(err);
+	if (autoinit)
+	{
+		// the end point becomes the start of the next line (polylines)
+		x = end_x;
+		y = end_y;
+		m_dwgreg.ar[5] = u32(x);
+		m_dwgreg.ar[6] = u32(y);
+	}
+	m_dwgreg.xdst = x;
+	m_dwgreg.ydst = y;
+}
+
+/*
+ * BITBLT (BFCOL) and FBITBLT, xy mode
+ *
+ * AR3 source start, AR0 source end (pixel addresses), AR5 source y step (signed),
+ * FXLEFT..FXRIGHT destination columns (right edge included), YDST/LEN rows.
+ * SGN scanleft: AR3 is the right end of the line; sdy: the rows go upwards
+ * (Linux matroxfb and X.org program it this way).
+ * FBITBLT is the fast copy without boolean op and plane mask (always left to right).
+ * Each line goes through a buffer, so overlapping copies on one line are right.
+ */
+void mga2064w_device::draw_bitblt_copy(bool fast)
+{
+	const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+	if (w <= 0)
+		return;
+	const u32 sgn = m_dwgreg.sgn;
+	const bool scanleft = !fast && BIT(sgn, 0);
+	const s32 dy = BIT(sgn, 2) ? -row_step() : row_step();
+	const s32 src_step = util::sext(m_dwgreg.ar[5], 18);
+	s32 src = util::sext(m_dwgreg.ar[3], 24);
+	s32 y = m_dwgreg.ydst;
+	const u32 plnwt = m_dwgreg.plnwt;
+	if (fast)
+		m_dwgreg.plnwt = ~0U;
+
+	std::vector<u32> line(w);
+	for (int i = 0; i < m_dwgreg.len; i++)
+	{
+		const s32 src_left = scanleft ? src - (w - 1) : src;
+		for (s32 xi = 0; xi < w; xi++)
+			line[xi] = read_pixel(u32(src_left + xi));
+		for (s32 xi = 0; xi < w; xi++)
+			plot(m_dwgreg.fxleft + xi, y, line[xi], !fast);
+		src += src_step;
+		y += dy;
+	}
+	m_dwgreg.plnwt = plnwt;
+	m_dwgreg.ar[3] = u32(src);
+	m_dwgreg.ar[0] = u32(s32(m_dwgreg.ar[0]) + src_step * m_dwgreg.len);
+	m_dwgreg.ydst = y;
+}
+
+/*
+ * BITBLT with the pattern bit: 8x8 colour pattern (Win95 dithered brushes at 256 colours)
+ *
+ * The pattern sits in off-screen memory, one row every AR5 pixels (32 from the
+ * Win95C driver), the block aligned to 8 rows. AR3 points at the pattern pixel
+ * for FXLEFT/YDST: bits 2-0 are the column, AR3 / AR5 mod 8 the row, both lined
+ * up with the screen (x & 7, y & 7). The engine runs through the pattern
+ * modulo 8 in x and y; AR0 (end of the row) and the scan direction don't change
+ * which pattern pixel lands on a destination pixel.
+ * Seen with LEN 1 per scanline (CorelDRAW fills) and whole rectangles with sdy.
+ */
+void mga2064w_device::draw_bitblt_pattern()
+{
+	const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+	if (w <= 0)
+		return;
+	s32 pitch = util::sext(m_dwgreg.ar[5], 18);
+	if (pitch <= 0)
+		pitch = 8;
+	const u32 start = m_dwgreg.ar[3] & 0xffffff;
+	const u32 x0 = start & 7;
+	const u32 row_addr = start - x0;
+	const u32 row0 = (row_addr / pitch) & 7;
+	const u32 base = row_addr - row0 * pitch;
+	const bool up = BIT(m_dwgreg.sgn, 2);
+	const s32 dy = up ? -row_step() : row_step();
+
+	u32 pat[8][8];
+	for (int r = 0; r < 8; r++)
+		for (int x = 0; x < 8; x++)
+			pat[r][x] = read_pixel(base + r * pitch + x);
+
+	s32 y = m_dwgreg.ydst;
+	for (int i = 0; i < m_dwgreg.len; i++, y += dy)
+	{
+		const u32 r = (row0 + (up ? -i : i)) & 7;
+		for (s32 xi = 0; xi < w; xi++)
+			plot(m_dwgreg.fxleft + xi, y, pat[r][(x0 + xi) & 7], true);
+	}
+	m_dwgreg.ydst = y;
+}
+
+/*
+ * BITBLT with a monochrome source (colour expansion)
+ * AR3 start bit address in video memory (26 bits for 8 MB); BMONOLEF takes bit 0 of a byte first,
+ * BMONOWF bit 7. xy (X.org): AR5 is the bit step from row to row; linear (Win95
+ * text): the bits run on from row to row. 1 = FCOL, 0 = BCOL unless transc.
+ * FXLEFT..FXRIGHT (included) and YDST/LEN give the area.
+ */
+void mga2064w_device::draw_bitblt_mono(bool linear)
+{
+	const bool lsb_first = ((m_dwgreg.dwgctl >> 25) & 0xf) == 0;
+	const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+	if (w <= 0)
+		return;
+	const s32 step = linear ? w : util::sext(m_dwgreg.ar[5], 18);
+	const s32 ystep = BIT(m_dwgreg.sgn, 2) ? -row_step() : row_step();
+	// bit address: 8 MB need 26 bits (Win95 1024x768x24/32 keeps its font cache above 2 MB)
+	u32 src = m_dwgreg.ar[3] & 0x3ffffff;
+	s32 y = m_dwgreg.ydst;
+	for (int i = 0; i < m_dwgreg.len; i++, src += step, y += ystep)
+	{
+		for (s32 xi = 0; xi < w; xi++)
+		{
+			const u32 bitaddr = (src + xi) & 0x3ffffff;
+			const u8 byte = m_vga->read_memory(bitaddr >> 3);
+			const bool bit = BIT(byte, lsb_first ? (bitaddr & 7) : (7 - (bitaddr & 7)));
+			bool draw;
+			const u32 color = mono_color(bit, draw);
+			if (draw)
+				plot(m_dwgreg.fxleft + xi, y, color);
+		}
+	}
+	m_dwgreg.ar[3] = src & 0x3ffffff;
+	m_dwgreg.ydst = y;
+}
+
 void mga2064w_device::draw_trigger()
 {
 	LOGDRAW("\tstart trigger\n");
 	const u8 opcod = m_dwgreg.dwgctl & 0xf;
-	const u8 bop = (m_dwgreg.dwgctl >> 16) & 0xf;
 	const u8 bltmod = (m_dwgreg.dwgctl >> 25) & 0xf;
 
-	const s32 ystart = m_dwgreg.ydst;
-	const s32 yend = ystart + m_dwgreg.len;
-	const s32 xstart = m_dwgreg.fxleft;
-	const s32 xend = m_dwgreg.fxright;
-	const bool transc = BIT(m_dwgreg.dwgctl, 30);
-
-	// TODO: we should be out of IDUMP/ILOAD phases over the next trigger most of the time.
 	if (m_dwgreg.state != DRAW_IDLE)
 		LOGWARN("\t(in-flight! %d)\n", m_dwgreg.state);
 
@@ -555,113 +978,41 @@ void mga2064w_device::draw_trigger()
 
 	switch(opcod)
 	{
+		// LINE_OPEN / AUTOLINE_OPEN / LINE_CLOSE / AUTOLINE_CLOSE
+		case 0: case 1: case 2: case 3:
+			draw_line(BIT(opcod, 0), BIT(opcod, 1));
+			break;
 		// TRAP / RECT
 		case 4:
-		{
-			if (BIT(m_dwgreg.dwgctl, 7))
-			{
-				LOGWARN("\tTRAP in linear mode (unemulated)\n");
-				return;
-			}
-			for (int y = ystart; y < yend; y++)
-			{
-				const u32 y_base = y * m_dwgreg.pitch;
-
-				if (y_base != std::clamp<u32>(y_base, m_dwgreg.cytop, m_dwgreg.cybot))
-					continue;
-
-				for (int x = xstart; x < xend + 1; x++)
-				{
-					//const u8 src = m_vga->mem_linear_r(y_base + x);
-					if (x != std::clamp<s16>(x, m_dwgreg.cxleft, m_dwgreg.cxright))
-						continue;
-					const u8 dst = m_vga->mem_linear_r(y_base + x);
-					const u8 res = bop_table[bop](m_dwgreg.fcol & 0xff, dst);
-
-					m_vga->mem_linear_w(y_base + x, res);
-				}
-				m_dwgreg.ydst = y;
-			}
+			draw_trap();
 			break;
-		}
 		// BITBLT
 		case 8:
 		{
 			if (BIT(m_dwgreg.dwgctl, 7))
 			{
-				// BMONOLEF only for now
-				if (bltmod)
+				// linear source: a mono bit stream from AR3 to AR0 without gaps
+				// (Win95 text from the font cache: AR0 = AR3 + width * LEN - 1)
+				if (bltmod != 0 && bltmod != 4)
 				{
-					LOGWARN("\tBITBLT: unemulated bltmod %d\n", bltmod);
+					LOGWARN("\tlinear BITBLT bltmod %d (unemulated)\n", bltmod);
 					return;
 				}
-
-				u32 src_address = m_dwgreg.ar[3] & 0x3ff'ffff;
-
-				//const s32 source_pitch = xend - xstart + 1; //util::sext(m_dwgreg.ar[5], 18);
-				//printf("base %08x (left %d right %d sext %d)\n", src_address, s32(m_dwgreg.fxleft), s32(m_dwgreg.fxright), util::sext(m_dwgreg.ar[5], 18));
-				//printf("ylin %d ypitch %d SGN %d LSB first %d\n", m_dwgreg.ylin, m_dwgreg.pitch, BIT(m_dwgreg.sgn, 2), ((m_dwgreg.dwgctl >> 25) & 0xf) == 0 );
-				//if (source_pitch <= 0)
-				//	return;
-
-				for (int y = ystart; y < yend; y++)
-				{
-					const u32 y_base = m_dwgreg.pitch * y;
-					if (y_base != std::clamp<u32>(y_base, m_dwgreg.cytop, m_dwgreg.cybot))
-						continue;
-
-					for (int x = xstart; x < xend + 1; x++)
-					{
-						if (x != std::clamp<s16>(x, m_dwgreg.cxleft, m_dwgreg.cxright))
-							continue;
-
-						const u8 char_data = m_vga->mem_linear_r(src_address >> 3);
-
-						const u8 pen_dot = BIT(char_data, src_address & 7);
-
-						if (pen_dot || !transc)
-						{
-							const u8 color_pen = (pen_dot ? m_dwgreg.fcol : m_dwgreg.bcol) & 0xff;
-							const u8 dst = m_vga->mem_linear_r(x + y_base);
-							const u8 res = bop_table[bop](color_pen, dst);
-							m_vga->mem_linear_w(x + y_base, res);
-						}
-
-						src_address++;
-					}
-					m_dwgreg.ydst = y;
-				}
-				m_dwgreg.ar[3] = src_address & 0x3ffffff;
+				draw_bitblt_mono(true);
 			}
 			else
 			{
-				const s32 source_base = util::sext(m_dwgreg.ar[3] & 0xff'ffff, 24);
-				const s32 source_pitch = util::sext(m_dwgreg.ar[5], 18);
-				int src_x = 0;
-				int src_y = 0;
-				const int x_dir = BIT(m_dwgreg.sgn, 0);
-				for (int y = ystart; y < yend; y++, src_y++)
+				if (bltmod == 0 || bltmod == 4)
 				{
-					const u32 y_base = y * m_dwgreg.pitch;
-
-					if (y_base != std::clamp<u32>(y_base, m_dwgreg.cytop, m_dwgreg.cybot))
-						continue;
-
-					const u32 src_base = source_base + (source_pitch * src_y);
-					for (int x = xstart; x < xend + 1; x++, src_x++)
-					{
-						if (x != std::clamp<s16>(x, m_dwgreg.cxleft, m_dwgreg.cxright))
-							continue;
-
-						const u8 src = m_vga->mem_linear_r(src_base + src_x * x_dir);
-						const u8 dst = m_vga->mem_linear_r(y_base + x);
-						const u8 res = bop_table[bop](src, dst);
-						m_vga->mem_linear_w(y_base + x, res);
-					}
-					m_dwgreg.ydst = y;
+					draw_bitblt_mono(false);
+					break;
 				}
-				m_dwgreg.ar[3] = u32(source_base + source_pitch * src_y);
-				m_dwgreg.ar[0] = u32(s32(m_dwgreg.ar[0]) + source_pitch * m_dwgreg.len);
+				if (bltmod != 2)
+					LOGWARN("\txy BITBLT bltmod %d unemulated, copied as BFCOL\n", bltmod);
+				if (BIT(m_dwgreg.dwgctl, 29))
+					draw_bitblt_pattern();
+				else
+					draw_bitblt_copy(false);
 			}
 			break;
 		}
@@ -670,126 +1021,199 @@ void mga2064w_device::draw_trigger()
 			m_dwgreg.state = DRAW_ILOAD;
 			m_dwgreg.current_x = 0;
 			m_dwgreg.current_y = 0;
-			m_dwgreg.iload_bltmod = bltmod;
-			m_dwgreg.iload_bop = bop;
-			//printf("ILOAD %08x: %08x %08x %08x\n", m_dwgreg.dwgctl, m_dwgreg.ar[0], m_dwgreg.ar[3], m_dwgreg.ar[5]);
+			m_iload.width = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+			m_iload.rows = m_dwgreg.len;
+			m_iload.acc = 0;
+			m_iload.have = 0;
+			m_iload.mono = (bltmod == 0 || bltmod == 4);
+			m_iload.lsb_first = (bltmod == 0);
+			m_iload.bltmod = bltmod;
+			if (!m_iload.mono && bltmod != 2 && bltmod != 3 && bltmod != 7 && bltmod != 0xb && bltmod != 0xf)
+				LOGWARN("\tILOAD bltmod %d unemulated, loaded as BFCOL\n", bltmod);
+			if (m_iload.width <= 0 || m_iload.rows <= 0)
+				m_dwgreg.state = DRAW_IDLE;
 			break;
 		// IDUMP
 		case 0xa:
 			m_dwgreg.state = DRAW_IDUMP;
 			m_dwgreg.current_x = 0;
 			m_dwgreg.current_y = 0;
-			//printf("IDUMP %08x: %08x %08x %08x\n", m_dwgreg.dwgctl, m_dwgreg.ar[0], m_dwgreg.ar[3], m_dwgreg.ar[5]);
+			m_idump.row = util::sext(m_dwgreg.ar[3], 24);
+			m_idump.step = BIT(m_dwgreg.dwgctl, 7) ? 0 : util::sext(m_dwgreg.ar[5], 18);
+			m_idump.width = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+			m_idump.rows = m_dwgreg.len;
+			m_idump.x = 0;
+			m_idump.acc = 0;
+			m_idump.have = 0;
+			if (!m_idump.step)
+				m_idump.step = m_idump.width;   // linear: the rows follow each other
+			if (bltmod != 2 && bltmod != 7)
+				LOGWARN("\tIDUMP bltmod %d unemulated, dumped as BFCOL\n", bltmod);
+			if (m_idump.width <= 0 || m_idump.rows <= 0)
+				m_dwgreg.state = DRAW_IDLE;
+			break;
+		// FBITBLT
+		case 0xc:
+			if (BIT(m_dwgreg.dwgctl, 7))
+			{
+				LOGWARN("\tFBITBLT in linear mode (unemulated)\n");
+				return;
+			}
+			draw_bitblt_copy(true);
 			break;
 		default:
-			LOGWARN("unemulated opcod %d\n", opcod);
+			LOGWARN("\topcod %d unemulated\n", opcod);
 			break;
 	}
 
 	LOGDRAW("\n");
 }
 
+/*
+ * IDUMP: the host reads a screen area through the DMA window.
+ * AR3 source start, AR5 source row step (pixel addresses, as BITBLT), the width
+ * is FXRIGHT - FXLEFT + 1 and LEN the number of rows. Packed pixels in the frame
+ * buffer format, each row padded to a dword (Win95 at 32 bpp reads exactly
+ * width * LEN dwords for its BU32RGB dumps).
+ */
 u32 mga2064w_device::dmawin_idump_r(offs_t offset, u32 mem_mask)
 {
-	u32 res = 0;
-	LOGPIXELXFER("dmawin_idump_r [%08x] & %08x %d %d (state %d)\n", offset * 4, mem_mask, m_dwgreg.current_x, m_dwgreg.current_y, m_dwgreg.state);
-	switch(m_dwgreg.state)
+	LOGPIXELXFER("dmawin_idump_r [%08x] & %08x %d %d (state %d)\n", offset * 4, mem_mask, m_idump.x, m_idump.rows, m_dwgreg.state);
+	if (m_dwgreg.state != DRAW_IDUMP)
 	{
-		case DRAW_IDUMP:
-		{
-			const u32 y_base = m_dwgreg.pitch * (m_dwgreg.current_y + m_dwgreg.ydst);
-			const u32 x_base = m_dwgreg.current_x + m_dwgreg.fxleft;
-
-			for (int xi = 0; xi < 4; xi ++)
-				res |= m_vga->mem_linear_r((y_base) + (x_base + xi)) << (xi * 8);
-			m_dwgreg.current_x += 4;
-			if (m_dwgreg.current_x > m_dwgreg.ar[0])
-			{
-				m_dwgreg.current_x = 0;
-				m_dwgreg.current_y ++;
-				if (m_dwgreg.current_y > m_dwgreg.len)
-					m_dwgreg.state = DRAW_IDLE;
-			}
-
-			return res;
-		}
-		default:
+		if (!machine().side_effects_disabled())
 			LOGWARN("Unemulated IDUMP read state [%08x] mem_mask %08x\n", offset * 4, mem_mask);
-			res = machine().rand();
-			break;
+		return 0;
+	}
+	if (machine().side_effects_disabled())
+		return 0;
+
+	// the pixel bytes run on within a row (24 bpp pixels may straddle two dwords)
+	const int n = pixel_bytes();
+	u32 res = 0;
+	int b = 0;
+	while (b < 4)
+	{
+		if (!m_idump.have)
+		{
+			if (m_idump.x >= m_idump.width)
+				break;
+			m_idump.acc = read_pixel(u32(m_idump.row + m_idump.x));
+			m_idump.have = n;
+			m_idump.x++;
+		}
+		res |= (m_idump.acc & 0xff) << (b * 8);
+		m_idump.acc >>= 8;
+		m_idump.have--;
+		b++;
+	}
+	if (m_idump.x >= m_idump.width && !m_idump.have)
+	{
+		m_idump.x = 0;
+		m_idump.row += m_idump.step;
+		if (--m_idump.rows <= 0)
+		{
+			m_dwgreg.state = DRAW_IDLE;
+			m_dwgreg.ar[3] = u32(m_idump.row);
+		}
 	}
 	return res;
 }
 
+/*
+ * Host colour formats of ILOAD: BU32RGB/BU24RGB hold 8:8:8 with red in the top
+ * byte (as the 32 bpp frame buffer), the BGR forms have red and blue swapped.
+ * They are reduced to the frame buffer format (16 bpp 5:6:5 or 5:5:5, no dither).
+ * TODO: 8 bpp (palette) has no direct conversion
+ */
+u32 mga2064w_device::host_to_pixel(u32 data, u8 bltmod) const
+{
+	if (bltmod != 3 && bltmod != 7 && bltmod != 0xb && bltmod != 0xf)
+		return data;
+	u8 r = (data >> 16) & 0xff, g = (data >> 8) & 0xff, b = data & 0xff;
+	if (bltmod == 3 || bltmod == 0xb)
+		std::swap(r, b);
+	switch (m_dwgreg.maccess & 3)
+	{
+		case 1:
+			if (BIT(m_dwgreg.maccess, 31))   // dit555
+				return ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+			return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+		case 2:
+		case 3:
+			return (r << 16) | (g << 8) | b;
+		default:
+			return data & 0xff;
+	}
+}
+
+// one pixel of an ILOAD stream; true at the end of a row
+bool mga2064w_device::iload_pixel(u32 color, bool opaque)
+{
+	if (opaque)
+		plot(m_dwgreg.fxleft + m_dwgreg.current_x, m_dwgreg.ydst + m_dwgreg.current_y * row_step(), color);
+	if (++m_dwgreg.current_x < m_iload.width)
+		return false;
+	m_dwgreg.current_x = 0;
+	m_dwgreg.current_y++;
+	if (--m_iload.rows <= 0)
+	{
+		m_dwgreg.state = DRAW_IDLE;
+		m_dwgreg.ydst += m_dwgreg.current_y * row_step();
+	}
+	return true;
+}
+
+/*
+ * ILOAD: the host writes the image to the DMA window, one dword at a time.
+ * Colour (BFCOL): packed pixels of the current width, each row padded to a dword.
+ * Mono (BMONOLEF: bit 0 first, BMONOWF: bit 7 of each byte first): 1 = FCOL,
+ * 0 = BCOL unless transc; in xy mode each row starts on a new dword, in linear
+ * mode the bits run on (X.org pads the width to 32 anyway).
+ * FXLEFT..FXRIGHT (included) and YDST/LEN give the area, CXBNDRY clips.
+ */
 void mga2064w_device::dmawin_iload_w(offs_t offset, u32 data, u32 mem_mask)
 {
-	// assume dword accesses unless something dull proves otherwise
 	LOGPIXELXFER("dmawin_iload_w [%08x] %08x & %08x %d %d (state %d)\n", offset * 4, data, mem_mask, m_dwgreg.current_x, m_dwgreg.current_y, m_dwgreg.state);
-	switch(m_dwgreg.state)
+	if (m_dwgreg.state != DRAW_ILOAD)
 	{
-		case DRAW_ILOAD:
+		LOGWARN("Unemulated ILOAD write state [%08x] %08x & %08x\n", offset * 4, data, mem_mask);
+		return;
+	}
+
+	if (m_iload.mono)
+	{
+		const bool linear = BIT(m_dwgreg.dwgctl, 7);
+		for (int b = 0; b < 4 && m_dwgreg.state == DRAW_ILOAD; b++)
 		{
-			// TODO: functional programming
-			switch (m_dwgreg.iload_bltmod)
+			const u8 byte = (data >> (b * 8)) & 0xff;
+			for (int k = 0; k < 8; k++)
 			{
-				case 4:
-				{
-					data = swapendian_int32(data);
-					for (int xi = 0; xi < 32; xi++)
-					{
-						const u32 y_base = m_dwgreg.pitch * (m_dwgreg.current_y + m_dwgreg.ydst);
-						const u32 x_base = m_dwgreg.current_x + m_dwgreg.fxleft;
-
-						const u8 pat = BIT(data, 31 - xi) ? m_dwgreg.fcol : m_dwgreg.bcol;
-						const u8 dst = m_vga->mem_linear_r(y_base + x_base);
-						const u8 res = bop_table[m_dwgreg.iload_bop](pat, dst);
-						m_vga->mem_linear_w(y_base + x_base, res);
-
-						m_dwgreg.current_x ++;
-						if (m_dwgreg.current_x > m_dwgreg.ar[0])
-						{
-							m_dwgreg.current_x = 0;
-							m_dwgreg.current_y ++;
-							// Note: this is unnecessary, really changes with OPMODE
-							if (m_dwgreg.current_y > m_dwgreg.len)
-							{
-								m_dwgreg.state = DRAW_IDLE;
-								return;
-							}
-						}
-					}
-
-					break;
-				}
-				// BFCOL
-				case 2:
-				{
-					const u32 y_base = m_dwgreg.pitch * (m_dwgreg.current_y + m_dwgreg.ydst);
-					const u32 x_base = m_dwgreg.current_x + m_dwgreg.fxleft;
-
-					for (int xi = 0; xi < 4; xi++)
-					{
-						u8 color_pen = (data >> (8 * xi)) & 0xff;
-						m_vga->mem_linear_w((y_base) + (x_base + xi), color_pen);
-					}
-					m_dwgreg.current_x += 4;
-					if (m_dwgreg.current_x > m_dwgreg.ar[0])
-					{
-						m_dwgreg.current_x = 0;
-						m_dwgreg.current_y ++;
-						// Note: this is unnecessary, really changes with OPMODE
-						if (m_dwgreg.current_y > m_dwgreg.len)
-							m_dwgreg.state = DRAW_IDLE;
-					}
-
-					break;
-				}
+				const bool bit = BIT(byte, m_iload.lsb_first ? k : (7 - k));
+				bool draw;
+				const u32 color = mono_color(bit, draw);
+				if (iload_pixel(color, draw) && !linear)
+					return;   // the next row starts with the next dword
+				if (m_dwgreg.state != DRAW_ILOAD)
+					return;
 			}
-			break;
 		}
-		default:
-			LOGWARN("Unemulated ILOAD write state [%08x] %08x & %08x\n", offset * 4, data, mem_mask);
-			break;
+		return;
+	}
+
+	// BU32BGR/BU32RGB: one dword per pixel, BU24BGR/BU24RGB: three bytes, else frame buffer format
+	const u8 bltmod = m_iload.bltmod;
+	const int n = (bltmod == 3 || bltmod == 7) ? 4 : (bltmod == 0xb || bltmod == 0xf) ? 3 : pixel_bytes();
+	for (int b = 0; b < 4; b++)
+	{
+		m_iload.acc |= ((data >> (b * 8)) & 0xff) << (m_iload.have * 8);
+		if (++m_iload.have < n)
+			continue;
+		const u32 color = host_to_pixel(m_iload.acc, bltmod);
+		m_iload.acc = 0;
+		m_iload.have = 0;
+		if (iload_pixel(color, true) || m_dwgreg.state != DRAW_ILOAD)
+			return;   // rows are padded to a dword
 	}
 }
 
@@ -831,34 +1255,32 @@ void mga2064w_device::map_extra(uint64_t memory_window_start, uint64_t memory_wi
  *    [30]     biosen: BIOS enable (0 = makes the expansion ROM to disconnect)
  *    [29]    noretry: 1 = disables PCI retries on initial data transfers
  * [28:24]  productid: (r/o) strapped thru MDQ<4:0>
+ *    [21]             set by the BIOS and Linux matroxfb, meaning unknown
  *    [20]   eepromwt: EEPROM write enable (for a flash ROM?)
- * [19:16]     rfhcnt: refresh counter
+ * [19:16]     rfhcnt: refresh counter (BIOS sets 0Ch)
  *    [12] interleave: enable memory interleave (0 = 32-bit RAMDAC, 1 = 64-bit)
  *                     effectively changes VRAM calcs in VGA core
  *     [8]    vgaioen: enables VGA I/O range
+ *
+ * TODO: biosen does not switch the expansion ROM off yet
  */
 u32 mga2064w_device::option_r()
 {
-	if (!machine().side_effects_disabled())
-		LOG("OPTION read\n");
 	return m_option;
 }
 
 void mga2064w_device::option_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	u32 const old = m_option;
-	// TODO: disallow writing to 28:24
+	// 28:24 are strapped
+	mem_mask &= ~0x1f000000;
 	COMBINE_DATA(&m_option);
-
-	if (old ^ m_option)
-	{
-		LOG("OPTION write %08x & %08x -> %08x\n", data, mem_mask, m_option);
-		if (BIT(old ^ m_option, 12))
-			m_vga->set_option_interleave(BIT(m_option, 12));
-
-		if (BIT(old ^ m_option, 8))
-			remap_cb();
-	}
+	LOG("OPTION %08x & %08x -> %08x\n", data, mem_mask, m_option);
+	// interleave (bit 12) sets the units of the CRTC offset and start address
+	if (BIT(old ^ m_option, 12))
+		m_vga->set_option_interleave(BIT(m_option, 12));
+	if (BIT(old ^ m_option, 8))
+		remap_cb();
 
 	// TODO: matters for big endian hosts
 	if (BIT(m_option, 31))
@@ -866,10 +1288,11 @@ void mga2064w_device::option_w(offs_t offset, u32 data, u32 mem_mask)
 }
 
 /*
- * PCI $44 MGA_INDEX / PCI $48 MGA_DATA
+ * MGA_INDEX / MGA_DATA
  * aliases for accessing mgabase1 thru PCI config space
  * i.e. a backdoor for x86 in real mode
  */
+
 u32 mga2064w_device::mga_index_r()
 {
 	if (!machine().side_effects_disabled())
@@ -895,31 +1318,3 @@ void mga2064w_device::mga_data_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	space(AS_IO).write_dword(m_mgabase1_real_index, data, mem_mask);
 }
-
-/*
- * BOP functions (2 operands x16)
- */
-
-u8 mga2064w_device::bop00(u8 s, u8 d) { return 0; }
-u8 mga2064w_device::bop01(u8 s, u8 d) { return ~(d | s); }
-u8 mga2064w_device::bop02(u8 s, u8 d) { return d & (~s); }
-u8 mga2064w_device::bop03(u8 s, u8 d) { return ~s; }
-u8 mga2064w_device::bop04(u8 s, u8 d) { return (~d) & s; }
-u8 mga2064w_device::bop05(u8 s, u8 d) { return ~d; }
-u8 mga2064w_device::bop06(u8 s, u8 d) { return d ^ s; }
-u8 mga2064w_device::bop07(u8 s, u8 d) { return ~(d & s); }
-u8 mga2064w_device::bop08(u8 s, u8 d) { return d & s; }
-u8 mga2064w_device::bop09(u8 s, u8 d) { return ~(d ^ s); }
-u8 mga2064w_device::bop0a(u8 s, u8 d) { return d; }
-u8 mga2064w_device::bop0b(u8 s, u8 d) { return d | (~s); }
-u8 mga2064w_device::bop0c(u8 s, u8 d) { return s; }
-u8 mga2064w_device::bop0d(u8 s, u8 d) { return (~d) | s; }
-u8 mga2064w_device::bop0e(u8 s, u8 d) { return  d | s;}
-u8 mga2064w_device::bop0f(u8 s, u8 d) { return 0xff; }
-
-
-u8 (*const mga2064w_device::bop_table[16])(u8 s, u8 d) = {
-	bop00, bop01, bop02, bop03, bop04, bop05, bop06, bop07,
-	bop08, bop09, bop0a, bop0b, bop0c, bop0d, bop0e, bop0f
-};
-
