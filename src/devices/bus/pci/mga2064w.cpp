@@ -880,6 +880,48 @@ void mga2064w_device::draw_bitblt_copy(bool fast)
 }
 
 /*
+ * BITBLT with the pattern bit: 8x8 colour pattern (Win95 dithered brushes at 256 colours)
+ *
+ * The pattern sits in off-screen memory, one row every AR5 pixels (32 from the
+ * Win95C driver), the block aligned to 8 rows. AR3 points at the pattern pixel
+ * for FXLEFT/YDST: bits 2-0 are the column, AR3 / AR5 mod 8 the row, both lined
+ * up with the screen (x & 7, y & 7). The engine runs through the pattern
+ * modulo 8 in x and y; AR0 (end of the row) and the scan direction don't change
+ * which pattern pixel lands on a destination pixel.
+ * Seen with LEN 1 per scanline (CorelDRAW fills) and whole rectangles with sdy.
+ */
+void mga2064w_device::draw_bitblt_pattern()
+{
+	const s32 w = s32(m_dwgreg.fxright) - s32(m_dwgreg.fxleft) + 1;
+	if (w <= 0)
+		return;
+	s32 pitch = util::sext(m_dwgreg.ar[5], 18);
+	if (pitch <= 0)
+		pitch = 8;
+	const u32 start = m_dwgreg.ar[3] & 0xffffff;
+	const u32 x0 = start & 7;
+	const u32 row_addr = start - x0;
+	const u32 row0 = (row_addr / pitch) & 7;
+	const u32 base = row_addr - row0 * pitch;
+	const bool up = BIT(m_dwgreg.sgn, 2);
+	const s32 dy = up ? -row_step() : row_step();
+
+	u32 pat[8][8];
+	for (int r = 0; r < 8; r++)
+		for (int x = 0; x < 8; x++)
+			pat[r][x] = read_pixel(base + r * pitch + x);
+
+	s32 y = m_dwgreg.ydst;
+	for (int i = 0; i < m_dwgreg.len; i++, y += dy)
+	{
+		const u32 r = (row0 + (up ? -i : i)) & 7;
+		for (s32 xi = 0; xi < w; xi++)
+			plot(m_dwgreg.fxleft + xi, y, pat[r][(x0 + xi) & 7], true);
+	}
+	m_dwgreg.ydst = y;
+}
+
+/*
  * BITBLT with a monochrome source (colour expansion)
  * AR3 start bit address in video memory (26 bits for 8 MB); BMONOLEF takes bit 0 of a byte first,
  * BMONOWF bit 7. xy (X.org): AR5 is the bit step from row to row; linear (Win95
@@ -958,7 +1000,10 @@ void mga2064w_device::draw_trigger()
 				}
 				if (bltmod != 2)
 					LOGWARN("\txy BITBLT bltmod %d unemulated, copied as BFCOL\n", bltmod);
-				draw_bitblt_copy(false);
+				if (BIT(m_dwgreg.dwgctl, 29))
+					draw_bitblt_pattern();
+				else
+					draw_bitblt_copy(false);
 			}
 			break;
 		}

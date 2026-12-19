@@ -142,6 +142,7 @@ private:
 	void draw_trap();
 	void draw_line(bool autoinit, bool close);
 	void draw_bitblt_copy(bool fast);
+	void draw_bitblt_pattern();
 	void draw_bitblt_mono(bool linear);
 };
 
