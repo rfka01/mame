@@ -177,8 +177,8 @@ void i430lx_state::i430nx_base(machine_config &config)
 	// Texas Instruments BENCHMARQ bq3287AMT RTC
 	DS12885(config, m_rtc, XTAL(32'768));
 	m_rtc->set_binary(true);
-	// TODO: alarm irq
-//  m_rtc->irq().set ...
+	// periodic/alarm/update interrupt on IRQ8 (Archon Ultra runs its task switcher off the periodic interrupt)
+	m_rtc->irq().set("pci:02.0", FUNC(i82378zb_sio_device::pc_irq8n_w));
 
 	// config space not verified, but should be good given how BIOSes accesses at $cxxx
 	pci_root_device &pci(PCI_ROOT(config, "pci"));
@@ -324,6 +324,7 @@ void pcd5h_state::pcd5h(machine_config &config)
 
 	DS12885(config, m_rtc, XTAL(32'768));
 	m_rtc->set_binary(true);
+	m_rtc->irq().set("pci:01.0", FUNC(i82378zb_sio_device::pc_irq8n_w));
 
 	pci_root_device &pci(PCI_ROOT(config, "pci"));
 	pci.set_pin_mapper(pci_pin_mapper(*this, "pci:01.0", FUNC(i82378zb_sio_device::pci_pin_map)));
