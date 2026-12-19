@@ -83,6 +83,12 @@ void mga2064w_device::device_start()
 {
 	pci_card_device::device_start();
 
+	// as read from a real card (lspci): fast back-to-back capable, medium DEVSEL,
+	// address/data stepping (WAITCYCLE) always on
+	command = 0x0080;
+	command_mask = 0x01bf & ~0x0080;
+	status = 0x0280;
+
 	save_item(NAME(m_option));
 	save_item(NAME(m_ien));
 	save_item(NAME(m_opmode));
@@ -90,7 +96,7 @@ void mga2064w_device::device_start()
 	save_item(NAME(m_mgabase1_real_index));
 	// NOTE: following is swapped on G400
 	add_map(    16*1024, M_MEM, FUNC(mga2064w_device::mgabase1_map));
-	add_map(8*1024*1024, M_MEM, FUNC(mga2064w_device::mgabase2_map));
+	add_map(8*1024*1024, M_MEM | M_PREF, FUNC(mga2064w_device::mgabase2_map));
 	//  add_rom_from_region();
 
 	add_rom((u8 *)m_bios->base(), 0x10000);
