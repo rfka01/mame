@@ -59,6 +59,9 @@ static constexpr u32 CUR_HORZ_VERT_OFF  = 0x070 >> 2;
 static constexpr u32 CRTC_DAC_BASE      = 0x0c0 >> 2;
 static constexpr u32 DAC_CNTL           = 0x0c4 >> 2;
 static constexpr u32 GEN_TEST_CNTL      = 0x0d0 >> 2;
+static constexpr u32 MEM_VGA_WP_SEL     = 0x0b4 >> 2;
+static constexpr u32 MEM_VGA_RP_SEL     = 0x0b8 >> 2;
+static constexpr u32 CONFIG_CNTL        = 0x0dc >> 2;
 static constexpr u32 CONFIG_CHIP_ID     = 0x0e0 >> 2;
 static constexpr u32 DST_OFF_PITCH      = 0x100 >> 2;
 static constexpr u32 DST_X              = 0x104 >> 2;
@@ -210,6 +213,8 @@ atirageiic_device::atirageiic_device(const machine_config &mconfig, const char *
 atirageiidvd_device::atirageiidvd_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: atirage_device(mconfig, ATI_RAGEIIDVD, tag, owner, clock)
 	, m_vga_rom(*this, "vga_rom")
+	, m_config(*this, "CONFIG")
+	, m_vram_size(0x200000)
 {
 }
 
@@ -405,9 +410,23 @@ void atirageiidvd_device::device_start()
 	expansion_rom_base = 0xc0000;
 }
 
+static INPUT_PORTS_START( atirageiidvd )
+	PORT_START("CONFIG")
+	PORT_CONFNAME( 0x03, 0x01, "Video RAM" )
+	PORT_CONFSETTING(    0x01, "2 MB" )
+	PORT_CONFSETTING(    0x02, "4 MB" )
+INPUT_PORTS_END
+
+ioport_constructor atirageiidvd_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME( atirageiidvd );
+}
+
 void atirageiidvd_device::device_reset()
 {
 	atirage_device::device_reset();
+	// installed SGRAM; the VGA BIOS sizes it through the paged VGA aperture
+	m_vram_size = (m_config->read() & 0x02) ? 0x400000 : 0x200000;
 	// TODO: verify actual x86 BAR defaults
 	// p5txla starts up with (unmapped) writes at I/O $6100, eventually relocating BAR1 to $6300.
 	// 2mbsgr VGA BIOS (at least, PC=c1c2d) does an inefficient CONFIG_CHIP_ID scan of the I/O
@@ -436,13 +455,36 @@ const tiny_rom_entry *atirageiidvd_device::device_rom_region() const
 	return ROM_NAME(atirageiidvd);
 }
 
+// With CONFIG_CNTL bit 2 (CFG_MEM_VGA_AP_EN) set, the VGA aperture is a packed view of the
+// frame buffer: two 32 KB windows, paged by MEM_VGA_WP_SEL (writes) and MEM_VGA_RP_SEL (reads),
+// bits 7:0 for A0000-A7FFF and 23:16 for A8000-AFFFF.  The VGA BIOS sizes the memory this way
+// (pattern per 2 MB at pages 7Eh/5Eh/3Eh/1Eh); without the paging all pages aliased, every size
+// failed and MEM_CNTL ended at 1 MB, which the Windows drivers then rejected.
+offs_t atirageiidvd_device::vga_aperture_addr(offs_t offset, u32 sel) const
+{
+	const u32 page = BIT(sel, BIT(offset, 15) ? 16 : 0, 8);
+	return (page << 15) | (offset & 0x7fff);
+}
+
 uint8_t atirageiidvd_device::vram_r(offs_t offset)
 {
+	if (BIT(m_regs0[CONFIG_CNTL], 2))
+	{
+		// beyond the installed memory the address wraps, as on the real chip
+		const offs_t addr = vga_aperture_addr(offset, m_regs0[MEM_VGA_RP_SEL]) & (m_vram_size - 1);
+		return m_mach64->get_framebuffer_addr()[addr];
+	}
 	return downcast<mach64_device *>(m_mach64.target())->mem_r(offset);
 }
 
 void atirageiidvd_device::vram_w(offs_t offset, uint8_t data)
 {
+	if (BIT(m_regs0[CONFIG_CNTL], 2))
+	{
+		const offs_t addr = vga_aperture_addr(offset, m_regs0[MEM_VGA_WP_SEL]) & (m_vram_size - 1);
+		m_mach64->get_framebuffer_addr()[addr] = data;
+		return;
+	}
 	downcast<mach64_device *>(m_mach64.target())->mem_w(offset, data);
 }
 

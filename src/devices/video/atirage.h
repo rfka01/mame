@@ -154,12 +154,18 @@ protected:
 	virtual void map_extra(uint64_t memory_window_start, uint64_t memory_window_end, uint64_t memory_offset, address_space *memory_space,
 	uint64_t io_window_start, uint64_t io_window_end, uint64_t io_offset, address_space *io_space) override;
 
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
+
 	u8 vram_r(offs_t offset);
 	void vram_w(offs_t offset, uint8_t data);
 	void legacy_io_map(address_map &map) ATTR_COLD;
 
 private:
 	required_memory_region m_vga_rom;
+	required_ioport m_config;
+	u32 m_vram_size;
+
+	offs_t vga_aperture_addr(offs_t offset, u32 sel) const;
 };
 
 class atiragepro_device : public atirage_device
