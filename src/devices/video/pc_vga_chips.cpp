@@ -483,14 +483,17 @@ void f65545_vga_device::device_reset()
 	std::fill(std::begin(m_xr), std::end(m_xr), 0);
 }
 
-void f65545_vga_device::io_3bx_3dx_map(address_map &map)
+// The XR index/data pair sits at $3d6/$3d7 regardless of the mono/colour I/O
+// address select in the miscellaneous output register: the VGA BIOS programs
+// the panel registers before it sets up a colour mode.
+void f65545_vga_device::io_map(address_map &map)
 {
-	svga_device::io_3bx_3dx_map(map);
-	map(0x06, 0x06).lrw8(
+	svga_device::io_map(map);
+	map(0x26, 0x26).lrw8(
 		NAME([this] (offs_t offset) { return m_ext_index; }),
 		NAME([this] (offs_t offset, u8 data) { m_ext_index = data; })
 	);
-	map(0x07, 0x07).lrw8(
+	map(0x27, 0x27).lrw8(
 		NAME([this] (offs_t offset) { return space(EXT_REG).read_byte(m_ext_index); }),
 		NAME([this] (offs_t offset, u8 data) { space(EXT_REG).write_byte(m_ext_index, data); })
 	);

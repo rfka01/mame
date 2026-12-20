@@ -65,6 +65,8 @@ public:
 
 	f65545_vga_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 
+	void io_map(address_map &map) ATTR_COLD;
+
 	virtual uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect) override;
 
 	virtual uint8_t mem_r(offs_t offset) override;
@@ -80,8 +82,6 @@ protected:
 
 private:
 	virtual space_config_vector memory_space_config() const override;
-
-	virtual void io_3bx_3dx_map(address_map &map) override ATTR_COLD;
 
 	address_space_config m_ext_space_config;
 
