@@ -952,8 +952,20 @@ uint8_t i82371sb_isa_device::reset_control_r(offs_t offset)
 
 void i82371sb_isa_device::reset_control_w(offs_t offset, uint8_t data)
 {
+	const uint8_t old = reset_control;
 	reset_control = data;
 	logerror("reset_control = %02x\n", reset_control);
+
+	// bit 2 RCPU: a 0->1 transition starts the reset selected by bit 1 SRST
+	// (1 = hard reset, PCIRST# + CPURST; 0 = soft reset, INIT)
+	// Award 430TX BIOSes leave Setup with 02h, 06h
+	if (!BIT(old, 2) && BIT(data, 2))
+	{
+		if (BIT(data, 1))
+			machine().schedule_soft_reset();
+		else
+			m_maincpu->pulse_input_line(INPUT_LINE_RESET, attotime::zero);
+	}
 }
 
 void i82371sb_isa_device::update_smireq_line()
