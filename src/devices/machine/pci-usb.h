@@ -50,6 +50,11 @@ private:
 	u32 m_flbaseadd;
 	u8 m_sofmod;
 	u16 m_portsc[2];
+
+	// the frame counter runs at 1 kHz while Run/Stop is set
+	attotime m_frame_start;
+	u16 current_frnum() const;
+	void latch_frnum(u16 value);
 };
 
 class usb_ehci_device : public pci_device {

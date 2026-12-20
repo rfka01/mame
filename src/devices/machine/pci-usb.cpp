@@ -70,6 +70,24 @@ void usb_uhci_device::device_start()
 	save_item(NAME(m_flbaseadd));
 	save_item(NAME(m_sofmod));
 	save_item(NAME(m_portsc));
+	save_item(NAME(m_frame_start));
+}
+
+// FRNUM advances once per 1 ms frame while the controller runs.  Computed from the
+// machine time instead of a 1 kHz timer; Windows 98 UHCD measures its timeouts in
+// frames and waited forever with a frozen counter (shutdown never finished).
+u16 usb_uhci_device::current_frnum() const
+{
+	if (!BIT(m_usbcmd, 0))
+		return m_frnum;
+	const u64 frames = (machine().time() - m_frame_start).as_ticks(1000);
+	return (m_frnum + u16(frames)) & 0x7ff;
+}
+
+void usb_uhci_device::latch_frnum(u16 value)
+{
+	m_frnum = value & 0x7ff;
+	m_frame_start = machine().time();
 }
 
 void usb_uhci_device::device_reset()
@@ -77,9 +95,10 @@ void usb_uhci_device::device_reset()
 	pci_device::device_reset();
 
 	m_usbcmd = 0;
-	m_usbsts = 0;
+	m_usbsts = 1 << 5;    // HCHalted: stopped after reset
 	m_usbintr = 0;
 	m_frnum = 0;
+	m_frame_start = machine().time();
 	// flbaseadd is "undefined"
 	m_sofmod = 0x40;
 	m_portsc[0] = m_portsc[1] = 0x80;
@@ -90,7 +109,9 @@ void usb_uhci_device::map(address_map &map)
 	map(0x00, 0x01).lrw16(
 		NAME([this] () { return m_usbcmd; }),
 		NAME([this] (offs_t offset, u16 data, u16 mem_mask) {
+			const u16 frnum = current_frnum();
 			COMBINE_DATA(&m_usbcmd);
+			latch_frnum(frnum);
 			LOG("USBCMD %04x & %04x\n", data, mem_mask);
 			LOG("MAXP %d CF %d SWDBG %d FGR %d EGSM %d GRESET %d HCRESET %d RS %d\n"
 				, BIT(data, 7)
@@ -102,9 +123,11 @@ void usb_uhci_device::map(address_map &map)
 				, BIT(data, 1)
 				, BIT(data, 0)
 			);
-			// set HCHalted if Run/Stop bit is clear
-			if (!BIT(data, 0))
+			// HCHalted follows Run/Stop
+			if (!BIT(m_usbcmd, 0))
 				m_usbsts |= (1 << 5);
+			else
+				m_usbsts &= ~(1 << 5);
 			if (mem_mask != 0xffff)
 				LOG("\tnon-word access!\n");
 		})
@@ -119,7 +142,7 @@ void usb_uhci_device::map(address_map &map)
 		NAME([this] () { return m_usbsts; }),
 		NAME([this] (offs_t offset, u16 data, u16 mem_mask) {
 			if (ACCESSING_BITS_0_7)
-				m_usbsts &= ~(data & 0x3f);
+				m_usbsts &= ~(data & 0x1f);   // HCHalted is read-only
 		})
 	);
 	// USB Interrupt Enable
@@ -136,9 +159,11 @@ void usb_uhci_device::map(address_map &map)
 	);
 	// Frame Number
 	map(0x06, 0x07).lrw16(
-		NAME([this] () { return m_frnum; }),
+		NAME([this] () { return current_frnum(); }),
 		NAME([this] (offs_t offset, u16 data, u16 mem_mask) {
-			COMBINE_DATA(&m_frnum);
+			u16 frnum = current_frnum();
+			COMBINE_DATA(&frnum);
+			latch_frnum(frnum);
 			LOG("FRNUM %04x & %04x\n", data, mem_mask);
 			if (mem_mask != 0xffff)
 				LOG("\tnon-word access!\n");
