@@ -404,6 +404,9 @@ void atirageiidvd_device::device_start()
 	// IDs from a PCI scan of the onboard chip of a UMAX PC 2100: revision 9Ah,
 	// subsystem 1002:4755
 	set_ids(0x10024755, 0x9a, 0x030000, 0x10024755);
+	// a PCI slot card gets no clock from its slot; the PLL reference crystal is 14.318 MHz
+	if (!clock())
+		set_unscaled_clock(14.318181_MHz_XTAL);
 	atirage_device::device_start();
 	revision = 0x9a;
 	m_regs0[CONFIG_CHIP_ID] = 0x4755 | (u32(revision) << 24);

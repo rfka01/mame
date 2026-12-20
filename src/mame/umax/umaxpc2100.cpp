@@ -67,12 +67,17 @@ public:
 	umaxpc2100_state(const machine_config &mconfig, device_type type, const char *tag)
 		: driver_device(mconfig, type, tag)
 		, m_maincpu(*this, "maincpu")
+		, m_cpu_clock(*this, "CPU_CLOCK")
 	{ }
 
 	void umaxpc2100(machine_config &config) ATTR_COLD;
 
+protected:
+	virtual void machine_reset() override ATTR_COLD;
+
 private:
 	required_device<pentium_mmx_device> m_maincpu;
+	required_ioport m_cpu_clock;
 
 	void main_map(address_map &map) ATTR_COLD;
 	void main_io(address_map &map) ATTR_COLD;
@@ -82,6 +87,12 @@ private:
 	void boot_state_w(u8 data);
 	u8 m_last_post = 0xff;
 };
+
+void umaxpc2100_state::machine_reset()
+{
+	// bus clock (JP6-JP8) x multiplier (JP3/JP4), a change takes effect on the next reset
+	m_maincpu->set_unscaled_clock(m_cpu_clock->read() * 1'000'000 / 3);
+}
 
 void umaxpc2100_state::boot_state_w(u8 data)
 {
@@ -102,6 +113,21 @@ void umaxpc2100_state::main_io(address_map &map)
 {
 	map.unmap_value_high();
 }
+
+static INPUT_PORTS_START(umaxpc2100)
+	PORT_START("CPU_CLOCK")
+	// value is three times the clock in MHz, so 66.67 MHz bus clocks come out exactly
+	PORT_CONFNAME(0x3ff, 500, "CPU clock (JP3/JP4, JP6-JP8)")
+	PORT_CONFSETTING(225, "75 MHz (50 MHz x 1.5)")
+	PORT_CONFSETTING(270, "90 MHz (60 MHz x 1.5)")
+	PORT_CONFSETTING(300, "100 MHz (66 MHz x 1.5)")
+	PORT_CONFSETTING(360, "120 MHz (60 MHz x 2)")
+	PORT_CONFSETTING(400, "133 MHz (66 MHz x 2)")
+	PORT_CONFSETTING(450, "150 MHz (60 MHz x 2.5)")
+	PORT_CONFSETTING(500, "166 MHz (66 MHz x 2.5)")
+	PORT_CONFSETTING(600, "200 MHz (66 MHz x 3)")
+	PORT_CONFSETTING(700, "233 MHz (66 MHz x 3.5)")
+INPUT_PORTS_END
 
 static void isa_internal_devices(device_slot_interface &device)
 {
@@ -218,4 +244,4 @@ ROM_END
 } // anonymous namespace
 
 
-COMP(1997, umaxpc2100, 0, 0, umaxpc2100, 0, umaxpc2100_state, empty_init, "UMAX", "PC 2100 (i430TX)", MACHINE_NOT_WORKING | MACHINE_NO_SOUND)
+COMP(1997, umaxpc2100, 0, 0, umaxpc2100, umaxpc2100, umaxpc2100_state, empty_init, "UMAX", "PC 2100 (i430TX)", MACHINE_NOT_WORKING | MACHINE_NO_SOUND)
