@@ -304,7 +304,7 @@ void isa16_pti227w_device::device_add_mconfig(machine_config &config)
 	PC_LPT(config, m_lpt);
 	m_lpt->irq_handler().set(FUNC(isa16_pti227w_device::lpt_irq_w));
 
-	IDE_CONTROLLER(config, m_ide).options(ata_devices, "hdd", nullptr, false);
+	IDE_CONTROLLER(config, m_ide).options(ata_devices, "hdd", "cdrom", false);
 	m_ide->irq_handler().set(FUNC(isa16_pti227w_device::ide_irq_w));
 
 	PC_JOY(config, m_joy);
@@ -396,8 +396,13 @@ void isa16_pti227w_device::install_range(offs_t start, offs_t end)
 
 void isa16_pti227w_device::unmap_ranges()
 {
+	// park an open-bus handler instead of unmapping: on the 16-bit ISA I/O space an
+	// unmap needs word-aligned bounds (377h/3F7h alone would throw), and widening
+	// the range would take out a neighbour such as the motherboard's IDE at 376h
 	for (auto const &r : m_ranges)
-		m_isa->unmap_device(r.first, r.second);
+		m_isa->install_device(r.first, r.second,
+				read8smo_delegate(*this, [] () { return u8(0xff); }, "open_bus_r"),
+				write8smo_delegate(*this, [] (u8 data) { }, "open_bus_w"));
 	m_ranges.clear();
 }
 
