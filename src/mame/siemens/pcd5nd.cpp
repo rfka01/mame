@@ -772,7 +772,7 @@ void pcd5nd_state::main_io(address_map &map)
 	map(0x0092, 0x0092).rw(FUNC(pcd5nd_state::port92_r), FUNC(pcd5nd_state::port92_w));
 	map(0x00a0, 0x00a3).rw("mb:pic8259_slave", FUNC(pic8259_device::read), FUNC(pic8259_device::write)).umask32(0x0000ffff);
 	map(0x00c0, 0x00df).rw("mb:dma8237_2", FUNC(am9517a_device::read), FUNC(am9517a_device::write)).umask32(0x00ff00ff);
-	map(0x00ed, 0x00ed).nopw(); // I/O delay
+	map(0x00ec, 0x00ef).nopw().umask32(0x0000ff00); // $ED: I/O delay
 	map(0x00f0, 0x00f0).w(m_mb, FUNC(at_mb_device::fpu_clear_w));
 	map(0x00f2, 0x00f3).rw(FUNC(pcd5nd_state::acc_r), FUNC(pcd5nd_state::acc_w));
 	map(0x03b0, 0x03df).m(m_vga, FUNC(f65545_vga_device::io_map));
