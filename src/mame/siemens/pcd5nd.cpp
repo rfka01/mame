@@ -258,6 +258,8 @@ private:
 	u8 m_port92 = 0;
 	int m_kbc_a20 = 0;
 	bool m_pic_ready = false;
+	bool m_kbc_sys = false;
+	bool m_kbc_cmd60 = false;
 	int m_pic_int = 0;
 
 	// SNI keyboard controller extensions, channel 0 is $60/$64, channel 1 the
@@ -631,12 +633,23 @@ void pcd5nd_state::kbc_data_w(u8 data)
 		return;
 	}
 
+	// bit 2 of the command byte is the system flag
+	if (m_kbc_cmd60)
+	{
+		m_kbc_sys = BIT(data, 2);
+		m_kbc_cmd60 = false;
+	}
+
 	m_kbdc->data_w(0, data);
 }
 
 u8 pcd5nd_state::kbc_status_r()
 {
-	return m_kbdc->data_r(4);
+	// The HLE controller always reports the system flag as set, which makes
+	// the BIOS take every power-on for a warm reset and act on the shutdown
+	// code left in CMOS. The flag is clear at power-on and follows bit 2 of
+	// the command byte; a CPU reset does not touch it.
+	return (m_kbdc->data_r(4) & ~0x04) | (m_kbc_sys ? 0x04 : 0x00);
 }
 
 void pcd5nd_state::sni_reply(int ch, std::initializer_list<u8> data)
@@ -721,6 +734,7 @@ bool pcd5nd_state::sni_command(int ch, u8 data)
 
 void pcd5nd_state::kbc_command_w(u8 data)
 {
+	m_kbc_cmd60 = (data == 0x60);
 	if (!sni_command(0, data))
 		m_kbdc->data_w(4, data);
 }
@@ -876,6 +890,8 @@ void pcd5nd_state::machine_start()
 	save_item(NAME(m_port92));
 	save_item(NAME(m_kbc_a20));
 	save_item(NAME(m_pic_ready));
+	save_item(NAME(m_kbc_sys));
+	save_item(NAME(m_kbc_cmd60));
 	save_item(NAME(m_pic_int));
 	save_item(NAME(m_kbc_prefix));
 	save_item(NAME(m_kbc_pending_data));
@@ -920,6 +936,8 @@ void pcd5nd_state::machine_reset()
 {
 	m_pic_ready = false;
 	m_maincpu->set_input_line(0, CLEAR_LINE);
+	m_kbc_sys = false;
+	m_kbc_cmd60 = false;
 	m_acc_index = 0;
 	std::fill(std::begin(m_acc_regs), std::end(m_acc_regs), 0);
 	update_shadow();
