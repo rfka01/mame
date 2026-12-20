@@ -997,10 +997,35 @@ void pcd5nd_state::pcd5nd(machine_config &config)
 }
 
 
+/*
+    BIOS versions
+
+    The flash holds the compressed modules (VGA BIOS, Setup, power
+    management) in its lower 64 KiB and the system BIOS in the upper 64 KiB.
+    01/05/96 is a dump of the chip, F3M51 the file BF3M51.BIN from the SNI
+    flash boot disk (FastPacket self-extracting image 5NDBIOS.EXE, FLASH95,
+    release 28.Feb.97). The revision field reads REV-?????/???? in both, the
+    flash utility fills it in.
+    F3K51 is reconstructed: only its system BIOS part is available (PCD5ND.BIO
+    of an update, as seen at F000), combined with the lower 64 KiB of the
+    dumped chip.
+*/
 ROM_START( pcd5nd )
 	ROM_REGION32_LE( 0x20000, "bios", 0 )
+	ROM_DEFAULT_BIOS("f3m51")
+
+	// REV-F3M51, 02/21/97, last release
+	ROM_SYSTEM_BIOS( 0, "f3m51", "REV-F3M51 02/21/97" )
+	ROMX_LOAD( "bf3m51.bin", 0x00000, 0x20000, CRC(6a2f90dd) SHA1(75704a83976e4bb02a028e761d01bd053cc0d4e7), ROM_BIOS(0) )
+
+	// REV-F3K51/3D11, 03/04/96
+	ROM_SYSTEM_BIOS( 1, "f3k51", "REV-F3K51 03/04/96 (reconstructed)" )
+	ROMX_LOAD( "pcd-5nd_flash_28010.bin", 0x00000, 0x20000, CRC(4fb29624) SHA1(a908de2e6bd2fb21642eac35889c26f761e65557), ROM_BIOS(1) )
+	ROMX_LOAD( "bf3k51_f000.bin", 0x10000, 0x10000, CRC(d73b9804) SHA1(75656d4502babba859eecf8e8cd46fe2948e6649) BAD_DUMP, ROM_BIOS(1) )
+
 	// Phoenix 4.0 Pentium Version 1.03, 01/05/96, VGA BIOS 284.10 12/14/95
-	ROM_LOAD( "pcd-5nd_flash_28010.bin", 0x00000, 0x20000, CRC(4fb29624) SHA1(a908de2e6bd2fb21642eac35889c26f761e65557) )
+	ROM_SYSTEM_BIOS( 2, "010596", "01/05/96 (flash dump)" )
+	ROMX_LOAD( "pcd-5nd_flash_28010.bin", 0x00000, 0x20000, CRC(4fb29624) SHA1(a908de2e6bd2fb21642eac35889c26f761e65557), ROM_BIOS(2) )
 
 	ROM_REGION( 0x8000, "kbc", 0 )
 	// Phoenix MultiKey, "DK5Q3E21 1995-10-26", not hooked up

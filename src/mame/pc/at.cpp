@@ -5475,12 +5475,10 @@ ROM_END
 // CPU: Intel 486 SX, 486DX2, 486DX4-75 or -100,  128KB Flash-Eprom for system and video BIOS, ESS688 soundchip
 ROM_START( pcd4nd )
 	ROM_REGION32_LE( 0x20000, "bios", 0 )
-	ROM_SYSTEM_BIOS(0, "pcd4ndno1", "pcd4ndno1")
-	ROMX_LOAD( "bf3m51.bin", 0x00000, 0x20000, CRC(6a2f90dd) SHA1(75704a83976e4bb02a028e761d01bd053cc0d4e7), ROM_BIOS(0) )
-	ROM_SYSTEM_BIOS(1, "pcd4ndno2", "pcd4ndno2")
-	ROMX_LOAD( "bf3q42.bin", 0x00000, 0x20000, CRC(fa81cf6e) SHA1(91313a6856ca22f40710a6c9c8a65f8e340784ab), ROM_BIOS(1) )
-	ROM_SYSTEM_BIOS(2, "pcd4ndno3", "pcd4ndno3")
-	ROMX_LOAD( "pcd-4nd_flash_28010.bin", 0x00000, 0x20000, CRC(53c0beea) SHA1(bfa17947529c51a8c9315884e156c01ddd23c0d8), ROM_BIOS(2) )
+	ROM_SYSTEM_BIOS(0, "pcd4ndno2", "pcd4ndno2")
+	ROMX_LOAD( "bf3q42.bin", 0x00000, 0x20000, CRC(fa81cf6e) SHA1(91313a6856ca22f40710a6c9c8a65f8e340784ab), ROM_BIOS(0) )
+	ROM_SYSTEM_BIOS(1, "pcd4ndno3", "pcd4ndno3")
+	ROMX_LOAD( "pcd-4nd_flash_28010.bin", 0x00000, 0x20000, CRC(53c0beea) SHA1(bfa17947529c51a8c9315884e156c01ddd23c0d8), ROM_BIOS(1) )
 ROM_END
 
 // LION 3500C notebook
