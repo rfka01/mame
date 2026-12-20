@@ -767,13 +767,19 @@ uint32_t f65545_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &b
 	else
 		svga_device::screen_update(screen, m_fp_bitmap, src);
 
-	// center on the panel, vertical compensation stretches the picture to full height
+	// Vertical compensation (C&T BIOS function 5F5Ch): XR51 bit 6 enables
+	// compensation at all, XR57 bit 0 the vertical part, bit 1 centres the
+	// picture, bit 2 stretches text modes and bit 5 graphics modes (the SNI
+	// BIOS uses bit 5 alone for its "Expanded Mode", also in text mode).
+	// Stretching is approximated by line replication up to the panel height.
 	const int pw = panel_width();
 	const int ph = panel_height();
-	const bool v_stretch = BIT(m_xr[0x57], 0) && (height < ph);
+	const bool v_comp = BIT(m_xr[0x51], 6) && BIT(m_xr[0x57], 0);
+	const bool text = !vga.gc.alpha_dis;
+	const bool v_stretch = v_comp && (BIT(m_xr[0x57], 5) || (text && BIT(m_xr[0x57], 2))) && (height < ph);
 	const int out_h = v_stretch ? ph : height;
 	const int xoff = (pw - width) / 2;
-	const int yoff = (ph - out_h) / 2;
+	const int yoff = (v_comp && BIT(m_xr[0x57], 1)) ? (ph - out_h) / 2 : 0;
 
 	for (int y = std::max(cliprect.min_y, std::max(yoff, 0)); y <= std::min(cliprect.max_y, yoff + out_h - 1); y++)
 	{
