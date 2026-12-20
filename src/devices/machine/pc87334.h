@@ -84,6 +84,7 @@ private:
 	void write_register(u8 index, u8 data);
 
 	void unmap_functions();
+	void fdc_off_map(address_map &map) ATTR_COLD;
 	u16 uart_address(int uart) const;
 	int uart_irq_line(int uart) const;
 	int lpt_irq_line() const;

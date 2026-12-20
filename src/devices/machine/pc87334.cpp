@@ -307,9 +307,9 @@ void pc87334_device::unmap_functions()
 {
 	if (m_fdc_base)
 	{
-		// leave +6 alone, it belongs to the IDE controller
-		m_isa->unmap_device(m_fdc_base, m_fdc_base + 5);
-		m_isa->unmap_device(m_fdc_base + 7, m_fdc_base + 7);
+		// leave +6 alone, it belongs to the IDE controller; the I/O space
+		// may be 32 bits wide, so float the byte lanes instead of unmapping
+		m_isa->install_device(m_fdc_base, m_fdc_base + 7, *this, &pc87334_device::fdc_off_map);
 		m_fdc_base = 0;
 	}
 	if (m_lpt_base)
@@ -325,6 +325,12 @@ void pc87334_device::unmap_functions()
 			m_uart_base[i] = 0;
 		}
 	}
+}
+
+void pc87334_device::fdc_off_map(address_map &map)
+{
+	map(0x0, 0x5).lrw8(NAME([] () -> u8 { return 0xff; }), NAME([] (u8 data) { }));
+	map(0x7, 0x7).lrw8(NAME([] () -> u8 { return 0xff; }), NAME([] (u8 data) { }));
 }
 
 void pc87334_device::remap(int space_id, offs_t start, offs_t end)
