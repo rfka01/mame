@@ -387,10 +387,11 @@ void atirageiic_device::device_start()
 void atirageiidvd_device::device_start()
 {
 	// Mach64 GT-B [3D Rage II+ DVD]
-	// TODO: verify subvendor ID & revision
-	set_ids(0x10024755, 0x00, 0x030000, 0x10026987);
+	// IDs from a PCI scan of the onboard chip of a UMAX PC 2100: revision 9Ah,
+	// subsystem 1002:4755
+	set_ids(0x10024755, 0x9a, 0x030000, 0x10024755);
 	atirage_device::device_start();
-	revision = 0x3a;
+	revision = 0x9a;
 	m_regs0[CONFIG_CHIP_ID] = 0x4755 | (u32(revision) << 24);
 
 	// TODO: opt-in Mach64 legacy x86 memory & i/o VGA bridge control
