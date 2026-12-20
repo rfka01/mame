@@ -64,9 +64,6 @@ namespace {
 // EXPERIMENT: 1 = PIIX4 (82371EB model standing in for the 'AB), 0 = PIIX3
 #define UMAX_USE_PIIX4 1
 
-// onboard Rage II+DVD, device 11 (PCI scan of a real board)
-#define PCI_VIDEO_ID "pci:0b.0"
-
 class umaxpc2100_state : public driver_device
 {
 public:
@@ -112,6 +109,13 @@ void umaxpc2100_state::main_io(address_map &map)
 static void isa_internal_devices(device_slot_interface &device)
 {
 	device.option_add("w83977tf", W83977TF);
+}
+
+// onboard Rage II+DVD at device 11 (PCI scan of a real board). The BIOS disables it
+// when it finds a PCI video card, so it sits in a slot that can be emptied.
+static void umax_onboard_video(device_slot_interface &device)
+{
+	device.option_add("rageiidvd", ATI_RAGEIIDVD);
 }
 
 static void isa_com(device_slot_interface &device)
@@ -186,8 +190,9 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 	ide.irq_sec().set("pci:01.0", FUNC(i82371sb_isa_device::pc_irq15_w));
 #endif
 
-	// on-board video
-	ATI_RAGEIIDVD(config, PCI_VIDEO_ID);
+	// on-board video; empty this slot when using a PCI video card, as the BIOS
+	// autodetection does (INTA# goes to PIRQC)
+	PCI_SLOT(config, "pci:onboard", umax_onboard_video, 11, 2, 3, 0, 1, "rageiidvd");
 
 	// FIXME: determine ISA bus clock
 	ISA16_SLOT(config, "board1", 0, "pci:01.0:isabus", isa_internal_devices, "w83977tf", true).set_option_machine_config("w83977tf", winbond_superio_config);

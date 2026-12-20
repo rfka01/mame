@@ -6,10 +6,13 @@
 
 #pragma once
 
+#include "bus/pci/pci_slot.h"
 #include "machine/pci.h"
 #include "video/ati_mach32.h"
 
-class atirage_device : public pci_device
+// a PCI card device, so boards with the chip on board can still offer it in a slot
+// that can be emptied (the BIOS disables it when a PCI video card is found)
+class atirage_device : public pci_card_device
 {
 public:
 	atirage_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);

@@ -176,7 +176,7 @@ void atirage_device::device_add_mconfig(machine_config &config)
 }
 
 atirage_device::atirage_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
-	: pci_device(mconfig, type, tag, owner, clock),
+	: pci_card_device(mconfig, type, tag, owner, clock),
 	m_mach64(*this, "vga"),
 	m_screen(*this, "screen"),
 	read_gpio(*this, 0),
@@ -245,7 +245,7 @@ void atirage_device::config_map(address_map &map)
 
 void atirage_device::device_start()
 {
-	pci_device::device_start();
+	pci_card_device::device_start();
 
 	add_map(0x1000000, M_MEM | M_PREF, FUNC(atirage_device::mem_map));   // 16 MB memory map
 	add_map(0x100, M_IO, FUNC(atirage_device::io_map));     // 256 byte I/O map
