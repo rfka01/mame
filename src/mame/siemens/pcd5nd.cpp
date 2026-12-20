@@ -285,6 +285,7 @@ private:
 
 	u8 port92_r();
 	void port92_w(u8 data);
+	void system_reset();
 	void kbc_a20_w(int state);
 	void update_a20();
 
@@ -521,10 +522,30 @@ u8 pcd5nd_state::port92_r()
 	return m_port92;
 }
 
+// A reset from the keyboard controller or port 92h with shutdown code 0 in
+// CMOS (a real restart, e.g. Setup saving with KBC command FEh) also resets
+// the PC87334: the BIOS probes for the Super I/O ID again, which the chip only
+// returns after a reset, and otherwise programs $2e/$2f instead. Resets that
+// resume POST (cache test, return from protected mode) keep the Super I/O as
+// programmed from Setup, the BIOS does not set it up again after them.
+void pcd5nd_state::system_reset()
+{
+	u8 shutdown;
+	{
+		auto dis = machine().disable_side_effects();
+		shutdown = subdevice<mc146818_device>("mb:rtc")->read_direct(0x0f);
+	}
+
+	m_maincpu->pulse_input_line(INPUT_LINE_RESET, attotime::zero);
+	if (!shutdown)
+		if (device_t *const superio = subdevice("board1:superio"))
+			superio->reset();
+}
+
 void pcd5nd_state::port92_w(u8 data)
 {
 	if (BIT(data, 0) && !BIT(m_port92, 0))
-		m_maincpu->pulse_input_line(INPUT_LINE_RESET, attotime::zero);
+		system_reset();
 
 	m_port92 = data & 0x03;
 	update_a20();
@@ -980,7 +1001,7 @@ void pcd5nd_state::pcd5nd(machine_config &config)
 	KBDC8042(config, m_kbdc);
 	m_kbdc->set_keyboard_type(kbdc8042_device::KBDC8042_PS2);
 	m_kbdc->set_interrupt_type(kbdc8042_device::KBDC8042_DOUBLE);
-	m_kbdc->system_reset_callback().set_inputline(m_maincpu, INPUT_LINE_RESET);
+	m_kbdc->system_reset_callback().set([this] (int state) { if (state) system_reset(); });
 	m_kbdc->gate_a20_callback().set(FUNC(pcd5nd_state::kbc_a20_w));
 	m_kbdc->input_buffer_full_callback().set("mb:pic8259_master", FUNC(pic8259_device::ir1_w));
 	m_kbdc->input_buffer_full_mouse_callback().set("mb:pic8259_slave", FUNC(pic8259_device::ir4_w));
