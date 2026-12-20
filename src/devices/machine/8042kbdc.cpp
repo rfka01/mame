@@ -399,6 +399,11 @@ void kbdc8042_device::data_w(offs_t offset, uint8_t data)
 
 		case 4:
 			/* preceded by writing 0xD4 to port 60h */
+			// writing to the auxiliary device enables its interface again (like
+			// a port 60h write does for the keyboard), else a mouse disabled with
+			// A7h answers a reset with FAh but never sends AAh 00h (Award INT 15h
+			// C201h then waits forever, Windows 98 setup)
+			m_mouse.on = true;
 			m_data = data;
 			if (m_mouse.receiving_sample_rate)
 			{
