@@ -229,6 +229,10 @@ void atirage_device::mem_map(address_map& map)
 	map(0x007ff800, 0x007ffbff).rw(FUNC(atirage_device::regs_1_read), FUNC(atirage_device::regs_1_write));
 	map(0x007ffc00, 0x007fffff).rw(FUNC(atirage_device::regs_0_read), FUNC(atirage_device::regs_0_write));
 	map(0x00800000, 0x00dfffff).rw(m_mach64, FUNC(mach64_device::framebuffer_r), FUNC(mach64_device::framebuffer_w));
+	// the register blocks also sit at the top of the second 8 MB half of the 16 MB aperture;
+	// the Windows 98 ati_m64 driver uses this copy (CONFIG_CHIP_ID at +FFFCE0)
+	map(0x00fff800, 0x00fffbff).rw(FUNC(atirage_device::regs_1_read), FUNC(atirage_device::regs_1_write));
+	map(0x00fffc00, 0x00ffffff).rw(FUNC(atirage_device::regs_0_read), FUNC(atirage_device::regs_0_write));
 }
 
 void atirage_device::reg_map(address_map& map)
