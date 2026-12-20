@@ -257,6 +257,16 @@ bool menu_slot_devices::handle(event const *ev)
 		device_slot_interface *slot = (device_slot_interface *)ev->itemref;
 		rotate_slot_device(*slot, ev->iptkey == IPT_UI_LEFT ? step_t::PREVIOUS : step_t::NEXT);
 	}
+	else if (ev->iptkey == IPT_UI_CLEAR)
+	{
+		// empty the slot in one step instead of cycling through all options
+		device_slot_interface *slot = (device_slot_interface *)ev->itemref;
+		if (slot->has_selectable_options() && get_current_option(*slot))
+		{
+			m_current_option_list_slot_tag.clear();
+			set_slot_device(*slot, "");
+		}
+	}
 	else if (ev->iptkey == IPT_UI_SELECT)
 	{
 		device_slot_interface *slot = (device_slot_interface *)ev->itemref;
