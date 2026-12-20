@@ -79,6 +79,8 @@ private:
 	void draw_cursor(bitmap_rgb32 &bitmap, const rectangle &cliprect);
 
 	void draw_rectangle();
+	void gui_traj_cntl_w(u32 data);
+	void set_gui_engine(u32 data);
 	bool dst_pixel(int x, int y, u32 src, u32 mix);
 	u32 src_pixel(int x, int y);
 	bool pattern_bit(int x, int y) const;

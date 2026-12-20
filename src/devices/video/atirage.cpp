@@ -99,12 +99,17 @@ static constexpr u32 SC_LEFT_RIGHT      = 0x2a8 >> 2;
 static constexpr u32 SC_TOP             = 0x2ac >> 2;
 static constexpr u32 SC_BOTTOM          = 0x2b0 >> 2;
 static constexpr u32 SC_TOP_BOTTOM      = 0x2b4 >> 2;
+static constexpr u32 USR1_DST_OFF_PITCH = 0x2b8 >> 2;
+static constexpr u32 USR2_DST_OFF_PITCH = 0x2bc >> 2;
 static constexpr u32 DP_BKGD_CLR        = 0x2c0 >> 2;
 static constexpr u32 DP_FRGD_CLR        = 0x2c4 >> 2;
 static constexpr u32 DP_WRITE_MSK       = 0x2c8 >> 2;
 static constexpr u32 DP_PIX_WIDTH       = 0x2d0 >> 2;
 static constexpr u32 DP_MIX             = 0x2d4 >> 2;
 static constexpr u32 DP_SRC             = 0x2d8 >> 2;
+static constexpr u32 DST_X_Y            = 0x2e8 >> 2;
+static constexpr u32 DST_WIDTH_HEIGHT   = 0x2ec >> 2;
+static constexpr u32 DP_SET_GUI_ENGINE  = 0x2fc >> 2;
 static constexpr u32 CLR_CMP_CNTL       = 0x308 >> 2;
 static constexpr u32 FIFO_STAT          = 0x310 >> 2;
 static constexpr u32 GUI_TRAJ_CNTL      = 0x330 >> 2;
@@ -703,6 +708,12 @@ u32 atirage_device::regs_0_read(offs_t offset, u32 mem_mask)
 
 		case GUI_STAT:
 			return GUI_FIFO_ENTRIES << 16;
+
+		case CONFIG_CNTL:
+			// On PCI parts CFG_MEM_AP_LOC (bits 15:4) reflects bits 31:22 of the memory BAR and
+			// CFG_MEM_AP_SIZE (bits 1:0) reads 2, the 16 MB BAR holding two 8 MB apertures.
+			// The Windows drivers read the linear aperture from here.
+			return (m_regs0[CONFIG_CNTL] & ~0x0000fff3) | (BIT(bank_infos[0].adr, 22, 10) << 4) | 2;
 	}
 
 	return m_regs0[offset];
@@ -797,20 +808,28 @@ void atirage_device::regs_0_write(offs_t offset, u32 data, u32 mem_mask)
 			break;
 
 		case GUI_TRAJ_CNTL:
-			m_regs0[DST_CNTL] = BIT(data, 0, 16);
-			m_regs0[SRC_CNTL] = BIT(data, 16, 3)                // PATT_EN, PATT_ROT_EN, LINEAR_EN
-					| (BIT(data, 29) << 3)                      // SRC_BYTE_ALIGN
-					| (BIT(data, 19) << 4)                      // SRC_LINE_X_DIR
-					| (BIT(data, 20) << 5);                     // SRC_TRACK_DST
-			m_regs0[PAT_CNTL] = BIT(data, 23, 3);            	// MONO_EN, CLR_4x2_EN, CLR_8x1_EN
-			m_regs0[HOST_CNTL] = BIT(data, 26)               	// HOST_BYTE_ALIGN
-					| (BIT(data, 28) << 1);                  	// HOST_BIG_ENDIAN_EN
+			gui_traj_cntl_w(m_regs0[GUI_TRAJ_CNTL]);
+			break;
+
+		case DP_SET_GUI_ENGINE:
+			set_gui_engine(m_regs0[DP_SET_GUI_ENGINE]);
+			break;
+
+		case DST_X_Y:
+			m_regs0[DST_X] = BIT(data, 0, 14);
+			m_regs0[DST_Y] = BIT(data, 16, 15);
 			break;
 
 		// Initiator registers: writing one of these starts a rectangle blit
 		case DST_HEIGHT_WIDTH:
 			m_regs0[DST_HEIGHT] = BIT(data, 0, 15);
 			m_regs0[DST_WIDTH] = BIT(data, 16, 14);
+			draw_rectangle();
+			break;
+
+		case DST_WIDTH_HEIGHT:
+			m_regs0[DST_WIDTH] = BIT(data, 0, 14);
+			m_regs0[DST_HEIGHT] = BIT(data, 16, 15);
 			draw_rectangle();
 			break;
 
@@ -1060,6 +1079,104 @@ void atirage_device::host_data_w(u32 data)
 				i = (i + 7) & ~7;
 			}
 		}
+	}
+}
+
+// GUI_TRAJ_CNTL is a composite of DST_CNTL, SRC_CNTL, PAT_CNTL and HOST_CNTL
+void atirage_device::gui_traj_cntl_w(u32 data)
+{
+	m_regs0[GUI_TRAJ_CNTL] = data;
+	m_regs0[DST_CNTL] = BIT(data, 0, 16);
+	m_regs0[SRC_CNTL] = BIT(data, 16, 3)                // PATT_EN, PATT_ROT_EN, LINEAR_EN
+			| (BIT(data, 29) << 3)                      // SRC_BYTE_ALIGN
+			| (BIT(data, 19) << 4)                      // SRC_LINE_X_DIR
+			| (BIT(data, 20) << 5);                     // SRC_TRACK_DST
+	m_regs0[PAT_CNTL] = BIT(data, 23, 3);               // MONO_EN, CLR_4x2_EN, CLR_8x1_EN
+	m_regs0[HOST_CNTL] = BIT(data, 26)                  // HOST_BYTE_ALIGN
+			| (BIT(data, 28) << 1);                     // HOST_BIG_ENDIAN_EN
+}
+
+// DP_SET_GUI_ENGINE presets the destination and source setup and, through
+// SET_DRAWING_COMBO, DP_SRC, DP_MIX and GUI_TRAJ_CNTL in one write (Rage II and later).
+// The Windows ati_m64 driver draws to the screen this way.
+void atirage_device::set_gui_engine(u32 data)
+{
+	// DP_SRC, DP_MIX, GUI_TRAJ_CNTL per SET_DRAWING_COMBO (3D RAGE LT PRO RRG table 5-12)
+	static constexpr u32 combos[16][3] = {
+		{ 0,       0,        0          },  // 0: undefined, left alone
+		{ 0x00100, 0x070003, 0x00000023 },  // 1: default screen blit
+		{ 0x00200, 0x070007, 0x00000003 },  // 2: colour host data blit
+		{ 0x20100, 0x070007, 0x00000003 },  // 3: mono host data blit
+		{ 0x00100, 0x070007, 0x00000023 },  // 4: solid pattern PATCOPY
+		{ 0x10100, 0x070007, 0x01000003 },  // 5: mono pattern PATCOPY
+		{ 0x00100, 0x070007, 0x00000003 },  // 6: solid ROPs
+		{ 0x00300, 0x070007, 0x00030003 },  // 7: pattern ROPs
+		{ 0x00300, 0x070007, 0x00000000 },  // 8: screen to screen copy
+		{ 0x00300, 0x070007, 0x00000001 },  // 9: screen to screen copy
+		{ 0x00300, 0x070007, 0x00000002 },  // A: screen to screen copy
+		{ 0x00300, 0x070007, 0x00000003 },  // B: screen to screen copy
+		{ 0x20100, 0x070003, 0x1004001b },  // C: mono expand blit
+		{ 0x20100, 0x070003, 0x0004001b },  // D: text blit
+		{ 0,       0,        0          },  // E: not documented
+		{ 0x00300, 0x070007, 0x0004001b },  // F: 8x8 colour brush
+	};
+	static constexpr u16 pitches[16] = {
+		0, 320, 352, 384, 640, 800, 896, 512, 1024, 1152, 1280, 400, 832, 1600, 448, 2048 };
+
+	const u32 dst_pix = BIT(data, 3, 3);
+	const u32 src_pix = BIT(data, 6) ? dst_pix : 0;
+	// The LT PRO manual clears DP_HOST_PIX_WIDTH and DP_BYTE_PIX_ORDER here; the host width
+	// follows the destination instead so that colour host blits (combo 2) keep working.
+	m_regs0[DP_PIX_WIDTH] = dst_pix | (src_pix << 8) | (dst_pix << 16);
+
+	// fixed state for every DP_SET_GUI_ENGINE write: scissors fully open, all planes
+	// writable, colour compare off, trajectories reset
+	m_regs0[DST_X] = m_regs0[DST_Y] = 0;
+	m_regs0[DST_WIDTH] = m_regs0[DST_HEIGHT] = 0;
+	m_regs0[SRC_X] = m_regs0[SRC_Y] = 0;
+	m_regs0[SRC_X_START] = m_regs0[SRC_Y_START] = 0;
+	m_regs0[SC_LEFT] = 0;
+	m_regs0[SC_RIGHT] = 0x1fff;
+	m_regs0[SC_TOP] = 0;
+	m_regs0[SC_BOTTOM] = 0x3fff;
+	m_regs0[DP_WRITE_MSK] = 0xffffffff;
+	m_regs0[CLR_CMP_CNTL] = 0;
+
+	const bool by_2 = BIT(data, 14);
+	u32 offset;     // in 64 bit words
+	switch (BIT(data, 7, 3))
+	{
+		case 6:  offset = BIT(m_regs0[USR1_DST_OFF_PITCH], 0, 20); break;
+		case 7:  offset = BIT(m_regs0[USR2_DST_OFF_PITCH], 0, 20); break;
+		case 5:  offset = 0; break;
+		default: offset = BIT(data, 7, 3) * (256 * 1024 / 8); break;
+	}
+	u32 pitch;      // in 8 pixel units
+	const u32 pitch_sel = BIT(data, 10, 4);
+	if (pitch_sel == 0)
+		pitch = BIT(m_regs0[by_2 ? USR2_DST_OFF_PITCH : USR1_DST_OFF_PITCH], 22, 10);
+	else
+		pitch = (pitches[pitch_sel] / 8) << (by_2 ? 1 : 0);
+	m_regs0[DST_OFF_PITCH] = offset | (pitch << 22);
+	m_regs0[SRC_OFF_PITCH] = BIT(data, 15) ? m_regs0[DST_OFF_PITCH] : 0;
+
+	switch (BIT(data, 16, 2))
+	{
+		case 0: m_regs0[SRC_HEIGHT1] = m_regs0[SRC_HEIGHT2] = 8; m_regs0[SRC_WIDTH1] = m_regs0[SRC_WIDTH2] = 8; break;
+		case 1: m_regs0[SRC_HEIGHT1] = m_regs0[SRC_HEIGHT2] = 1; m_regs0[SRC_WIDTH1] = m_regs0[SRC_WIDTH2] = 32; break;
+		case 2: m_regs0[SRC_HEIGHT1] = m_regs0[SRC_HEIGHT2] = 8; m_regs0[SRC_WIDTH1] = m_regs0[SRC_WIDTH2] = 24; break;
+	}
+
+	const u32 combo = BIT(data, 20, 4);
+	if (combos[combo][1])
+	{
+		m_regs0[DP_SRC] = combos[combo][0];
+		m_regs0[DP_MIX] = combos[combo][1];
+		gui_traj_cntl_w(combos[combo][2]);
+	}
+	else
+	{
+		LOGMASKED(LOG_ENGINE, "DP_SET_GUI_ENGINE: drawing combo %x not handled\n", combo);
 	}
 }
 
@@ -1418,16 +1535,26 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 	switch (m_format)
 	{
 		case 2: // 8 bpp (also can be a weird 2/2/3 direct color mode)
+		{
+			// with DAC_CNTL bit 8 (DAC_8BIT_EN) clear the palette is 6 bits per gun, as in VGA
+			u32 palette[256];
+			const bool dac_8bit = BIT(m_regs0[DAC_CNTL], 8);
+			for (int i = 0; i < 256; i++)
+			{
+				const u32 c = m_dac_colors[i];
+				palette[i] = dac_8bit ? c : u32(rgb_t(pal6bit(BIT(c, 16, 8)), pal6bit(BIT(c, 8, 8)), pal6bit(BIT(c, 0, 8))));
+			}
 			for (u32 y = 0; y < m_vres; y++)
 			{
 				const u8 *src = &vram[pitch * y];
 				u32 *dst = &bitmap.pix(y, 0);
 				for (u32 x = 0; x < m_hres; x++)
 				{
-					*dst++ = m_dac_colors[src[x]];
+					*dst++ = palette[src[x]];
 				}
 			}
 			break;
+		}
 
 		case 3: // 15 bpp (5,5,5) aka MacOS "thousands of colors"
 			for (u32 y = 0; y < m_vres; y++)
