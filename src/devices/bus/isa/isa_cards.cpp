@@ -43,6 +43,7 @@
 #include "omti8621.h"
 #include "opus_pm.h"
 #include "pd32.h"
+#include "pti227w.h"
 #include "ultra12f.h"
 #include "wd1002a_wx1.h"
 #include "wd1007a.h"
@@ -195,6 +196,7 @@ void pc_isa16_cards(device_slot_interface &device)
 
 	// 16-bit
 	device.option_add("ide", ISA16_IDE);
+	device.option_add("pti227w", ISA16_PTI227W);
 	device.option_add("ne2000", NE2000);
 	device.option_add("aha1542a", AHA1542A);
 	device.option_add("aha1542b", AHA1542B);
