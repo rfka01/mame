@@ -426,3 +426,366 @@ void f65535_vga_device::flush_true_color_mode()
 
 	recompute_params();
 }
+
+
+/**************************************************************************************************
+
+F65545 (VL-Bus/PCI, 1 MiB)
+
+Superset of the F65540. Implements what the 284.x VGA BIOS and the DOS/Windows drivers need for
+the flat panel models it sits in:
+- XR register file (anything not explained below is simply stored and read back);
+- CPU paging thru XR0B/XR10/XR11 (4 KiB granularity, single or dual 32 KiB windows);
+- extended packed pixel modes (XR28 bit 4 for 256 colors, XR06 bits 3-2 for 15/16/24 bpp);
+- flat panel output: when XR51 bit 2 is set the picture is placed on a panel whose size the BIOS
+  programs in XR1C (width / 8 - 1) and XR68/XR65 (height - 1).
+  Smaller modes are centered, vertical compensation (XR57 bit 0) stretches them to panel height.
+
+TODO:
+- BitBLT engine and hardware cursor ($83d0-$bfd0, DR00-DR0F), needed by the Windows driver;
+- horizontal compensation, tall font (8x19) and line insertion modes are approximated;
+- programmable clock synthesizer (XR30-XR33), refresh rate is guessed for CLK2;
+- planar modes with more than 64 KiB per plane (1024x768x16).
+
+**************************************************************************************************/
+
+DEFINE_DEVICE_TYPE(F65545_VGA,  f65545_vga_device,  "f65545_vga",  "Chips and Technologies F65545 VGA i/f")
+
+f65545_vga_device::f65545_vga_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: svga_device(mconfig, F65545_VGA, tag, owner, clock)
+{
+	m_main_if_space_config = address_space_config("io_regs", ENDIANNESS_LITTLE, 8, 4, 0, address_map_constructor(FUNC(f65545_vga_device::io_3bx_3dx_map), this));
+	m_ext_space_config = address_space_config("ext_regs", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(f65545_vga_device::ext_map), this));
+}
+
+device_memory_interface::space_config_vector f65545_vga_device::memory_space_config() const
+{
+	auto r = svga_device::memory_space_config();
+	r.emplace_back(std::make_pair(EXT_REG,     &m_ext_space_config));
+	return r;
+}
+
+void f65545_vga_device::device_start()
+{
+	svga_device::device_start();
+
+	m_fp_bitmap.allocate(1280, 1024);
+
+	save_item(NAME(m_ext_index));
+	save_item(NAME(m_xr));
+}
+
+void f65545_vga_device::device_reset()
+{
+	svga_device::device_reset();
+
+	m_ext_index = 0;
+	std::fill(std::begin(m_xr), std::end(m_xr), 0);
+}
+
+void f65545_vga_device::io_3bx_3dx_map(address_map &map)
+{
+	svga_device::io_3bx_3dx_map(map);
+	map(0x06, 0x06).lrw8(
+		NAME([this] (offs_t offset) { return m_ext_index; }),
+		NAME([this] (offs_t offset, u8 data) { m_ext_index = data; })
+	);
+	map(0x07, 0x07).lrw8(
+		NAME([this] (offs_t offset) { return space(EXT_REG).read_byte(m_ext_index); }),
+		NAME([this] (offs_t offset, u8 data) { space(EXT_REG).write_byte(m_ext_index, data); })
+	);
+}
+
+void f65545_vga_device::ext_map(address_map &map)
+{
+	map(0x00, 0x7f).rw(FUNC(f65545_vga_device::xr_r), FUNC(f65545_vga_device::xr_w));
+}
+
+u8 f65545_vga_device::xr_r(offs_t offset)
+{
+	switch (offset)
+	{
+		// Chip version, the 284.x BIOS checks for $d8 to tell a 65545 apart from a 65540
+		case 0x00: return 0xd8;
+		// Configuration, latched from the memory data pins at reset (VL-Bus, 1 MiB)
+		// TODO: verify against a real board
+		case 0x01: return 0x01;
+		// CPU Interface Control 1, bit 7 reads back the attribute flip-flop
+		case 0x02: return (m_xr[0x02] & 0x7f) | (vga.attribute.state << 7);
+		default:   return m_xr[offset];
+	}
+}
+
+void f65545_vga_device::xr_w(offs_t offset, u8 data)
+{
+	if (offset < 0x02)
+		return;
+
+	LOGXR("XR%02x = %02x\n", offset, data);
+	const u8 old = m_xr[offset];
+	m_xr[offset] = data;
+
+	switch (offset)
+	{
+		case 0x06: // Palette Control (color depth in bits 3-2)
+		case 0x0d: // Auxiliary Offset (offset bit 8)
+		case 0x1c: // Horizontal panel size
+		case 0x28: // Video Interface (256-color path in bit 4)
+		case 0x51: // Display Type (flat panel enable in bit 2)
+		case 0x54: // Panel Interface (clock select in flat panel mode)
+		case 0x57: // Vertical compensation
+		case 0x65: // Flat panel alternate overflow
+		case 0x68: // Vertical panel size
+			if (old != data)
+				recompute_params();
+			break;
+	}
+}
+
+bool f65545_vga_device::flat_panel_enabled() const
+{
+	return BIT(m_xr[0x51], 2) && panel_width() && panel_height();
+}
+
+int f65545_vga_device::panel_width() const
+{
+	if (!m_xr[0x1c])
+		return 0;
+	return (m_xr[0x1c] + 1) * 8;
+}
+
+int f65545_vga_device::panel_height() const
+{
+	if (!m_xr[0x68])
+		return 0;
+	// same bit arrangement as CR07, vertical display end bits 8 and 9
+	return (m_xr[0x68] | (BIT(m_xr[0x65], 1) << 8) | (BIT(m_xr[0x65], 6) << 9)) + 1;
+}
+
+bool f65545_vga_device::packed_mode() const
+{
+	if (!vga.gc.alpha_dis)
+		return false;
+	if ((m_xr[0x06] >> 2) & 3)
+		return true;
+	// mode 13h keeps using the normal VGA 256 color path
+	return BIT(m_xr[0x28], 4) && !vga.gc.shift256;
+}
+
+u8 f65545_vga_device::packed_bytes_per_pixel() const
+{
+	switch ((m_xr[0x06] >> 2) & 3)
+	{
+		case 1: // 5-5-5
+		case 3: // 5-6-5
+			return 2;
+		case 2: // 8-8-8
+			return 3;
+	}
+	return 1;
+}
+
+offs_t f65545_vga_device::bank_offset(offs_t offset) const
+{
+	offset &= 0xffff;
+	if (!BIT(m_xr[0x0b], 0))
+		return offset;
+
+	// 4 KiB granularity, dual mapping splits the window into two 32 KiB halves
+	if (BIT(m_xr[0x0b], 1) && BIT(offset, 15))
+		return (m_xr[0x11] << 12) + (offset & 0x7fff);
+
+	return (m_xr[0x10] << 12) + (BIT(m_xr[0x0b], 1) ? (offset & 0x7fff) : offset);
+}
+
+uint8_t f65545_vga_device::mem_r(offs_t offset)
+{
+	if (packed_mode())
+	{
+		if (offset & 0x10000)
+			return 0xff;
+		return vga.memory[bank_offset(offset) % vga.svga_intf.vram_size];
+	}
+
+	if (BIT(m_xr[0x0b], 0) && vga.gc.alpha_dis && !(offset & 0x10000))
+	{
+		const offs_t banked = bank_offset(offset);
+		// TODO: planes are 64 KiB apart in the VGA core
+		if (banked >= 0x10000)
+			return 0xff;
+		return svga_device::mem_r(banked);
+	}
+
+	return svga_device::mem_r(offset);
+}
+
+void f65545_vga_device::mem_w(offs_t offset, uint8_t data)
+{
+	if (packed_mode())
+	{
+		if (!(offset & 0x10000))
+			vga.memory[bank_offset(offset) % vga.svga_intf.vram_size] = data;
+		return;
+	}
+
+	if (BIT(m_xr[0x0b], 0) && vga.gc.alpha_dis && !(offset & 0x10000))
+	{
+		const offs_t banked = bank_offset(offset);
+		if (banked < 0x10000)
+			svga_device::mem_w(banked, data);
+		return;
+	}
+
+	svga_device::mem_w(offset, data);
+}
+
+void f65545_vga_device::display_size(int &width, int &height)
+{
+	const u8 hclock_m = !vga.gc.alpha_dis && !BIT(vga.sequencer.data[1], 0) ? 9 : 8;
+	width = (vga.crtc.horz_disp_end + 1) * hclock_m;
+	if (packed_mode())
+		width /= packed_bytes_per_pixel();
+	height = vga.crtc.vert_disp_end + 1;
+}
+
+void f65545_vga_device::recompute_params()
+{
+	// the truecolor paths are drawn here, keep the base renderers out of the way
+	svga.rgb8_en = svga.rgb15_en = svga.rgb16_en = svga.rgb24_en = svga.rgb32_en = 0;
+
+	if (!vga.crtc.horz_disp_end || !vga.crtc.vert_disp_end || !vga.crtc.horz_total || !vga.crtc.vert_total)
+		return;
+
+	const int divisor = packed_mode() ? packed_bytes_per_pixel() : 1;
+	// in flat panel mode the clock comes from XR54 bits 3-2 rather than from the misc output
+	const u8 clock_sel = (BIT(m_xr[0x51], 2) ? m_xr[0x54] : vga.miscellaneous_output) & 0x0c;
+	int xtal;
+	if (clock_sel == 0x00)
+		xtal = XTAL(25'174'800).value();
+	else if (clock_sel == 0x04)
+		xtal = XTAL(28'322'000).value();
+	else
+	{
+		// CLK2 comes from the synthesizer (XR30-XR33), aim for a 60 Hz refresh
+		// TODO: derive from the VCO divisors instead
+		const u8 hclock_m = !vga.gc.alpha_dis && !BIT(vga.sequencer.data[1], 0) ? 9 : 8;
+		const int htotal = (vga.crtc.horz_total + 5) * hclock_m;
+		const int vtotal = vga.crtc.vert_total + 2;
+		xtal = std::max(htotal * vtotal * 60, 1);
+	}
+
+	recompute_params_clock(divisor, xtal);
+
+	if (flat_panel_enabled())
+	{
+		// The panel always gets its native resolution, the CRTC picture is placed on it
+		// in screen_update. Keep the frame period of the CRT timings for the vblank timer.
+		const int pw = panel_width();
+		const int ph = panel_height();
+		const int htotal = std::max(screen().width(), pw + 16);
+		const int vtotal = std::max(screen().height(), ph + 2);
+		const attotime period = screen().frame_period();
+
+		screen().configure(htotal, vtotal, rectangle(0, pw - 1, 0, ph - 1), period);
+		m_vblank_timer->adjust(vga.crtc.sync_en ? screen().time_until_pos(vga.crtc.vert_blank_start) : attotime::never, 0);
+	}
+}
+
+void f65545_vga_device::draw_packed(bitmap_rgb32 &bitmap, const rectangle &cliprect, int width, int height)
+{
+	const u8 bpp = packed_bytes_per_pixel();
+	const u8 depth = (m_xr[0x06] >> 2) & 3;
+	const u32 vram_size = vga.svga_intf.vram_size;
+	// CR13 counts in 8 byte units in the extended modes (byte mode over the four planes)
+	const u32 pitch = (vga.crtc.offset | (BIT(m_xr[0x0d], 0) << 8)) << 3;
+	const u32 start = ((vga.crtc.start_addr_latch & 0xffff) | ((m_xr[0x0c] & 0x03) << 16)) << 2;
+
+	for (int y = cliprect.min_y; y <= std::min(cliprect.max_y, height - 1); y++)
+	{
+		u32 *const dst = &bitmap.pix(y);
+		const u32 line = start + y * pitch;
+
+		for (int x = cliprect.min_x; x <= std::min(cliprect.max_x, width - 1); x++)
+		{
+			const u32 a = line + x * bpp;
+			const u8 *const m = &vga.memory[0];
+			switch (depth)
+			{
+				case 0:
+					dst[x] = pen(m[a % vram_size]);
+					break;
+				case 1:
+				{
+					const u16 c = m[a % vram_size] | (m[(a + 1) % vram_size] << 8);
+					dst[x] = rgb_t(pal5bit(c >> 10), pal5bit(c >> 5), pal5bit(c >> 0));
+					break;
+				}
+				case 3:
+				{
+					const u16 c = m[a % vram_size] | (m[(a + 1) % vram_size] << 8);
+					dst[x] = rgb_t(pal5bit(c >> 11), pal6bit(c >> 5), pal5bit(c >> 0));
+					break;
+				}
+				case 2:
+					dst[x] = rgb_t(m[(a + 2) % vram_size], m[(a + 1) % vram_size], m[a % vram_size]);
+					break;
+			}
+		}
+	}
+}
+
+uint32_t f65545_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
+{
+	int width, height;
+	display_size(width, height);
+	const bool screen_on = vga.crtc.sync_en && !BIT(vga.sequencer.data[1], 5);
+
+	if (!flat_panel_enabled())
+	{
+		if (screen_on && packed_mode())
+		{
+			bitmap.fill(black_pen(), cliprect);
+			draw_packed(bitmap, cliprect, width, height);
+			return 0;
+		}
+		return svga_device::screen_update(screen, bitmap, cliprect);
+	}
+
+	bitmap.fill(black_pen(), cliprect);
+	if (!screen_on)
+		return 0;
+
+	width = std::min(width, m_fp_bitmap.width());
+	height = std::min(height, m_fp_bitmap.height());
+	const rectangle src(0, width - 1, 0, height - 1);
+	m_fp_bitmap.fill(black_pen(), src);
+	if (packed_mode())
+		draw_packed(m_fp_bitmap, src, width, height);
+	else
+		svga_device::screen_update(screen, m_fp_bitmap, src);
+
+	// center on the panel, vertical compensation stretches the picture to full height
+	const int pw = panel_width();
+	const int ph = panel_height();
+	const bool v_stretch = BIT(m_xr[0x57], 0) && (height < ph);
+	const int out_h = v_stretch ? ph : height;
+	const int xoff = (pw - width) / 2;
+	const int yoff = (ph - out_h) / 2;
+
+	for (int y = std::max(cliprect.min_y, std::max(yoff, 0)); y <= std::min(cliprect.max_y, yoff + out_h - 1); y++)
+	{
+		const int sy = v_stretch ? ((y - yoff) * height / ph) : (y - yoff);
+		if (sy < 0 || sy >= height)
+			continue;
+		const u32 *const s = &m_fp_bitmap.pix(sy);
+		u32 *const d = &bitmap.pix(y);
+		for (int x = std::max(cliprect.min_x, std::max(xoff, 0)); x <= std::min(cliprect.max_x, xoff + width - 1); x++)
+		{
+			const int sx = x - xoff;
+			if (sx >= 0 && sx < width)
+				d[x] = s[sx];
+		}
+	}
+
+	return 0;
+}

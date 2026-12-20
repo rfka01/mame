@@ -58,6 +58,52 @@ private:
 	void flush_true_color_mode();
 };
 
+class f65545_vga_device :  public svga_device
+{
+public:
+	static constexpr feature_type imperfect_features() { return feature::GRAPHICS; }
+
+	f65545_vga_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+
+	virtual uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect) override;
+
+	virtual uint8_t mem_r(offs_t offset) override;
+	virtual void mem_w(offs_t offset, uint8_t data) override;
+
+protected:
+	virtual void device_start() override ATTR_COLD;
+	virtual void device_reset() override ATTR_COLD;
+
+	virtual void recompute_params() override;
+
+	void ext_map(address_map &map) ATTR_COLD;
+
+private:
+	virtual space_config_vector memory_space_config() const override;
+
+	virtual void io_3bx_3dx_map(address_map &map) override ATTR_COLD;
+
+	address_space_config m_ext_space_config;
+
+	u8 m_ext_index;
+	u8 m_xr[0x80];
+
+	bitmap_rgb32 m_fp_bitmap;
+
+	u8 xr_r(offs_t offset);
+	void xr_w(offs_t offset, u8 data);
+
+	bool packed_mode() const;
+	u8 packed_bytes_per_pixel() const;
+	bool flat_panel_enabled() const;
+	int panel_width() const;
+	int panel_height() const;
+	offs_t bank_offset(offs_t offset) const;
+	void display_size(int &width, int &height);
+	void draw_packed(bitmap_rgb32 &bitmap, const rectangle &cliprect, int width, int height);
+};
+
 DECLARE_DEVICE_TYPE(F65535_VGA, f65535_vga_device)
+DECLARE_DEVICE_TYPE(F65545_VGA, f65545_vga_device)
 
 #endif // MAME_VIDEO_PC_VGA_CHIPS_H
