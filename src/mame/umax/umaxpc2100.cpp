@@ -131,7 +131,12 @@ void umaxpc2100_state::winbond_superio_config(device_t *device)
 	// TODO: really W83977ATF-A
 	w83977tf_device &fdc = *downcast<w83977tf_device *>(device);
 	fdc.gp20_reset().set_inputline(":maincpu", INPUT_LINE_RESET);
+#if UMAX_USE_PIIX4
+	// A20GATE goes to the PIIX4, which ORs it with port 92h fast A20
+	fdc.gp25_gatea20().set(":pci:01.0", FUNC(i82371eb_isa_device::a20gate_w));
+#else
 	fdc.gp25_gatea20().set_inputline(":maincpu", INPUT_LINE_A20);
+#endif
 	fdc.irq1().set(":pci:01.0", FUNC(i82371sb_isa_device::pc_irq1_w));
 	fdc.irq8().set(":pci:01.0", FUNC(i82371sb_isa_device::pc_irq8n_w));
 	fdc.txd1().set(":serport0", FUNC(rs232_port_device::write_txd));
@@ -160,6 +165,7 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:01.0", m_maincpu));
 	isa.boot_state_hook().set(FUNC(umaxpc2100_state::boot_state_w));
 	isa.smi().set_inputline(m_maincpu, INPUT_LINE_SMI);
+	isa.a20m().set_inputline(m_maincpu, INPUT_LINE_A20);
 
 	i82371eb_ide_device &ide(I82371EB_IDE(config, "pci:01.1", m_maincpu));
 	ide.irq_pri().set("pci:01.0", FUNC(i82371eb_isa_device::pc_irq14_w));
