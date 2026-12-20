@@ -406,8 +406,12 @@ void atirageiidvd_device::device_start()
 	// TODO: opt-in Mach64 legacy x86 memory & i/o VGA bridge control
 	command = 0;
 
-	add_rom((u8 *)m_vga_rom->base(), 0x8000);
-	expansion_rom_base = 0xc0000;
+	// no ROM for onboard chips, the mainboard BIOS shadows its own copy to C0000
+	if (m_vga_rom->as_u8(0) == 0x55)
+	{
+		add_rom((u8 *)m_vga_rom->base(), 0x8000);
+		expansion_rom_base = 0xc0000;
+	}
 }
 
 static INPUT_PORTS_START( atirageiidvd )
@@ -448,6 +452,7 @@ ROM_START( atirageiidvd )
 	ROMX_LOAD( "4mbsgr.vbi", 0x0000, 0xc000, CRC(e974821f) SHA1(185557cec469f54e15cbe30241bd1af56ed303d2), ROM_BIOS(1) )
 	ROM_SYSTEM_BIOS( 2, "4mbedo", "ATI Mach64 GTB 4mb EDO 113-38801-101 1997/02/12" )
 	ROMX_LOAD( "4mbedo.vbi", 0x0000, 0x8800, CRC(0c344b72) SHA1(a068ef73d56b5fc200076283d32676b818404f1b), ROM_BIOS(2) )
+	ROM_SYSTEM_BIOS( 3, "onboard", "No ROM (onboard chip, VGA BIOS in the system BIOS)" )
 ROM_END
 
 const tiny_rom_entry *atirageiidvd_device::device_rom_region() const
@@ -648,7 +653,10 @@ void atirage_device::update_irq()
 	if (active != m_irq_active)
 	{
 		m_irq_active = active;
-		write_irq(active ? ASSERT_LINE : CLEAR_LINE);
+		if (!write_irq.isunset())
+			write_irq(active ? ASSERT_LINE : CLEAR_LINE);
+		else if (m_pci_slot)
+			irq_pin_w(0, active ? ASSERT_LINE : CLEAR_LINE); // INTA# through the PCI slot
 	}
 }
 

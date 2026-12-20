@@ -23,16 +23,16 @@
     - BIOS: Award Modular v4.51PG, 256 KB, 10/27/97-i430TX-W977AF-2A59IU3AC-00,
       "(UMAX) PC 2100 Rev. 1.0", also carries a Symbios SDMS 8XX SCSI BIOS
 
+    Riser card (J22): 1 ISA slot, 2 PCI slots (PCI devices 9 and 10). The
+    $PIR table also lists a slot 4 at device 12, which this riser doesn't carry.
+
     TODO:
-    - Intel 82371AB PIIX4: the PIIX3 stands in (as on p5txla, the PIIX4 model
-      doesn't get through Award's 430TX chipset init yet, see pcipctx)
-    - Onboard Rage II+DVD: the BIOS copies its own embedded VGA BIOS, MAME
-      uses the card BIOS of the rageiidvd device instead; its INTA# goes to
-      PIRQC (not wired)
-    - PIIX4 USB (01.2) and ACPI (01.3) functions
-    - CS4237B audio, joystick/MIDI port
-    - Riser card: ISA slot count unknown
-    - W83977ATF vs. W83977TF differences (ACPI)
+    - Intel 82371AB PIIX4: the 82371EB model stands in (USB and ACPI/SMBus
+      functions are present, USB only as far as Windows 98 needs it)
+    - CS4237B audio, joystick/MIDI port (no device in MAME yet)
+    - W83977ATF-A vs. W83977TF differences (ACPI, IR)
+    - The BIOS ROM is a non-flash EEPROM, so the ESCD update reports
+      "Unknown Flash Type" (expected, chip marking still to be confirmed)
 */
 
 #include "emu.h"
@@ -60,9 +60,6 @@
 
 
 namespace {
-
-// EXPERIMENT: 1 = PIIX4 (82371EB model standing in for the 'AB), 0 = PIIX3
-#define UMAX_USE_PIIX4 1
 
 class umaxpc2100_state : public driver_device
 {
@@ -132,15 +129,11 @@ static void isa_com(device_slot_interface &device)
 
 void umaxpc2100_state::winbond_superio_config(device_t *device)
 {
-	// TODO: really W83977ATF-A
+	// really W83977ATF-A
 	w83977tf_device &fdc = *downcast<w83977tf_device *>(device);
 	fdc.gp20_reset().set_inputline(":maincpu", INPUT_LINE_RESET);
-#if UMAX_USE_PIIX4
 	// A20GATE goes to the PIIX4, which ORs it with port 92h fast A20
 	fdc.gp25_gatea20().set(":pci:01.0", FUNC(i82371eb_isa_device::a20gate_w));
-#else
-	fdc.gp25_gatea20().set_inputline(":maincpu", INPUT_LINE_A20);
-#endif
 	fdc.irq1().set(":pci:01.0", FUNC(i82371sb_isa_device::pc_irq1_w));
 	fdc.irq8().set(":pci:01.0", FUNC(i82371sb_isa_device::pc_irq8n_w));
 	fdc.txd1().set(":serport0", FUNC(rs232_port_device::write_txd));
@@ -151,7 +144,7 @@ void umaxpc2100_state::winbond_superio_config(device_t *device)
 	fdc.nrts2().set(":serport1", FUNC(rs232_port_device::write_rts));
 }
 
-// TODO: PCI address mapping is unconfirmed
+// PCI device numbers and PIRQ routing from a PCI scan of a real board
 void umaxpc2100_state::umaxpc2100(machine_config &config)
 {
 	PENTIUM_MMX(config, m_maincpu, 166'666'666); // 66 MHz bus x 2.5
@@ -164,8 +157,7 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 	// 2x DIMM, max 256 MB
 	I82439TX(config, "pci:00.0", m_maincpu, 64*1024*1024);
 
-#if UMAX_USE_PIIX4
-	// TODO: really 82371AB, the 'EB model stands in
+	// really 82371AB, the 'EB model stands in
 	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:01.0", m_maincpu));
 	isa.boot_state_hook().set(FUNC(umaxpc2100_state::boot_state_w));
 	isa.smi().set_inputline(m_maincpu, INPUT_LINE_SMI);
@@ -179,32 +171,20 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 	I82371EB_ACPI(config, "pci:01.3");
 	ACPI_PIIX4   (config, "pci:01.3:acpi");
 	SMBUS        (config, "pci:01.3:smbus", 0);
-#else
-	// TODO: 82371AB PIIX4
-	i82371sb_isa_device &isa(I82371SB_ISA(config, "pci:01.0", m_maincpu));
-	isa.boot_state_hook().set(FUNC(umaxpc2100_state::boot_state_w));
-	isa.smi().set_inputline(m_maincpu, INPUT_LINE_SMI);
-
-	i82371sb_ide_device &ide(I82371SB_IDE(config, "pci:01.1", m_maincpu));
-	ide.irq_pri().set("pci:01.0", FUNC(i82371sb_isa_device::pc_irq14_w));
-	ide.irq_sec().set("pci:01.0", FUNC(i82371sb_isa_device::pc_irq15_w));
-#endif
 
 	// on-board video; empty this slot when using a PCI video card, as the BIOS
-	// autodetection does (INTA# goes to PIRQC)
-	PCI_SLOT(config, "pci:onboard", umax_onboard_video, 11, 2, 3, 0, 1, "rageiidvd");
+	// autodetection does (INTA# goes to PIRQC). The chip has no ROM of its own,
+	// the BIOS shadows its embedded ATI VGA BIOS 3.048T to C0000.
+	PCI_SLOT(config, "pci:onboard", umax_onboard_video, 11, 2, 3, 0, 1, "rageiidvd")
+			.set_option_machine_config("rageiidvd", [] (device_t *device) { device->set_default_bios_tag("onboard"); });
 
-	// FIXME: determine ISA bus clock
-	ISA16_SLOT(config, "board1", 0, "pci:01.0:isabus", isa_internal_devices, "w83977tf", true).set_option_machine_config("w83977tf", winbond_superio_config);
+	// ISA SYSCLK is PCICLK / 4 (PIIX4 datasheet)
+	ISA16_SLOT(config, "board1", 33'333'333 / 4, "pci:01.0:isabus", isa_internal_devices, "w83977tf", true).set_option_machine_config("w83977tf", winbond_superio_config);
 
-	// PCI slots on the riser card (J22), device numbers and PIRQ routing from
-	// a PCI scan of a real board ($PIR: slot 1 dev 9, slot 2 dev 10, slot 4 dev 12)
+	// riser card (J22): 2 PCI slots, 1 ISA slot
 	PCI_SLOT(config, "pci:1", pci_cards,  9, 0, 1, 2, 3, nullptr);
 	PCI_SLOT(config, "pci:2", pci_cards, 10, 1, 2, 3, 0, nullptr);
-	PCI_SLOT(config, "pci:3", pci_cards, 12, 3, 0, 1, 2, nullptr);
-	ISA16_SLOT(config, "isa1", 0, "pci:01.0:isabus", pc_isa16_cards, nullptr, false);
-	ISA16_SLOT(config, "isa2", 0, "pci:01.0:isabus", pc_isa16_cards, nullptr, false);
-	ISA16_SLOT(config, "isa3", 0, "pci:01.0:isabus", pc_isa16_cards, nullptr, false);
+	ISA16_SLOT(config, "isa1", 33'333'333 / 4, "pci:01.0:isabus", pc_isa16_cards, nullptr, false);
 
 	rs232_port_device &serport0(RS232_PORT(config, "serport0", isa_com, nullptr));
 	serport0.rxd_handler().set("board1:w83977tf", FUNC(w83977tf_device::rxd1_w));
