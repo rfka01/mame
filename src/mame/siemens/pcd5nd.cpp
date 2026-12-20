@@ -67,7 +67,6 @@
 #include "machine/at.h"
 #include "machine/ds128x.h"
 #include "machine/pc87334.h"
-#include "machine/pic8259.h"
 #include "machine/pckeybrd.h"
 #include "video/pc_vga_chips.h"
 
@@ -190,7 +189,6 @@ public:
 		, m_memslot(*this, "memslot")
 		, m_vga(*this, "vga")
 		, m_kbdc(*this, "kbdc")
-		, m_pic(*this, "mb:pic8259_master")
 		, m_shadow(*this, "shadow")
 		, m_dseg(*this, "dseg")
 		, m_fnkeys(*this, "FNKEYS")
@@ -229,7 +227,6 @@ private:
 	u8 m_dram_config = 0xff;
 	required_device<f65545_vga_device> m_vga;
 	required_device<kbdc8042_device> m_kbdc;
-	required_device<pic8259_device> m_pic;
 	memory_view m_shadow;
 	memory_view m_dseg;
 	required_ioport m_fnkeys;
@@ -257,10 +254,8 @@ private:
 	u8 m_acc_regs[0x100]{};
 	u8 m_port92 = 0;
 	int m_kbc_a20 = 0;
-	bool m_pic_ready = false;
 	bool m_kbc_sys = false;
 	bool m_kbc_cmd60 = false;
-	int m_pic_int = 0;
 
 	// SNI keyboard controller extensions, channel 0 is $60/$64, channel 1 the
 	// private SMM channel at $460/$464
@@ -291,8 +286,6 @@ private:
 	u8 port92_r();
 	void port92_w(u8 data);
 	void kbc_a20_w(int state);
-	void pic_int_w(int state);
-	void pic_master_w(offs_t offset, u8 data);
 	void update_a20();
 
 	u8 kbc_data_r();
@@ -537,31 +530,6 @@ void pcd5nd_state::port92_w(u8 data)
 	update_a20();
 }
 
-/***************************************************************************
-    Interrupt controller
-
-    The BIOS enables interrupts right after the reset check (POST 01) and
-    programs PIT channel 0 at POST 04, long before it initialises the
-    8259s. A real 8259 does not drive INT until it has seen ICW1, MAME's
-    one does, so the INT line is held back here until the first ICW1.
-***************************************************************************/
-
-void pcd5nd_state::pic_int_w(int state)
-{
-	m_pic_int = state;
-	m_maincpu->set_input_line(0, (m_pic_ready && state) ? ASSERT_LINE : CLEAR_LINE);
-}
-
-void pcd5nd_state::pic_master_w(offs_t offset, u8 data)
-{
-	m_pic->write(offset, data);
-	if (!offset && BIT(data, 4) && !m_pic_ready)
-	{
-		m_pic_ready = true;
-		pic_int_w(m_pic_int);
-	}
-}
-
 void pcd5nd_state::kbc_a20_w(int state)
 {
 	m_kbc_a20 = state;
@@ -804,10 +772,11 @@ void pcd5nd_state::main_io(address_map &map)
 {
 	map.unmap_value_high();
 	map(0x0000, 0x001f).rw("mb:dma8237_1", FUNC(am9517a_device::read), FUNC(am9517a_device::write));
-	map(0x0020, 0x0023).r("mb:pic8259_master", FUNC(pic8259_device::read)).w(FUNC(pcd5nd_state::pic_master_w)).umask32(0x0000ffff);
+	map(0x0020, 0x0023).rw("mb:pic8259_master", FUNC(pic8259_device::read), FUNC(pic8259_device::write)).umask32(0x0000ffff);
 	// $22/$24 is written once during POST (54h/44h), purpose unknown
-	map(0x0020, 0x0027).nopw().umask32(0x00ff0000);
-	map(0x0024, 0x0027).nopw().umask32(0x000000ff);
+	// (nopw() ignores the unit mask and would swallow the PIC writes too)
+	map(0x0022, 0x0022).lw8(NAME([] (u8 data) { }));
+	map(0x0024, 0x0024).lw8(NAME([] (u8 data) { }));
 	map(0x0040, 0x005f).rw("mb:pit8254", FUNC(pit8254_device::read), FUNC(pit8254_device::write));
 	map(0x0060, 0x0060).rw(FUNC(pcd5nd_state::kbc_data_r), FUNC(pcd5nd_state::kbc_data_w));
 	map(0x0061, 0x0061).rw(m_mb, FUNC(at_mb_device::portb_r), FUNC(at_mb_device::portb_w));
@@ -818,7 +787,7 @@ void pcd5nd_state::main_io(address_map &map)
 	map(0x0092, 0x0092).rw(FUNC(pcd5nd_state::port92_r), FUNC(pcd5nd_state::port92_w));
 	map(0x00a0, 0x00a3).rw("mb:pic8259_slave", FUNC(pic8259_device::read), FUNC(pic8259_device::write)).umask32(0x0000ffff);
 	map(0x00c0, 0x00df).rw("mb:dma8237_2", FUNC(am9517a_device::read), FUNC(am9517a_device::write)).umask32(0x00ff00ff);
-	map(0x00ec, 0x00ef).nopw().umask32(0x0000ff00); // $ED: I/O delay
+	map(0x00ed, 0x00ed).lw8(NAME([] (u8 data) { })); // I/O delay
 	map(0x00f0, 0x00f0).w(m_mb, FUNC(at_mb_device::fpu_clear_w));
 	map(0x00f2, 0x00f3).rw(FUNC(pcd5nd_state::acc_r), FUNC(pcd5nd_state::acc_w));
 	map(0x03b0, 0x03df).m(m_vga, FUNC(f65545_vga_device::io_map));
@@ -889,10 +858,8 @@ void pcd5nd_state::machine_start()
 	save_item(NAME(m_acc_regs));
 	save_item(NAME(m_port92));
 	save_item(NAME(m_kbc_a20));
-	save_item(NAME(m_pic_ready));
 	save_item(NAME(m_kbc_sys));
 	save_item(NAME(m_kbc_cmd60));
-	save_item(NAME(m_pic_int));
 	save_item(NAME(m_kbc_prefix));
 	save_item(NAME(m_kbc_pending_data));
 	save_item(NAME(m_kbc_fifo));
@@ -934,8 +901,6 @@ TIMER_CALLBACK_MEMBER(pcd5nd_state::status_update)
 
 void pcd5nd_state::machine_reset()
 {
-	m_pic_ready = false;
-	m_maincpu->set_input_line(0, CLEAR_LINE);
 	m_kbc_sys = false;
 	m_kbc_cmd60 = false;
 	m_acc_index = 0;
@@ -1004,8 +969,6 @@ void pcd5nd_state::pcd5nd(machine_config &config)
 	m_maincpu->smiact().set(FUNC(pcd5nd_state::smiact_w));
 
 	AT_MB(config, m_mb).at_softlists(config);
-	// the BIOS runs its early POST with IF set, see pic_int_w()
-	subdevice<pic8259_device>("mb:pic8259_master")->out_int_callback().set(FUNC(pcd5nd_state::pic_int_w));
 
 	// the keyboard controller sits outside the chipset, see above
 	config.device_remove("mb:keybc");
