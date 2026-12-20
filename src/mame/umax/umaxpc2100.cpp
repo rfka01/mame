@@ -123,7 +123,7 @@ void umaxpc2100_state::winbond_superio_config(device_t *device)
 void umaxpc2100_state::umaxpc2100(machine_config &config)
 {
 	// Pentium MMX 200 at 66 MHz bus, 3.0x
-	PENTIUM_MMX(config, m_maincpu, 200'000'000);
+	PENTIUM_MMX(config, m_maincpu, 166'666'666); // 66 MHz bus x 2.5
 	m_maincpu->set_addrmap(AS_PROGRAM, &umaxpc2100_state::main_map);
 	m_maincpu->set_addrmap(AS_IO, &umaxpc2100_state::main_io);
 	m_maincpu->set_irq_acknowledge_callback("pci:07.0:pic8259_master", FUNC(pic8259_device::inta_cb));
