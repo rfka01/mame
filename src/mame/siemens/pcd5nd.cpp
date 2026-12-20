@@ -617,7 +617,10 @@ u8 pcd5nd_state::kbc_status_r()
 	// the BIOS take every power-on for a warm reset and act on the shutdown
 	// code left in CMOS. The flag is clear at power-on and follows bit 2 of
 	// the command byte; a CPU reset does not touch it.
-	return (m_kbdc->data_r(4) & ~0x04) | (m_kbc_sys ? 0x04 : 0x00);
+	// Bit 4 is the keylock input, which the notebook does not have: it reads
+	// as unlocked (the HLE controller derives it from its input port and
+	// reports the keyboard as locked until the first port 60h write).
+	return (m_kbdc->data_r(4) & ~0x14) | 0x10 | (m_kbc_sys ? 0x04 : 0x00);
 }
 
 void pcd5nd_state::sni_reply(int ch, std::initializer_list<u8> data)
