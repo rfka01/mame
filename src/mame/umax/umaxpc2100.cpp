@@ -45,9 +45,14 @@
 #include "bus/rs232/sun_kbd.h"
 #include "bus/rs232/terminal.h"
 #include "cpu/i386/i386.h"
+#include "machine/i82371eb_acpi.h"
+#include "machine/i82371eb_ide.h"
+#include "machine/i82371eb_isa.h"
+#include "machine/i82371eb_usb.h"
 #include "machine/i82371sb.h"
 #include "machine/i82439tx.h"
 #include "machine/pci.h"
+#include "machine/pci-smbus.h"
 #include "machine/w83977tf.h"
 #include "video/atirage.h"
 
@@ -55,6 +60,9 @@
 
 
 namespace {
+
+// EXPERIMENT: 1 = PIIX4 (82371EB model standing in for the 'AB), 0 = PIIX3
+#define UMAX_USE_PIIX4 1
 
 // onboard Rage II+DVD, device 11 (PCI scan of a real board)
 #define PCI_VIDEO_ID "pci:0b.0"
@@ -76,7 +84,20 @@ private:
 	void main_io(address_map &map) ATTR_COLD;
 
 	static void winbond_superio_config(device_t *device);
+
+	void boot_state_w(u8 data);
+	u8 m_last_post = 0xff;
 };
+
+void umaxpc2100_state::boot_state_w(u8 data)
+{
+	// Award POST codes (port 80h), one log line per change
+	if (data != m_last_post)
+	{
+		logerror("POST %02x\n", data);
+		m_last_post = data;
+	}
+}
 
 void umaxpc2100_state::main_map(address_map &map)
 {
@@ -134,14 +155,30 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 	// 2x DIMM, max 256 MB
 	I82439TX(config, "pci:00.0", m_maincpu, 64*1024*1024);
 
+#if UMAX_USE_PIIX4
+	// TODO: really 82371AB, the 'EB model stands in
+	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:01.0", m_maincpu));
+	isa.boot_state_hook().set(FUNC(umaxpc2100_state::boot_state_w));
+	isa.smi().set_inputline(m_maincpu, INPUT_LINE_SMI);
+
+	i82371eb_ide_device &ide(I82371EB_IDE(config, "pci:01.1", m_maincpu));
+	ide.irq_pri().set("pci:01.0", FUNC(i82371eb_isa_device::pc_irq14_w));
+	ide.irq_sec().set("pci:01.0", FUNC(i82371eb_isa_device::pc_irq15_w));
+
+	I82371EB_USB (config, "pci:01.2");
+	I82371EB_ACPI(config, "pci:01.3");
+	ACPI_PIIX4   (config, "pci:01.3:acpi");
+	SMBUS        (config, "pci:01.3:smbus", 0);
+#else
 	// TODO: 82371AB PIIX4
 	i82371sb_isa_device &isa(I82371SB_ISA(config, "pci:01.0", m_maincpu));
-	isa.boot_state_hook().set([](u8 data) { /* printf("%02x\n", data); */ });
+	isa.boot_state_hook().set(FUNC(umaxpc2100_state::boot_state_w));
 	isa.smi().set_inputline(m_maincpu, INPUT_LINE_SMI);
 
 	i82371sb_ide_device &ide(I82371SB_IDE(config, "pci:01.1", m_maincpu));
 	ide.irq_pri().set("pci:01.0", FUNC(i82371sb_isa_device::pc_irq14_w));
 	ide.irq_sec().set("pci:01.0", FUNC(i82371sb_isa_device::pc_irq15_w));
+#endif
 
 	// on-board video
 	ATI_RAGEIIDVD(config, PCI_VIDEO_ID);
