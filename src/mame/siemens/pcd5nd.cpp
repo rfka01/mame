@@ -255,11 +255,12 @@ private:
 	u8 m_port92 = 0;
 	int m_kbc_a20 = 0;
 	bool m_kbc_sys = false;
+	bool m_smm_ready = false;
+	int m_smiact = 0;
 	bool m_kbc_cmd60 = false;
 
 	// SNI keyboard controller extensions, channel 0 is $60/$64, channel 1 the
 	// private SMM channel at $460/$464
-	u8 m_kbc_prefix[2]{};
 	u8 m_kbc_pending_data[2]{};
 	u8 m_kbc_fifo[4]{};
 	u8 m_kbc_fifo_count = 0;
@@ -376,6 +377,9 @@ void pcd5nd_state::update_shadow()
 
 void pcd5nd_state::smiact_w(int state)
 {
+	if (!state && m_smiact)
+		m_smm_ready = true;
+	m_smiact = state;
 	m_dseg.select(state ? 1 : 0);
 }
 
@@ -472,8 +476,8 @@ void pcd5nd_state::hotkey(u8 code)
 	LOGKBC("hot key event %02x\n", code);
 	m_kbc_event = code;
 	m_acc_regs[0x7d] |= 0x10;
-	// only once the BIOS has set up its SMI handler
-	if (BIT(m_acc_regs[0x5a], 7))
+	// only once the BIOS has set up its SMI handler (first SMI completed)
+	if (m_smm_ready)
 		m_maincpu->pulse_input_line(INPUT_LINE_SMI, attotime::zero);
 }
 
@@ -537,6 +541,7 @@ void pcd5nd_state::system_reset()
 	}
 
 	m_maincpu->pulse_input_line(INPUT_LINE_RESET, attotime::zero);
+	m_smm_ready = false; // a CPU reset puts SMBASE back to 30000h
 	if (!shutdown)
 		if (device_t *const superio = subdevice("board1:superio"))
 			superio->reset();
@@ -661,25 +666,20 @@ void pcd5nd_state::sni_reply(int ch, std::initializer_list<u8> data)
 // returns false for commands the standard 8042 should see
 bool pcd5nd_state::sni_command(int ch, u8 data)
 {
-	if (m_kbc_prefix[ch] == 0xda)
-	{
-		m_kbc_prefix[ch] = 0;
-		LOGKBC("%s: KBC%d SNI command DA %02x\n", machine().describe_context(), ch, data);
-		switch (data)
-		{
-			case 0x9c: sni_reply(ch, { u8(m_panel->read() & 0x07) }); break;
-			default: logerror("%s: unknown KBC command DA %02x\n", machine().describe_context(), data); break;
-		}
-		return true;
-	}
-
 	m_kbc_pending_data[ch] = 0;
 	LOGKBC("%s: KBC%d command %02x\n", machine().describe_context(), ch, data);
 	switch (data)
 	{
+		// DA, 9D, 9E only set or clear flags in controller RAM (firmware $2193,
+		// $1D46, $1D49); DB returns a status byte the BIOS never reads
 		case 0xda:
-			m_kbc_prefix[ch] = data;
+		case 0x9d:
+		case 0x9e:
+		case 0xdb:
 			return true;
+
+		// panel ID (controller RAM DF)
+		case 0x9c: sni_reply(ch, { u8(m_panel->read() & 0x07) }); return true;
 
 		// battery and charger readings (controller RAM E2, E0, CE, B5)
 		case 0x80: sni_reply(ch, { 0x64 }); return true;
@@ -892,8 +892,9 @@ void pcd5nd_state::machine_start()
 	save_item(NAME(m_port92));
 	save_item(NAME(m_kbc_a20));
 	save_item(NAME(m_kbc_sys));
+	save_item(NAME(m_smm_ready));
+	save_item(NAME(m_smiact));
 	save_item(NAME(m_kbc_cmd60));
-	save_item(NAME(m_kbc_prefix));
 	save_item(NAME(m_kbc_pending_data));
 	save_item(NAME(m_kbc_fifo));
 	save_item(NAME(m_kbc_fifo_count));
@@ -936,6 +937,8 @@ void pcd5nd_state::machine_reset()
 {
 	m_kbc_sys = false;
 	m_kbc_cmd60 = false;
+	m_smm_ready = false;
+	m_smiact = 0;
 	m_acc_index = 0;
 	std::fill(std::begin(m_acc_regs), std::end(m_acc_regs), 0);
 	update_shadow();
@@ -945,7 +948,6 @@ void pcd5nd_state::machine_reset()
 	m_port92 = 0;
 	update_a20();
 
-	std::fill(std::begin(m_kbc_prefix), std::end(m_kbc_prefix), 0);
 	std::fill(std::begin(m_kbc_pending_data), std::end(m_kbc_pending_data), 0);
 	m_kbc_fifo_count = 0;
 	m_kbc2_fifo_count = 0;
