@@ -688,8 +688,15 @@ bool pcd5nd_state::sni_command(int ch, u8 data)
 		case 0x83: sni_reply(ch, { 0x00 }); return true;
 		case 0x9f: sni_reply(ch, { 0x00 }); return true;
 
-		// status, read inverted (docking unit etc.), 0xff = nothing attached
-		case 0xc7: sni_reply(ch, { 0xff }); return true;
+		// module/dock status, active low: bit 2 = diskette drive in the bay,
+		// bit 1 probably the docking unit. POST copies it to CMOS 40h and drops the
+		// drive A: setting when bit 2 is high ("System configuration invalid")
+		case 0xc7:
+		{
+			const bool fdd = m_floppy[0].found() && m_floppy[0]->get_device();
+			sni_reply(ch, { u8(fdd ? 0xfb : 0xff) });
+			return true;
+		}
 
 		case 0xd5:
 		case 0xd7:
