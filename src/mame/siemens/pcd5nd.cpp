@@ -493,7 +493,8 @@ void pcd5nd_state::hotkey(u8 code)
     Not passed on yet: Fn+F3/F4 (Standby/Suspend, codes 03/04, need power
     management), Fn+F5 05, Fn+F9 09, Fn+F1/F8 and the cursor keys (handled
     inside the controller), Fn+F6 (sends 06 to the host).
-    As on the real thing with an external keyboard, Alt+Shift stands in for Fn.
+    Fn is mapped to the Menu key (or the right Windows key); as on the real
+    thing with an external keyboard, Alt+Shift stands in for Fn as well.
 ***************************************************************************/
 
 TIMER_CALLBACK_MEMBER(pcd5nd_state::fn_scan)
@@ -847,7 +848,9 @@ static INPUT_PORTS_START( pcd5nd )
 	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: F10 (Gray Scale)") PORT_CODE(KEYCODE_F10)
 	PORT_BIT( 0x0008, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: F11 (Reverse Video)") PORT_CODE(KEYCODE_F11)
 	PORT_BIT( 0x0010, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: F12 (LCD/CRT)") PORT_CODE(KEYCODE_F12)
-	PORT_BIT( 0x0100, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn") PORT_CODE(KEYCODE_RWIN)
+	// the Windows keys and Alt+Shift tend to be taken by the host OS, so the
+	// Menu key is the default; the field can be reassigned in the input menu
+	PORT_BIT( 0x0100, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn") PORT_CODE(KEYCODE_MENU) PORT_CODE(KEYCODE_RWIN)
 	PORT_BIT( 0x0200, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Left Alt") PORT_CODE(KEYCODE_LALT)
 	PORT_BIT( 0x0400, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Right Alt") PORT_CODE(KEYCODE_RALT)
 	PORT_BIT( 0x0800, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Left Shift") PORT_CODE(KEYCODE_LSHIFT)
