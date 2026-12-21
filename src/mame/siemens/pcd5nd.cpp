@@ -350,7 +350,7 @@ void pcd5nd_state::acc_w(offs_t offset, u8 data)
 		case 0x5a:
 			// bit 3: software SMI, used by POST to relocate SMBASE to D0000
 			if (BIT(data, 3) && !BIT(old, 3))
-				m_maincpu->pulse_input_line(INPUT_LINE_SMI, attotime::zero);
+				m_maincpu->set_input_line(INPUT_LINE_SMI, ASSERT_LINE);
 			break;
 	}
 }
@@ -375,8 +375,12 @@ void pcd5nd_state::update_shadow()
     hot key. The handlers acknowledge with register 5A bit 7.
 ***************************************************************************/
 
+// SMI# stays asserted until the CPU acknowledges it with SMIACT#: the core
+// samples the line between instructions, a zero length pulse would be lost
 void pcd5nd_state::smiact_w(int state)
 {
+	if (state)
+		m_maincpu->set_input_line(INPUT_LINE_SMI, CLEAR_LINE);
 	if (!state && m_smiact)
 		m_smm_ready = true;
 	m_smiact = state;
@@ -478,7 +482,7 @@ void pcd5nd_state::hotkey(u8 code)
 	m_acc_regs[0x7d] |= 0x10;
 	// only once the BIOS has set up its SMI handler (first SMI completed)
 	if (m_smm_ready)
-		m_maincpu->pulse_input_line(INPUT_LINE_SMI, attotime::zero);
+		m_maincpu->set_input_line(INPUT_LINE_SMI, ASSERT_LINE);
 }
 
 /***************************************************************************
@@ -543,6 +547,7 @@ void pcd5nd_state::system_reset()
 
 	m_maincpu->pulse_input_line(INPUT_LINE_RESET, attotime::zero);
 	m_smm_ready = false; // a CPU reset puts SMBASE back to 30000h
+	m_maincpu->set_input_line(INPUT_LINE_SMI, CLEAR_LINE);
 	if (!shutdown)
 		if (device_t *const superio = subdevice("board1:superio"))
 			superio->reset();
