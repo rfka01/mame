@@ -781,6 +781,12 @@ void siemens_pt88s_device::device_start()
 	m_ack_timer = timer_alloc(FUNC(siemens_pt88s_device::ack_end), this);
 	m_carriage_timer = timer_alloc(FUNC(siemens_pt88s_device::carriage_tick), this);
 	m_cr_pos = 200.0;   // somewhere right of home (assumed)
+
+	// the CPUs pass their serial data bit by bit, the main CPU clocked by
+	// the mechanism CPU's SCK; with the default quantum the main CPU misses
+	// the replies (and waits at 19A9h for good, BUSY stays up), so keep the
+	// two within one bit time (CLK/24) of each other
+	machine().scheduler().add_quantum(attotime::from_hz(11.0592_MHz_XTAL / 24), attotime::never);
 }
 
 void siemens_pt88s_device::device_reset()
