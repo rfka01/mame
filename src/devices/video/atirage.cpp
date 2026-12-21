@@ -404,6 +404,8 @@ void atirageiidvd_device::device_start()
 	// IDs from a PCI scan of the onboard chip of a UMAX PC 2100: revision 9Ah,
 	// subsystem 1002:4755
 	set_ids(0x10024755, 0x9a, 0x030000, 0x10024755);
+	// a PC card: every pixel format is little-endian in VRAM
+	m_big_endian_fb = false;
 	// a PCI slot card gets no clock from its slot; the PLL reference crystal is 14.318 MHz
 	if (!clock())
 		set_unscaled_clock(14.318181_MHz_XTAL);
@@ -889,25 +891,27 @@ static u32 pixel_mask(u32 bytes)
 	return (bytes >= 4) ? 0xffffffffU : ((1U << (bytes * 8)) - 1);
 }
 
-static bool pixel_is_be(u32 code)
+// On the Macs 15 and 32 bpp pixels sit in VRAM in big-endian order, the way MacOS
+// writes them; PC drivers keep every format little-endian.
+static bool pixel_is_be(u32 code, bool big_endian)
 {
-	return (code == 3) || (code == 6);
+	return big_endian && ((code == 3) || (code == 6));
 }
 
-static u32 read_pixel(const u8 *p, u32 code)
+static u32 read_pixel(const u8 *p, u32 code, bool big_endian)
 {
 	switch (pixel_bytes(code))
 	{
 		case 1: return p[0];
-		case 2: return pixel_is_be(code) ? ((p[0] << 8) | p[1]) : ((p[1] << 8) | p[0]);
-		case 4: return pixel_is_be(code)
+		case 2: return pixel_is_be(code, big_endian) ? ((p[0] << 8) | p[1]) : ((p[1] << 8) | p[0]);
+		case 4: return pixel_is_be(code, big_endian)
 				? ((u32(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3])
 				: ((u32(p[3]) << 24) | (p[2] << 16) | (p[1] << 8) | p[0]);
 	}
 	return 0;
 }
 
-static void write_pixel(u8 *p, u32 code, u32 value)
+static void write_pixel(u8 *p, u32 code, u32 value, bool big_endian)
 {
 	switch (pixel_bytes(code))
 	{
@@ -916,15 +920,15 @@ static void write_pixel(u8 *p, u32 code, u32 value)
 			break;
 
 		case 2:
-			p[pixel_is_be(code) ? 0 : 1] = value >> 8;
-			p[pixel_is_be(code) ? 1 : 0] = value;
+			p[pixel_is_be(code, big_endian) ? 0 : 1] = value >> 8;
+			p[pixel_is_be(code, big_endian) ? 1 : 0] = value;
 			break;
 
 		case 4:
-			p[pixel_is_be(code) ? 0 : 3] = value >> 24;
-			p[pixel_is_be(code) ? 1 : 2] = value >> 16;
-			p[pixel_is_be(code) ? 2 : 1] = value >> 8;
-			p[pixel_is_be(code) ? 3 : 0] = value;
+			p[pixel_is_be(code, big_endian) ? 0 : 3] = value >> 24;
+			p[pixel_is_be(code, big_endian) ? 1 : 2] = value >> 16;
+			p[pixel_is_be(code, big_endian) ? 2 : 1] = value >> 8;
+			p[pixel_is_be(code, big_endian) ? 3 : 0] = value;
 			break;
 	}
 }
@@ -980,9 +984,9 @@ bool atirage_device::dst_pixel(int x, int y, u32 src, u32 mix)
 
 	u8 *const vram = m_mach64->get_framebuffer_addr();
 	const u32 mask = m_regs0[DP_WRITE_MSK] & pixel_mask(bytes);
-	const u32 dst = read_pixel(&vram[addr], code);
+	const u32 dst = read_pixel(&vram[addr], code, m_big_endian_fb);
 	const u32 res = apply_mix(mix, src, dst);
-	write_pixel(&vram[addr], code, (dst & ~mask) | (res & mask));
+	write_pixel(&vram[addr], code, (dst & ~mask) | (res & mask), m_big_endian_fb);
 	return true;
 }
 
@@ -1010,7 +1014,7 @@ u32 atirage_device::src_pixel(int x, int y)
 		return 0;
 	}
 
-	return read_pixel(&m_mach64->get_framebuffer_addr()[addr], code);
+	return read_pixel(&m_mach64->get_framebuffer_addr()[addr], code, m_big_endian_fb);
 }
 
 // Host data is a single register aliased over sixteen consecutive addresses for burst
@@ -1056,7 +1060,7 @@ void atirage_device::host_data_w(u32 data)
 			{
 				bytes[b] = BIT(data, b * 8, 8);
 			}
-			dst_pixel(m_host_x, m_host_y, read_pixel(&bytes[lane * host_bytes], host_code), frgd_mix);
+			dst_pixel(m_host_x, m_host_y, read_pixel(&bytes[lane * host_bytes], host_code, m_big_endian_fb), frgd_mix);
 		}
 		i++;
 
@@ -1566,7 +1570,7 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 				u32 *dst = &bitmap.pix(y, 0);
 				for (u32 x = 0; x < m_hres; x++, src += 2)
 				{
-					const u16 pixel = (src[0] << 8) | src[1];
+					const u16 pixel = m_big_endian_fb ? ((src[0] << 8) | src[1]) : ((src[1] << 8) | src[0]);
 					*dst++ = rgb_t(pal5bit(pixel >> 10), pal5bit(pixel >> 5), pal5bit(pixel));
 				}
 			}
@@ -1585,6 +1589,17 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 			}
 			break;
 
+		case 5: // 24 bpp, B, G, R in memory
+			for (u32 y = 0; y < m_vres; y++)
+			{
+				const u8 *src = &vram[pitch * 3 * y];
+				u32 *dst = &bitmap.pix(y, 0);
+				for (u32 x = 0; x < m_hres; x++, src += 3)
+				{
+					*dst++ = rgb_t(src[2], src[1], src[0]);
+				}
+			}
+			break;
 		case 6: // 32 bpp aka MacOS "millions of colors"
 			for (u32 y = 0; y < m_vres; y++)
 			{
@@ -1592,7 +1607,8 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 				u32 *dst = &bitmap.pix(y, 0);
 				for (u32 x = 0; x < m_hres; x++, src += 4)
 				{
-					*dst++ = rgb_t(src[1], src[2], src[3]);  // memory order is A, R, G, B
+					// memory order is A, R, G, B on the Macs, B, G, R, A on PCs
+					*dst++ = m_big_endian_fb ? rgb_t(src[1], src[2], src[3]) : rgb_t(src[2], src[1], src[0]);
 				}
 			}
 			break;

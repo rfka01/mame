@@ -137,6 +137,7 @@ DEFINE_DEVICE_TYPE(PANASONIC_MN63F805MNP,    panasonic_mn63f805mnp_device,    "p
 DEFINE_DEVICE_TYPE(SANYO_LE26FV10N1TS,       sanyo_le26fv10n1ts_device,       "sanyo_le26fv10n1ts",       "Sanyo LE26FV10N1TS Flash")
 DEFINE_DEVICE_TYPE(SST_28SF040,              sst_28sf040_device,              "sst_28sf040",              "SST 28SF040 Flash")
 DEFINE_DEVICE_TYPE(SST_39SF010,              sst_39sf010_device,              "sst_39sf010",              "SST 39SF010 Flash")
+DEFINE_DEVICE_TYPE(SST_29EE020,              sst_29ee020_device,              "sst_29ee020",              "SST 29EE020 Page-Write EEPROM")
 DEFINE_DEVICE_TYPE(SST_39SF020,              sst_39sf020_device,              "sst_39sf020",              "SST 39SF020 Flash")
 DEFINE_DEVICE_TYPE(SST_39SF040,              sst_39sf040_device,              "sst_39sf040",              "SST 39SF040 Flash")
 DEFINE_DEVICE_TYPE(SST_39VF020,              sst_39vf020_device,              "sst_39vf020",              "SST 39VF020 Flash")
@@ -338,6 +339,15 @@ sst_28sf040_device::sst_28sf040_device(const machine_config &mconfig, const char
 
 sst_39sf010_device::sst_39sf010_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: intelfsh8_device(mconfig, SST_39SF010, tag, owner, clock, 0x20000, MFG_SST, 0xb5) { m_addrmask = 0x7fff; m_sector_is_4k = true; }
+
+// 128 byte pages, loaded and written like the Atmel 29C0x0 parts
+sst_29ee020_device::sst_29ee020_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: intelfsh8_device(mconfig, SST_29EE020, tag, owner, clock, 0x40000, MFG_SST, 0x10)
+{
+	m_page_size = 0x80;
+	m_page_timeout_usec = 150;
+	m_sdp = true;   // ships protected, and the protection state is non-volatile
+}
 
 sst_39sf020_device::sst_39sf020_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: intelfsh8_device(mconfig, SST_39SF020, tag, owner, clock, 0x40000, MFG_SST, 0xb6) { m_addrmask = 0x7fff; m_sector_is_4k = true; }
@@ -801,6 +811,18 @@ void intelfsh_device::write_full(uint32_t address, uint32_t data)
 
 	address += m_bank << 16;
 
+	// The SST 29EE020 only knows the JEDEC command sequences. With software data
+	// protection on it ignores any other write; with it off every write loads a page.
+	// TODO: the Atmel 29C0x0 parts behave the same way
+	if (m_flash_mode == FM_NORMAL && m_maker_id == MFG_SST && m_device_id == 0x10 && !((address & 0xffff) == 0x5555 && (data & 0xff) == 0xaa))
+	{
+		if (m_sdp)
+			return;
+		m_flash_mode = FM_WRITEPAGEATMEL;
+		m_byte_count = 0;
+		m_page_address = address;
+	}
+
 	switch( m_flash_mode )
 	{
 	case FM_NORMAL:
@@ -940,7 +962,7 @@ void intelfsh_device::write_full(uint32_t address, uint32_t data)
 		}
 		else if( ( address & 0xffff ) == 0x5555 && ( data & 0xff ) == 0xa0 )
 		{
-			if (m_maker_id == MFG_ATMEL && (m_device_id == 0xd5 || m_device_id == 0xda))
+			if (is_page_write_eeprom())
 			{
 				m_sdp = true;
 				m_flash_mode = FM_WRITEPAGEATMEL;
@@ -1183,7 +1205,7 @@ void intelfsh_device::write_full(uint32_t address, uint32_t data)
 			m_status = 1 << 3;
 			m_flash_mode = FM_ERASEAMD4;
 		}
-		else if ((data & 0xff) == 0x20 && m_maker_id == MFG_ATMEL && (m_device_id == 0xd5 || m_device_id == 0xda))
+		else if ((data & 0xff) == 0x20 && is_page_write_eeprom())
 		{
 			m_sdp = false;
 			m_flash_mode = FM_WRITEPAGEATMEL;
@@ -1191,10 +1213,10 @@ void intelfsh_device::write_full(uint32_t address, uint32_t data)
 			m_page_address = address;
 			m_timer->adjust(attotime::from_usec(m_page_timeout_usec));
 		}
-		else if (m_maker_id == MFG_WINBOND && (data & 0xff) == 0x60 && (( address & 0xffff ) == 0x5555))
+		else if ((m_maker_id == MFG_WINBOND || (m_maker_id == MFG_SST && m_device_id == 0x10)) && (data & 0xff) == 0x60 && (( address & 0xffff ) == 0x5555))
 		{
 			m_flash_mode = FM_READAMDID3;
-			logerror("%s: Winbond enter ID mode\n", machine().describe_context());
+			logerror("%s: enter ID mode (6 byte sequence)\n", machine().describe_context());
 		}
 		else
 		{
@@ -1299,6 +1321,14 @@ void intelfsh_device::write_full(uint32_t address, uint32_t data)
 			m_timer->reset();
 			m_flash_mode = FM_READAMDID1;
 		}
+		else if (m_maker_id == MFG_SST && m_device_id == 0x10 && !m_sdp && (address & 0xffff) == 0x5555 && (data & 0xff) == 0xaa)
+		{
+			// the SST 29EE020 spots a command sequence in the middle of a byte load too
+			// (the BIOS turns protection back on with stray writes still loading)
+			m_timer->reset();
+			page_load_start();
+			m_flash_mode = FM_READAMDID1;
+		}
 		else
 		{
 			m_page_address = address;
@@ -1319,7 +1349,9 @@ void intelfsh_device::write_full(uint32_t address, uint32_t data)
 
 			m_byte_count++;
 
-			if (m_byte_count == m_page_size)
+			// the SST 29EE020 only starts the write when the byte load period times out;
+			// a byte loaded twice simply replaces the first one
+			if (m_byte_count == m_page_size && !(m_maker_id == MFG_SST && m_device_id == 0x10))
 			{
 				complete_page_write();
 			}

@@ -38,6 +38,7 @@ protected:
 	uint64_t io_window_start, uint64_t io_window_end, uint64_t io_offset, address_space *io_space) override;
 	virtual void config_map(address_map &map) override ATTR_COLD;
 
+	bool m_big_endian_fb = true;    // 15/32 bpp pixel byte order in VRAM (Mac)
 	required_device<mach64_device> m_mach64;
 	required_device<screen_device> m_screen;
 

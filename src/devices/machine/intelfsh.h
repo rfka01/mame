@@ -14,6 +14,7 @@ class intelfsh_device : public device_t,
 {
 public:
 	uint8_t *base() { return &m_data[0]; }
+	uint32_t size() const { return m_size; }
 
 	bool is_ready();
 
@@ -35,6 +36,11 @@ protected:
 	void write_full(uint32_t offset, uint32_t data);
 	void page_load_start();
 	void complete_page_write();
+	// Atmel 29C010/29C020 and SST 29EE020: page load after the A0 command or with SDP disabled
+	bool is_page_write_eeprom() const
+	{
+		return (m_maker_id == 0x1f && (m_device_id == 0xd5 || m_device_id == 0xda)) || (m_maker_id == 0xbf && m_device_id == 0x10);
+	}
 
 	TIMER_CALLBACK_MEMBER(delay_tick);
 
@@ -298,6 +304,12 @@ public:
 	sst_39sf010_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 };
 
+class sst_29ee020_device : public intelfsh8_device
+{
+public:
+	sst_29ee020_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+};
+
 class sst_39sf020_device : public intelfsh8_device
 {
 public:
@@ -514,6 +526,7 @@ DECLARE_DEVICE_TYPE(PANASONIC_MN63F805MNP,   panasonic_mn63f805mnp_device)
 DECLARE_DEVICE_TYPE(SANYO_LE26FV10N1TS,      sanyo_le26fv10n1ts_device)
 DECLARE_DEVICE_TYPE(SST_28SF040,             sst_28sf040_device)
 DECLARE_DEVICE_TYPE(SST_39SF010,             sst_39sf010_device)
+DECLARE_DEVICE_TYPE(SST_29EE020,             sst_29ee020_device)
 DECLARE_DEVICE_TYPE(SST_39SF020,             sst_39sf020_device)
 DECLARE_DEVICE_TYPE(SST_39SF040,             sst_39sf040_device)
 DECLARE_DEVICE_TYPE(SST_39VF020,             sst_39vf020_device)

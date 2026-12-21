@@ -20,7 +20,7 @@
     - Audio: Crystal CS4237B (U9), Philips TDA1517P amplifier, 24LC16B EEPROM,
       game/MIDI port
     - Clock: ICS9148BF-04 (U22)
-    - BIOS: Award Modular v4.51PG, 256 KB, 10/27/97-i430TX-W977AF-2A59IU3AC-00,
+    - BIOS: SST 29EE020 (U2), Award Modular v4.51PG, 256 KB, 10/27/97-i430TX-W977AF-2A59IU3AC-00,
       "(UMAX) PC 2100 Rev. 1.0", also carries a Symbios SDMS 8XX SCSI BIOS
 
     Riser card (J22): 1 ISA slot, 2 PCI slots (PCI devices 9 and 10). The
@@ -31,8 +31,6 @@
       functions are present, USB only as far as Windows 98 needs it)
     - CS4237B audio, joystick/MIDI port (no device in MAME yet)
     - W83977ATF-A vs. W83977TF differences (ACPI, IR)
-    - The BIOS ROM is a non-flash EEPROM, so the ESCD update reports
-      "Unknown Flash Type" (expected, chip marking still to be confirmed)
 */
 
 #include "emu.h"
@@ -51,6 +49,7 @@
 #include "machine/i82371eb_usb.h"
 #include "machine/i82371sb.h"
 #include "machine/i82439tx.h"
+#include "machine/intelfsh.h"
 #include "machine/pci.h"
 #include "machine/pci-smbus.h"
 #include "machine/w83977tf.h"
@@ -184,7 +183,11 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 	I82439TX(config, "pci:00.0", m_maincpu, 64*1024*1024);
 
 	// really 82371AB, the 'EB model stands in
+	// the BIOS chip is writable, the BIOS keeps its ESCD (PnP configuration) there
+	SST_29EE020(config, "bios");
+
 	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:01.0", m_maincpu));
+	isa.set_bios_flash("bios");
 	isa.boot_state_hook().set(FUNC(umaxpc2100_state::boot_state_w));
 	isa.smi().set_inputline(m_maincpu, INPUT_LINE_SMI);
 	isa.a20m().set_inputline(m_maincpu, INPUT_LINE_A20);
@@ -236,7 +239,7 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 
 
 ROM_START(umaxpc2100)
-	ROM_REGION32_LE(0x40000, "pci:01.0", 0)
+	ROM_REGION(0x40000, "bios", 0)
 	// Award 4.51PG, 10/27/97-i430TX-W977AF-2A59IU3AC-00
 	ROM_LOAD("umaxpc2100_bios.bin", 0x00000, 0x40000, CRC(08ccf620) SHA1(041f1e3dc22b228ee04d55c5562c2051df93cc23))
 ROM_END

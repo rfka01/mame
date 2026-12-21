@@ -163,6 +163,7 @@ i82371sb_isa_device::i82371sb_isa_device(const machine_config &mconfig, device_t
 	, m_stpclk_callback(*this)
 	, m_boot_state_hook(*this)
 	, m_maincpu(*this, finder_base::DUMMY_TAG)
+	, m_flash(*this, finder_base::DUMMY_TAG)
 	, m_pic8259_master(*this, "pic8259_master")
 	, m_pic8259_slave(*this, "pic8259_slave")
 	, m_dma8237_1(*this, "dma8237_1")
@@ -447,10 +448,23 @@ void i82371sb_isa_device::cthtmr_w(uint8_t data)
 	logerror("cthmtr = %02x\n", cthmtr);
 }
 
+u32 i82371sb_isa_device::bios_size() const
+{
+	return m_flash ? m_flash->size() : m_region->bytes();
+}
+
 void i82371sb_isa_device::map_bios(address_space *memory_space, uint32_t start, uint32_t end)
 {
-	uint32_t mask = m_region->bytes() - 1;
-	memory_space->install_rom(start, end, m_region->base() + (start & mask));
+	uint32_t mask = bios_size() - 1;
+	if (m_flash)
+	{
+		const offs_t base = start & mask;
+		memory_space->install_readwrite_handler(start, end,
+				read8sm_delegate(*this, [this, base, mask] (offs_t offset) { return m_flash->read((base + offset) & mask); }, "bios_r"),
+				write8sm_delegate(*this, [this, base, mask] (offs_t offset, u8 data) { m_flash->write((base + offset) & mask, data); }, "bios_w"));
+	}
+	else
+		memory_space->install_rom(start, end, m_region->base() + (start & mask));
 }
 
 void i82371sb_isa_device::map_extra(
@@ -465,7 +479,7 @@ void i82371sb_isa_device::map_extra(
 {
 	// assume that map_extra of the southbridge is called before the one of the northbridge
 	m_isabus->remap(AS_PROGRAM, 0, 1 << 24);
-	map_bios(memory_space, 0xffffffff - m_region->bytes() + 1, 0xffffffff);
+	map_bios(memory_space, 0xffffffff - bios_size() + 1, 0xffffffff);
 	map_bios(memory_space, 0x000e0000, 0x000fffff);
 	m_isabus->remap(AS_IO, 0, 0xffff);
 	io_space->install_device(0, 0xffff, *this, &i82371sb_isa_device::internal_io_map);
