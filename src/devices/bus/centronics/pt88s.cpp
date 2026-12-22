@@ -276,10 +276,16 @@ const tiny_rom_entry *siemens_pt88s_device::device_rom_region() const
       SW1:6      typeface
       SW1:8      form length (FE35h/FE36h, in 1/432"): off 6", on 12"
       SW2:1      line spacing (FE33h, in 1/432"): off 1/6", on 1/8"
-    From the firmware table only: SW2:2 clears the 1" skip over perforation
-    (FE39h/FE3Ah). SW1:7 (FE2Dh bit 1), SW2:3 (main PB5, no table entry),
-    SW2:4/5 (FE2Bh bits 0/1) and SW2:6 (FE00h bit 1) are not known; parity,
-    CR with LF and the buzzer are candidates.
+    From the firmware only:
+      SW2:2      clears the 1" skip over perforation (FE39h/FE3Ah)
+      SW2:4/5    host data format (FE2Bh bits 0/1, copied to FE07h and set
+                 into the 8251 at 2719h): both off or only SW2:5 on 8 data
+                 bits, no parity; SW2:4 on 7 bits odd parity, SW2:4 and
+                 SW2:5 on 7 bits even parity; always 2 stop bits. With
+                 parity no byte above 7Fh comes through, and the printer
+                 refuses 8 bit graphics (Norbert, mx300i.de)
+    SW1:7 (FE2Dh bit 1), SW2:3 (main PB5, no table entry) and SW2:6 (FE00h
+    bit 1) are not known; CR with LF and the buzzer are candidates.
     Panel: lamps Power, Select/Alarm and On Line, keys On Line, LF and FF.
     The keys are on the main CPU's AN4-AN6, scanned all the time; the order
     of the three is assumed (LF held at power on prints the self test, LF
@@ -323,10 +329,10 @@ INPUT_PORTS_START( pt88s )
 	PORT_DIPNAME(0x04, 0x00, "Not known (main PB5)") PORT_DIPLOCATION("SW2:3")
 	PORT_DIPSETTING(   0x00, DEF_STR(Off))
 	PORT_DIPSETTING(   0x04, DEF_STR(On))
-	PORT_DIPNAME(0x08, 0x00, "Not known (FE2Bh bit 0)") PORT_DIPLOCATION("SW2:4")
-	PORT_DIPSETTING(   0x00, DEF_STR(Off))
-	PORT_DIPSETTING(   0x08, DEF_STR(On))
-	PORT_DIPNAME(0x10, 0x00, "Not known (FE2Bh bit 1)") PORT_DIPLOCATION("SW2:5")
+	PORT_DIPNAME(0x08, 0x00, "Parity") PORT_DIPLOCATION("SW2:4")
+	PORT_DIPSETTING(   0x00, "Off (8 data bits)")
+	PORT_DIPSETTING(   0x08, "On (7 data bits)")
+	PORT_DIPNAME(0x10, 0x00, "Parity even") PORT_DIPLOCATION("SW2:5")
 	PORT_DIPSETTING(   0x00, DEF_STR(Off))
 	PORT_DIPSETTING(   0x10, DEF_STR(On))
 	PORT_DIPNAME(0x20, 0x00, "Not known (FE00h bit 1)") PORT_DIPLOCATION("SW2:6")
