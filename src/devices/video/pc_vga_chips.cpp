@@ -758,6 +758,18 @@ uint32_t f65545_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &b
 	if (!screen_on)
 		return 0;
 
+	// Horizontal compensation (C&T BIOS function 5F5Fh), XR55 with XR51 bit 6:
+	// bit 0 enables it, bit 2 compresses 9 dot text to 8 dots, bit 5 doubles
+	// the picture when it is at most half the panel width. There is no
+	// horizontal stretching, an 80 column text screen is 640 dots wide and
+	// centred on an 800 dot panel.
+	const bool h_comp = BIT(m_xr[0x51], 6) && BIT(m_xr[0x55], 0);
+	const bool text = !vga.gc.alpha_dis;
+	const u8 seq1 = vga.sequencer.data[1];
+	if (h_comp && text && BIT(m_xr[0x55], 2))
+		vga.sequencer.data[1] |= 0x01;
+	display_size(width, height);
+
 	width = std::min(width, m_fp_bitmap.width());
 	height = std::min(height, m_fp_bitmap.height());
 	const rectangle src(0, width - 1, 0, height - 1);
@@ -766,6 +778,7 @@ uint32_t f65545_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &b
 		draw_packed(m_fp_bitmap, src, width, height);
 	else
 		svga_device::screen_update(screen, m_fp_bitmap, src);
+	vga.sequencer.data[1] = seq1;
 
 	// Vertical compensation (C&T BIOS function 5F5Ch): XR51 bit 6 enables
 	// compensation at all, XR57 bit 0 the vertical part, bit 1 centres the
@@ -775,10 +788,11 @@ uint32_t f65545_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &b
 	const int pw = panel_width();
 	const int ph = panel_height();
 	const bool v_comp = BIT(m_xr[0x51], 6) && BIT(m_xr[0x57], 0);
-	const bool text = !vga.gc.alpha_dis;
+	const bool h_double = h_comp && BIT(m_xr[0x55], 5) && (width * 2 <= pw);
+	const int out_w = h_double ? width * 2 : width;
 	const bool v_stretch = v_comp && (BIT(m_xr[0x57], 5) || (text && BIT(m_xr[0x57], 2))) && (height < ph);
 	const int out_h = v_stretch ? ph : height;
-	const int xoff = (pw - width) / 2;
+	const int xoff = (pw - out_w) / 2;
 	const int yoff = (v_comp && BIT(m_xr[0x57], 1)) ? (ph - out_h) / 2 : 0;
 
 	for (int y = std::max(cliprect.min_y, std::max(yoff, 0)); y <= std::min(cliprect.max_y, yoff + out_h - 1); y++)
@@ -788,9 +802,9 @@ uint32_t f65545_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &b
 			continue;
 		const u32 *const s = &m_fp_bitmap.pix(sy);
 		u32 *const d = &bitmap.pix(y);
-		for (int x = std::max(cliprect.min_x, std::max(xoff, 0)); x <= std::min(cliprect.max_x, xoff + width - 1); x++)
+		for (int x = std::max(cliprect.min_x, std::max(xoff, 0)); x <= std::min(cliprect.max_x, xoff + out_w - 1); x++)
 		{
-			const int sx = x - xoff;
+			const int sx = h_double ? ((x - xoff) >> 1) : (x - xoff);
 			if (sx >= 0 && sx < width)
 				d[x] = s[sx];
 		}
