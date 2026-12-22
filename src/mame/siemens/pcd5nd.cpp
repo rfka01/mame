@@ -200,6 +200,7 @@ public:
 		, m_panel(*this, "PANEL")
 		, m_gain(*this, "GA_IN")
 		, m_floppy(*this, "board1:superio:fdc:%u", 0U)
+		, m_out_kbd_led(*this, "led%u", 0U)
 		, m_out_turbo(*this, "lcd_turbo")
 		, m_out_standby(*this, "lcd_standby")
 		, m_out_padlk(*this, "lcd_padlk")
@@ -241,6 +242,7 @@ private:
 	required_ioport m_panel;
 	required_ioport m_gain;
 	optional_device_array<floppy_connector, 2> m_floppy;
+	output_finder<3> m_out_kbd_led;
 	output_finder<> m_out_turbo;
 	output_finder<> m_out_standby;
 	output_finder<> m_out_padlk;
@@ -317,6 +319,8 @@ private:
 	void update_smram_window();
 	void update_dram();
 	void hotkey_smi();
+	template <offs_t Port> u32 ide32_r(offs_t offset, u32 mem_mask);
+	template <offs_t Port> void ide32_w(offs_t offset, u32 data, u32 mem_mask);
 
 	static void superio_config(device_t *device);
 };
@@ -484,6 +488,35 @@ void pcd5nd_state::update_dram()
 	LOGACC("DRAM configuration %02x, %u KiB\n", config, top >> 10);
 }
 
+// each 32-bit access is two 16-bit accesses to the IDE data port
+template <offs_t Port>
+u32 pcd5nd_state::ide32_r(offs_t offset, u32 mem_mask)
+{
+	if (!BIT(m_acc_regs[0x30], 2))
+		return 0xffffffff;
+
+	address_space &io = m_maincpu->space(AS_IO);
+	u32 data = 0;
+	if (ACCESSING_BITS_0_15)
+		data |= io.read_word(Port);
+	if (ACCESSING_BITS_16_31)
+		data |= u32(io.read_word(Port)) << 16;
+	return data;
+}
+
+template <offs_t Port>
+void pcd5nd_state::ide32_w(offs_t offset, u32 data, u32 mem_mask)
+{
+	if (!BIT(m_acc_regs[0x30], 2))
+		return;
+
+	address_space &io = m_maincpu->space(AS_IO);
+	if (ACCESSING_BITS_0_15)
+		io.write_word(Port, data & 0xffff);
+	if (ACCESSING_BITS_16_31)
+		io.write_word(Port, data >> 16);
+}
+
 // the keyboard controller pulls bit 3 of its output latch at $0002 low to
 // report a hot key (Fn combination) to the chipset
 void pcd5nd_state::hotkey_smi()
@@ -600,6 +633,16 @@ void pcd5nd_state::kbc_latch_w(offs_t offset, u8 data)
 	m_kbc_latch[offset] = data;
 	if (old != data)
 		LOGKBC("%s: KBC latch %u = %02x\n", machine().describe_context(), offset, data);
+
+	// keyboard LEDs on the function display: bit 3 Caps Lock, bit 4 Num Lock,
+	// bit 5 Scroll Lock (outputs as with the AT keyboard: led0 Num, led1
+	// Caps, led2 Scroll)
+	if (offset == 0)
+	{
+		m_out_kbd_led[0] = BIT(data, 4);
+		m_out_kbd_led[1] = BIT(data, 3);
+		m_out_kbd_led[2] = BIT(data, 5);
+	}
 
 	if (offset == 2)
 	{
@@ -755,6 +798,11 @@ void pcd5nd_state::main_io(address_map &map)
 	map(0x00f0, 0x00f0).w(m_mb, FUNC(at_mb_device::fpu_clear_w));
 	map(0x00f2, 0x00f3).rw(FUNC(pcd5nd_state::acc_r), FUNC(pcd5nd_state::acc_w));
 	map(0x03b0, 0x03df).m(m_vga, FUNC(f65545_vga_device::io_map));
+	// 32-bit IDE data ports of the chipset: with ACC register 30h bit 2 set
+	// the BIOS transfers sectors with rep insd/outsd at 1F0h+400h (170h+400h)
+	map(0x05f0, 0x05f3).rw(FUNC(pcd5nd_state::ide32_r<0x1f0>), FUNC(pcd5nd_state::ide32_w<0x1f0>));
+	map(0x0570, 0x0573).rw(FUNC(pcd5nd_state::ide32_r<0x170>), FUNC(pcd5nd_state::ide32_w<0x170>));
+
 	// second keyboard controller register set, used by the SMI handler
 	map(0x0460, 0x0460).lrw8(NAME([this] () { return m_kbc->host_r(2); }), NAME([this] (u8 data) { m_kbc->host_w(2, data); }));
 	map(0x0464, 0x0464).lrw8(NAME([this] () { return m_kbc->host_r(3); }), NAME([this] (u8 data) { m_kbc->host_w(3, data); }));
