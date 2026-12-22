@@ -1273,6 +1273,8 @@ if CPUS["MCS51"] then
 		MAME_DIR .. "src/devices/cpu/mcs51/i80c51.h",
 		MAME_DIR .. "src/devices/cpu/mcs51/i80c52.cpp",
 		MAME_DIR .. "src/devices/cpu/mcs51/i80c52.h",
+		MAME_DIR .. "src/devices/cpu/mcs51/i80c51sl.cpp",
+		MAME_DIR .. "src/devices/cpu/mcs51/i80c51sl.h",
 		MAME_DIR .. "src/devices/cpu/mcs51/ds5002fp.cpp",
 		MAME_DIR .. "src/devices/cpu/mcs51/ds5002fp.h",
 		MAME_DIR .. "src/devices/cpu/mcs51/sab80c535.cpp",

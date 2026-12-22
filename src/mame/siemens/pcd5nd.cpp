@@ -18,7 +18,7 @@
       configured thru $398/$399; POST writes FER=4F PTR=88 FAR=10 FCR=01 IRC=37,
       later FER=4B FAR=00 (UART2 off) with the default setup
     - RTC: Dallas DS12885Q (128 bytes CMOS)
-    - Keyboard/power management controller: 8051 family MCU running
+    - Keyboard/power management controller: Intel 80C51SL running
       Phoenix MultiKey "DK5Q3E21 1995-10-26" from an external 27C256 (U21)
     - Audio: ESS ES688 (Sound Blaster Pro compatible)
     - PCMCIA: 2x type II or 1x type III
@@ -50,9 +50,9 @@
     TODO:
     - ACC chipset beyond shadowing, SMM and DRAM bank decoding: cache, power
       management timers and their SMI sources
-    - keyboard controller MCU (8051 with the host interfaces and output
-      latches in the QUANTA gate array), the SNI specific commands are
-      answered by a high level stand-in
+    - keyboard controller: the board status inputs, the P1 latches and most
+      output latch bits are not identified (function display, power
+      management), docking unit status
     - IDE decoding of the PC87334, PCMCIA, ES688, IrDA, docking unit
     - BitBLT engine of the F65545 (Windows driver)
 
@@ -61,16 +61,19 @@
 #include "emu.h"
 
 #include "bus/isa/isa_cards.h"
+#include "bus/pc_kbd/keyboards.h"
+#include "bus/pc_kbd/pc_kbdc.h"
 #include "bus/rs232/rs232.h"
 #include "cpu/i386/i386.h"
-#include "machine/8042kbdc.h"
+#include "cpu/mcs51/i80c51sl.h"
 #include "machine/at.h"
 #include "machine/ds128x.h"
 #include "machine/pc87334.h"
-#include "machine/pckeybrd.h"
 #include "video/pc_vga_chips.h"
 
 #include "screen.h"
+
+#include "utf8.h"
 
 #include "pcd5nd.lh"
 
@@ -188,11 +191,14 @@ public:
 		, m_mb(*this, "mb")
 		, m_memslot(*this, "memslot")
 		, m_vga(*this, "vga")
-		, m_kbdc(*this, "kbdc")
+		, m_kbc(*this, "kbc")
+		, m_kbd(*this, "kbd")
+		, m_aux(*this, "aux")
 		, m_shadow(*this, "shadow")
 		, m_dseg(*this, "dseg")
-		, m_fnkeys(*this, "FNKEYS")
+		, m_kso(*this, "KSO%u", 0U)
 		, m_panel(*this, "PANEL")
+		, m_gain(*this, "GA_IN")
 		, m_floppy(*this, "board1:superio:fdc:%u", 0U)
 		, m_out_turbo(*this, "lcd_turbo")
 		, m_out_standby(*this, "lcd_standby")
@@ -226,11 +232,14 @@ private:
 	offs_t m_bank_offset[4]{};
 	u8 m_dram_config = 0xff;
 	required_device<f65545_vga_device> m_vga;
-	required_device<kbdc8042_device> m_kbdc;
+	required_device<i80c51sl_device> m_kbc;
+	required_device<pc_kbdc_device> m_kbd;
+	required_device<pc_kbdc_device> m_aux;
 	memory_view m_shadow;
 	memory_view m_dseg;
-	required_ioport m_fnkeys;
+	required_ioport_array<16> m_kso;
 	required_ioport m_panel;
+	required_ioport m_gain;
 	optional_device_array<floppy_connector, 2> m_floppy;
 	output_finder<> m_out_turbo;
 	output_finder<> m_out_standby;
@@ -253,29 +262,25 @@ private:
 	u8 m_acc_index = 0;
 	u8 m_acc_regs[0x100]{};
 	u8 m_port92 = 0;
-	int m_kbc_a20 = 0;
-	bool m_kbc_sys = false;
+	int m_kbc_a20 = 1;
 	bool m_smm_ready = false;
 	int m_smiact = 0;
-	bool m_kbc_cmd60 = false;
 
-	// SNI keyboard controller extensions, channel 0 is $60/$64, channel 1 the
-	// private SMM channel at $460/$464
-	u8 m_kbc_pending_data[2]{};
-	u8 m_kbc_fifo[4]{};
-	u8 m_kbc_fifo_count = 0;
-	u8 m_kbc2_fifo[4]{};
-	u8 m_kbc2_fifo_count = 0;
-	bool m_kbc2_last_cmd = false;
-	u8 m_kbc_e1 = 0;
-	u8 m_kbc_e2 = 0;
-	u8 m_kbc_event = 0;
+	// keyboard controller board logic
+	u8 m_kbc_latch[4]{};
+	u8 m_kbc_p1 = 0xff;
+	u8 m_kbc_p2 = 0xff;
+	u8 m_kbc_p3 = 0xff;
+	u8 m_kbc_led = 0;
+	u8 m_kbc_reg[2]{};
+	int m_kbd_clk = 1;
+	int m_kbd_data = 1;
+	int m_aux_clk = 1;
+	int m_aux_data = 1;
 
 	// SMM
 	std::unique_ptr<u8[]> m_smram;
 	offs_t m_smram_window = 0;
-	u16 m_fn_prev = 0;
-	emu_timer *m_fn_timer = nullptr;
 
 	void main_map(address_map &map) ATTR_COLD;
 	void main_io(address_map &map) ATTR_COLD;
@@ -290,24 +295,28 @@ private:
 	void kbc_a20_w(int state);
 	void update_a20();
 
-	u8 kbc_data_r();
-	void kbc_data_w(u8 data);
-	u8 kbc_status_r();
-	void kbc_command_w(u8 data);
-	void kbc_reply(std::initializer_list<u8> data);
-	bool sni_command(int ch, u8 data);
-	void sni_reply(int ch, std::initializer_list<u8> data);
-	u8 kbc2_data_r();
-	void kbc2_data_w(u8 data);
-	u8 kbc2_status_r();
-	void kbc2_command_w(u8 data);
+	void kbc_program(address_map &map) ATTR_COLD;
+	void kbc_xdata(address_map &map) ATTR_COLD;
+	u8 kbc_latch_r(offs_t offset);
+	void kbc_latch_w(offs_t offset, u8 data);
+	u8 kbc_ksi_r(offs_t offset);
+	void kbc_led_w(u8 data);
+	u8 kbc_p1_r();
+	void kbc_p1_w(u8 data);
+	void kbc_p2_w(u8 data);
+	u8 kbc_p3_r();
+	void kbc_p3_w(u8 data);
+	void kbc_rcl_w(int state);
+	void kbd_clk_w(int state);
+	void kbd_data_w(int state);
+	void aux_clk_w(int state);
+	void aux_data_w(int state);
 
 	void smiact_w(int state);
 	offs_t smram_top() const;
 	void update_smram_window();
 	void update_dram();
-	void hotkey(u8 code);
-	TIMER_CALLBACK_MEMBER(fn_scan);
+	void hotkey_smi();
 
 	static void superio_config(device_t *device);
 };
@@ -475,50 +484,15 @@ void pcd5nd_state::update_dram()
 	LOGACC("DRAM configuration %02x, %u KiB\n", config, top >> 10);
 }
 
-void pcd5nd_state::hotkey(u8 code)
+// the keyboard controller pulls bit 3 of its output latch at $0002 low to
+// report a hot key (Fn combination) to the chipset
+void pcd5nd_state::hotkey_smi()
 {
-	LOGKBC("hot key event %02x\n", code);
-	m_kbc_event = code;
+	LOGKBC("hot key SMI\n");
 	m_acc_regs[0x7d] |= 0x10;
 	// only once the BIOS has set up its SMI handler (first SMI completed)
 	if (m_smm_ready)
 		m_maincpu->set_input_line(INPUT_LINE_SMI, ASSERT_LINE);
-}
-
-/***************************************************************************
-    Fn key
-
-    The keyboard controller turns Fn + key into an event code, signals the
-    chipset (SMI) and the BIOS SMI handler fetches the code with KBC command
-    EB on the private channel. Event codes from the controller firmware:
-      Fn+Esc 0D (Setup while "PRESS Fn+ESC FOR SETUP" is shown)
-      Fn+F2 02 (Low Power), Fn+F10 0A (Gray Scale), Fn+F11 0B (Reverse Video),
-      Fn+F12 0C (LCD/CRT)
-    Not passed on yet: Fn+F3/F4 (Standby/Suspend, codes 03/04, need power
-    management), Fn+F5 05, Fn+F9 09, Fn+F1/F8 and the cursor keys (handled
-    inside the controller), Fn+F6 (sends 06 to the host).
-    Fn is mapped to the Menu key (or the right Windows key); as on the real
-    thing with an external keyboard, Alt+Shift stands in for Fn as well.
-***************************************************************************/
-
-TIMER_CALLBACK_MEMBER(pcd5nd_state::fn_scan)
-{
-	static const struct { u16 mask; u8 code; } fn_keys[] = {
-		{ 0x0001, 0x0d }, // Esc
-		{ 0x0002, 0x02 }, // F2
-		{ 0x0004, 0x0a }, // F10
-		{ 0x0008, 0x0b }, // F11
-		{ 0x0010, 0x0c }  // F12
-	};
-
-	const u16 keys = m_fnkeys->read();
-	const bool fn = BIT(keys, 8) || ((keys & 0x0600) && (keys & 0x1800));
-	const u16 pressed = fn ? (keys & ~m_fn_prev) : 0;
-	m_fn_prev = keys;
-
-	for (auto const &k : fn_keys)
-		if (pressed & k.mask)
-			hotkey(k.code);
 }
 
 
@@ -577,206 +551,159 @@ void pcd5nd_state::update_a20()
 /***************************************************************************
     Keyboard controller
 
-    The real thing is a Phoenix MultiKey MCU with SNI specific commands, the
-    standard 8042 part is handled by the HLE controller and the commands the
-    BIOS uses are answered here:
-      DA 9C  panel ID (bits 2-0, see the table on top)
-      C7     status, read inverted (docking unit etc.), 0xff = nothing attached
-      D5/D7  two bytes each, saved by the BIOS (versions?)
-      E1/E2  followed by a data byte (CMOS $7C/$7D), read back with E5/E6
-      EB     hot key event code (see the Fn key below)
-      80-83  battery readings, E3/E4, 97/98 and others no reply
-    The controller firmware (8051, I/O at $7FE0-$7FFF in its external space,
-    output latches at $0000-$0003) has a second host interface that shows up
-    at $460/$464 and is used by the SMI handler.
+    Intel 80C51SL (the 8XC51SL-AH with the second host register set) running
+    Phoenix MultiKey "DK5Q3E21 1995-10-26" with the SNI extensions from an
+    external 27C256 (U21), 16 MHz. The PC reaches it at $60/$64 and, thru the
+    second register set, at $460/$464 (used by the SMI handler). Board logic
+    as used by the firmware:
+      $0000-$0003  output latches (write), $0000 reads the board status:
+                   bits 5-4 panel ID bits 1-0, bit 2 low = diskette drive
+                   module in the bay, bit 1 probably the docking unit; the
+                   other bits decide the power-on path of the firmware
+      $0002 bit 3  hot key, pulsed low (SMI, ACC register 7D bit 4)
+      $0002 bit 4  system reset, active low: after power-on the firmware
+                   waits about half a second, checks board status bit 7
+                   and then releases it
+      P1           data bus for two more latches, strobed by P0.5 (LED1) and
+                   P0.6 (LED2); with P2.7 low a buffer drives P1 instead,
+                   bit 0 is panel ID bit 2
+      P3.0/P3.1    external keyboard clock/data (docking unit)
+      P3.3/P3.5    trackball (PS/2 mouse) clock/data, P3.3 is INT1
+      AIN0-3       battery/charger readings
+    The keyboard matrix (16 scan lines x 8 sense lines) is decoded from the
+    firmware tables (key code = KSI * 16 + KSO, table at $26FC).
 ***************************************************************************/
 
-void pcd5nd_state::kbc_reply(std::initializer_list<u8> data)
+void pcd5nd_state::kbc_program(address_map &map)
 {
-	m_kbc_fifo_count = 0;
-	for (u8 d : data)
-		if (m_kbc_fifo_count < std::size(m_kbc_fifo))
-			m_kbc_fifo[m_kbc_fifo_count++] = d;
-
-	if (m_kbc_fifo_count)
-	{
-		m_kbdc->at_8042_receive(m_kbc_fifo[0]);
-		std::copy(std::begin(m_kbc_fifo) + 1, std::end(m_kbc_fifo), std::begin(m_kbc_fifo));
-		m_kbc_fifo_count--;
-	}
+	map(0x0000, 0x7fff).rom().region("kbc", 0);
 }
 
-u8 pcd5nd_state::kbc_data_r()
+void pcd5nd_state::kbc_xdata(address_map &map)
 {
-	const u8 data = m_kbdc->data_r(0);
-
-	if (!machine().side_effects_disabled() && m_kbc_fifo_count)
-	{
-		m_kbdc->at_8042_receive(m_kbc_fifo[0]);
-		std::copy(std::begin(m_kbc_fifo) + 1, std::end(m_kbc_fifo), std::begin(m_kbc_fifo));
-		m_kbc_fifo_count--;
-	}
-
-	return data;
+	map(0x0000, 0x0003).rw(FUNC(pcd5nd_state::kbc_latch_r), FUNC(pcd5nd_state::kbc_latch_w));
 }
 
-void pcd5nd_state::kbc_data_w(u8 data)
+u8 pcd5nd_state::kbc_latch_r(offs_t offset)
 {
-	if (m_kbc_pending_data[0])
-	{
-		LOGKBC("%s: KBC0 SNI data %02x\n", machine().describe_context(), data);
-		if (m_kbc_pending_data[0] == 0xe1)
-			m_kbc_e1 = data;
-		else
-			m_kbc_e2 = data;
-		m_kbc_pending_data[0] = 0;
-		return;
-	}
+	if (offset)
+		return 0xff;
 
-	// bit 2 of the command byte is the system flag
-	if (m_kbc_cmd60)
-	{
-		m_kbc_sys = BIT(data, 2);
-		m_kbc_cmd60 = false;
-	}
-
-	m_kbdc->data_w(0, data);
+	const u8 panel = m_panel->read();
+	const bool fdd = m_floppy[0].found() && m_floppy[0]->get_device();
+	return (m_gain->read() & ~0x34) | ((panel & 0x03) << 4) | (fdd ? 0x00 : 0x04);
 }
 
-u8 pcd5nd_state::kbc_status_r()
+void pcd5nd_state::kbc_latch_w(offs_t offset, u8 data)
 {
-	// The HLE controller always reports the system flag as set, which makes
-	// the BIOS take every power-on for a warm reset and act on the shutdown
-	// code left in CMOS. The flag is clear at power-on and follows bit 2 of
-	// the command byte; a CPU reset does not touch it.
-	// Bit 4 is the keylock input, which the notebook does not have: it reads
-	// as unlocked (the HLE controller derives it from its input port and
-	// reports the keyboard as locked until the first port 60h write).
-	return (m_kbdc->data_r(4) & ~0x14) | 0x10 | (m_kbc_sys ? 0x04 : 0x00);
-}
+	const u8 old = m_kbc_latch[offset];
+	m_kbc_latch[offset] = data;
+	if (old != data)
+		LOGKBC("%s: KBC latch %u = %02x\n", machine().describe_context(), offset, data);
 
-void pcd5nd_state::sni_reply(int ch, std::initializer_list<u8> data)
-{
-	if (!ch)
+	if (offset == 2)
 	{
-		kbc_reply(data);
-		return;
-	}
+		if (BIT(old, 3) && !BIT(data, 3))
+			hotkey_smi();
 
-	m_kbc2_fifo_count = 0;
-	for (u8 d : data)
-		if (m_kbc2_fifo_count < std::size(m_kbc2_fifo))
-			m_kbc2_fifo[m_kbc2_fifo_count++] = d;
-}
-
-// returns false for commands the standard 8042 should see
-bool pcd5nd_state::sni_command(int ch, u8 data)
-{
-	m_kbc_pending_data[ch] = 0;
-	LOGKBC("%s: KBC%d command %02x\n", machine().describe_context(), ch, data);
-	switch (data)
-	{
-		// DA, 9D, 9E only set or clear flags in controller RAM (firmware $2193,
-		// $1D46, $1D49); DB returns a status byte the BIOS never reads
-		case 0xda:
-		case 0x9d:
-		case 0x9e:
-		case 0xdb:
-			return true;
-
-		// panel ID (controller RAM DF)
-		case 0x9c: sni_reply(ch, { u8(m_panel->read() & 0x07) }); return true;
-
-		// battery and charger readings (controller RAM E2, E0, CE, B5)
-		case 0x80: sni_reply(ch, { 0x64 }); return true;
-		case 0x81: sni_reply(ch, { 0x64 }); return true;
-		case 0x82: sni_reply(ch, { 0x00 }); return true;
-		case 0x83: sni_reply(ch, { 0x00 }); return true;
-		case 0x9f: sni_reply(ch, { 0x00 }); return true;
-
-		// module/dock status, active low: bit 2 = diskette drive in the bay,
-		// bit 1 probably the docking unit. POST copies it to CMOS 40h and drops the
-		// drive A: setting when bit 2 is high ("System configuration invalid")
-		case 0xc7:
+		// the controller switches the system on (power button, resume) and
+		// holds it in reset while bit 4 is low
+		if (BIT(old ^ data, 4))
 		{
-			const bool fdd = m_floppy[0].found() && m_floppy[0]->get_device();
-			sni_reply(ch, { u8(fdd ? 0xfb : 0xff) });
-			return true;
+			LOGKBC("%s: system %s\n", machine().describe_context(), BIT(data, 4) ? "running" : "held in reset");
+			if (BIT(data, 4))
+			{
+				m_smm_ready = false;
+				m_maincpu->set_input_line(INPUT_LINE_SMI, CLEAR_LINE);
+			}
+			m_maincpu->set_input_line(INPUT_LINE_RESET, BIT(data, 4) ? CLEAR_LINE : ASSERT_LINE);
 		}
-
-		case 0xd5:
-		case 0xd7:
-			sni_reply(ch, { 0x00, 0x00 });
-			return true;
-
-		case 0xdc:
-		case 0xdd:
-			sni_reply(ch, { 0x00 });
-			return true;
-
-		// E1/E2 store a byte from CMOS $7C/$7D, E5/E6 read it back
-		case 0xe1:
-		case 0xe2:
-			m_kbc_pending_data[ch] = data;
-			return true;
-		case 0xe5: sni_reply(ch, { m_kbc_e1 }); return true;
-		case 0xe6: sni_reply(ch, { m_kbc_e2 }); return true;
-
-		// hot key event code
-		case 0xeb:
-			sni_reply(ch, { m_kbc_event });
-			return true;
-
-		case 0xe3:
-		case 0xe4:
-		case 0x87: case 0x88: case 0x89: case 0x8c: case 0x8d: case 0x8e: case 0x8f:
-		case 0x91: case 0x97: case 0x98: case 0x99: case 0x9a:
-			return true;
 	}
-
-	return ch != 0;
 }
 
-void pcd5nd_state::kbc_command_w(u8 data)
+u8 pcd5nd_state::kbc_ksi_r(offs_t offset)
 {
-	m_kbc_cmd60 = (data == 0x60);
-	if (!sni_command(0, data))
-		m_kbdc->data_w(4, data);
+	return m_kso[offset & 0x0f]->read();
 }
 
-u8 pcd5nd_state::kbc2_data_r()
+void pcd5nd_state::kbc_led_w(u8 data)
 {
-	const u8 data = m_kbc2_fifo_count ? m_kbc2_fifo[0] : 0x00;
-	if (!machine().side_effects_disabled() && m_kbc2_fifo_count)
+	// P0.5 and P0.6 strobe P1 into two latches on the falling edge
+	for (int i = 0; i < 2; i++)
 	{
-		std::copy(std::begin(m_kbc2_fifo) + 1, std::end(m_kbc2_fifo), std::begin(m_kbc2_fifo));
-		m_kbc2_fifo_count--;
+		const int bit = 1 + i;
+		if (BIT(m_kbc_led, bit) && !BIT(data, bit))
+		{
+			if (m_kbc_reg[i] != m_kbc_p1)
+				LOGKBC("%s: KBC P1 latch %u = %02x\n", machine().describe_context(), i, m_kbc_p1);
+			m_kbc_reg[i] = m_kbc_p1;
+		}
 	}
-	return data;
+	m_kbc_led = data;
 }
 
-void pcd5nd_state::kbc2_data_w(u8 data)
+u8 pcd5nd_state::kbc_p1_r()
 {
-	m_kbc2_last_cmd = false;
-	switch (m_kbc_pending_data[1])
-	{
-		case 0xe1: m_kbc_e1 = data; break;
-		case 0xe2: m_kbc_e2 = data; break;
-		default: LOGKBC("%s: KBC1 data %02x\n", machine().describe_context(), data); break;
-	}
-	m_kbc_pending_data[1] = 0;
+	// with P2.7 low a buffer drives P1, bit 0 is panel ID bit 2
+	if (!BIT(m_kbc_p2, 7))
+		return 0xfe | BIT(m_panel->read(), 2);
+	return m_kbc_p1;
 }
 
-u8 pcd5nd_state::kbc2_status_r()
+void pcd5nd_state::kbc_p1_w(u8 data)
 {
-	// OBF, system flag, last write was a command
-	return (m_kbc2_fifo_count ? 0x01 : 0x00) | 0x04 | (m_kbc2_last_cmd ? 0x08 : 0x00);
+	m_kbc_p1 = data;
 }
 
-void pcd5nd_state::kbc2_command_w(u8 data)
+void pcd5nd_state::kbc_p2_w(u8 data)
 {
-	m_kbc2_last_cmd = true;
-	sni_command(1, data);
+	m_kbc_p2 = data;
+}
+
+u8 pcd5nd_state::kbc_p3_r()
+{
+	// open drain lines: the controller's own output and the device
+	return m_kbc_p3
+			& ~(m_kbd_clk ? 0x00 : 0x01) & ~(m_kbd_data ? 0x00 : 0x02)
+			& ~(m_aux_clk ? 0x00 : 0x08) & ~(m_aux_data ? 0x00 : 0x20);
+}
+
+void pcd5nd_state::kbc_p3_w(u8 data)
+{
+	m_kbc_p3 = data;
+	m_kbd->clock_write_from_mb(BIT(data, 0));
+	m_kbd->data_write_from_mb(BIT(data, 1));
+	m_aux->clock_write_from_mb(BIT(data, 3));
+	m_aux->data_write_from_mb(BIT(data, 5));
+}
+
+void pcd5nd_state::kbd_clk_w(int state)
+{
+	m_kbd_clk = state;
+	m_kbc->sif0_w(state);
+}
+
+void pcd5nd_state::kbd_data_w(int state)
+{
+	m_kbd_data = state;
+}
+
+void pcd5nd_state::aux_clk_w(int state)
+{
+	m_aux_clk = state;
+	m_kbc->set_input_line(MCS51_INT1_LINE, state ? CLEAR_LINE : ASSERT_LINE);
+}
+
+void pcd5nd_state::aux_data_w(int state)
+{
+	m_aux_data = state;
+}
+
+// RCL (host reset), active low
+void pcd5nd_state::kbc_rcl_w(int state)
+{
+	if (!state)
+		system_reset();
 }
 
 
@@ -815,9 +742,9 @@ void pcd5nd_state::main_io(address_map &map)
 	map(0x0022, 0x0022).lw8(NAME([] (u8 data) { }));
 	map(0x0024, 0x0024).lw8(NAME([] (u8 data) { }));
 	map(0x0040, 0x005f).rw("mb:pit8254", FUNC(pit8254_device::read), FUNC(pit8254_device::write));
-	map(0x0060, 0x0060).rw(FUNC(pcd5nd_state::kbc_data_r), FUNC(pcd5nd_state::kbc_data_w));
+	map(0x0060, 0x0060).lrw8(NAME([this] () { return m_kbc->host_r(0); }), NAME([this] (u8 data) { m_kbc->host_w(0, data); }));
 	map(0x0061, 0x0061).rw(m_mb, FUNC(at_mb_device::portb_r), FUNC(at_mb_device::portb_w));
-	map(0x0064, 0x0064).rw(FUNC(pcd5nd_state::kbc_status_r), FUNC(pcd5nd_state::kbc_command_w));
+	map(0x0064, 0x0064).lrw8(NAME([this] () { return m_kbc->host_r(1); }), NAME([this] (u8 data) { m_kbc->host_w(1, data); }));
 	map(0x0070, 0x007f).w(m_mb, FUNC(at_mb_device::rtcas_nmi_w)).umask32(0x00ff00ff);
 	map(0x0070, 0x007f).rw("mb:rtc", FUNC(mc146818_device::data_r), FUNC(mc146818_device::data_w)).umask32(0xff00ff00);
 	map(0x0080, 0x008f).rw(m_mb, FUNC(at_mb_device::page8_r), FUNC(at_mb_device::page8_w));
@@ -828,9 +755,9 @@ void pcd5nd_state::main_io(address_map &map)
 	map(0x00f0, 0x00f0).w(m_mb, FUNC(at_mb_device::fpu_clear_w));
 	map(0x00f2, 0x00f3).rw(FUNC(pcd5nd_state::acc_r), FUNC(pcd5nd_state::acc_w));
 	map(0x03b0, 0x03df).m(m_vga, FUNC(f65545_vga_device::io_map));
-	// second keyboard controller interface, used by the SMI handler
-	map(0x0460, 0x0460).rw(FUNC(pcd5nd_state::kbc2_data_r), FUNC(pcd5nd_state::kbc2_data_w));
-	map(0x0464, 0x0464).rw(FUNC(pcd5nd_state::kbc2_status_r), FUNC(pcd5nd_state::kbc2_command_w));
+	// second keyboard controller register set, used by the SMI handler
+	map(0x0460, 0x0460).lrw8(NAME([this] () { return m_kbc->host_r(2); }), NAME([this] (u8 data) { m_kbc->host_w(2, data); }));
+	map(0x0464, 0x0464).lrw8(NAME([this] () { return m_kbc->host_r(3); }), NAME([this] (u8 data) { m_kbc->host_w(3, data); }));
 }
 
 
@@ -844,22 +771,176 @@ static INPUT_PORTS_START( pcd5nd )
 	PORT_CONFSETTING(    0x01, "TFT colour 800x600" )
 	PORT_CONFSETTING(    0x00, "TFT colour 640x480" )
 
-	// read by the Fn emulation, the keys still reach the PC thru the keyboard
-	// (IPT_OTHER, not IPT_KEYBOARD: MAME only enables the first device with
-	// keyboard inputs, which would lock out the AT keyboard)
-	PORT_START("FNKEYS")
-	PORT_BIT( 0x0001, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Esc (Setup)") PORT_CODE(KEYCODE_ESC)
-	PORT_BIT( 0x0002, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: F2 (Low Power)") PORT_CODE(KEYCODE_F2)
-	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: F10 (Gray Scale)") PORT_CODE(KEYCODE_F10)
-	PORT_BIT( 0x0008, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: F11 (Reverse Video)") PORT_CODE(KEYCODE_F11)
-	PORT_BIT( 0x0010, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: F12 (LCD/CRT)") PORT_CODE(KEYCODE_F12)
-	// the Windows keys and Alt+Shift tend to be taken by the host OS, so the
-	// Menu key is the default; the field can be reassigned in the input menu
-	PORT_BIT( 0x0100, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn") PORT_CODE(KEYCODE_MENU) PORT_CODE(KEYCODE_RWIN)
-	PORT_BIT( 0x0200, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Left Alt") PORT_CODE(KEYCODE_LALT)
-	PORT_BIT( 0x0400, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Right Alt") PORT_CODE(KEYCODE_RALT)
-	PORT_BIT( 0x0800, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Left Shift") PORT_CODE(KEYCODE_LSHIFT)
-	PORT_BIT( 0x1000, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Fn: Right Shift") PORT_CODE(KEYCODE_RSHIFT)
+	PORT_START("GA_IN")
+	PORT_CONFNAME( 0x01, 0x01, "Board status bit 0" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x01, "1" )
+	PORT_CONFNAME( 0x02, 0x02, "Board status bit 1 (docking unit?)" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x02, "1" )
+	PORT_CONFNAME( 0x08, 0x08, "Board status bit 3" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x08, "1" )
+	PORT_CONFNAME( 0x40, 0x40, "Board status bit 6" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x40, "1" )
+	PORT_CONFNAME( 0x80, 0x80, "Board status bit 7" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x80, "1" )
+
+	PORT_START("AIN0")
+	PORT_ADJUSTER(0xc0, "KBC AIN0")
+	PORT_START("AIN1")
+	PORT_ADJUSTER(0xc0, "KBC AIN1")
+	PORT_START("AIN2")
+	PORT_ADJUSTER(0xc0, "KBC AIN2")
+	PORT_START("AIN3")
+	PORT_ADJUSTER(0xc0, "KBC AIN3")
+
+	// built-in keyboard, German layout, sense lines KSI0-7 per scan line
+	PORT_START("KSO0")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Alt") PORT_CODE(KEYCODE_LALT) PORT_CHAR(UCHAR_MAMEKEY(LALT))
+	PORT_BIT( 0x06, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Pause") PORT_CODE(KEYCODE_PAUSE) PORT_CHAR(UCHAR_MAMEKEY(PAUSE))
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Scroll Lock") PORT_CODE(KEYCODE_SCRLOCK) PORT_CHAR(UCHAR_MAMEKEY(SCRLOCK))
+	PORT_BIT( 0x60, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Alt Gr") PORT_CODE(KEYCODE_RALT) PORT_CHAR(UCHAR_MAMEKEY(RALT))
+
+	PORT_START("KSO1")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(UTF8_UP) PORT_CODE(KEYCODE_UP) PORT_CHAR(UCHAR_MAMEKEY(UP))
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Home") PORT_CODE(KEYCODE_HOME) PORT_CHAR(UCHAR_MAMEKEY(HOME))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("End") PORT_CODE(KEYCODE_END) PORT_CHAR(UCHAR_MAMEKEY(END))
+	PORT_BIT( 0x30, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Print Screen") PORT_CODE(KEYCODE_PRTSCR) PORT_CHAR(UCHAR_MAMEKEY(PRTSCR))
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(UTF8_LEFT) PORT_CODE(KEYCODE_LEFT) PORT_CHAR(UCHAR_MAMEKEY(LEFT))
+
+	PORT_START("KSO2")
+	PORT_BIT( 0x03, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Page Up") PORT_CODE(KEYCODE_PGUP) PORT_CHAR(UCHAR_MAMEKEY(PGUP))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Page Down") PORT_CODE(KEYCODE_PGDN) PORT_CHAR(UCHAR_MAMEKEY(PGDN))
+	PORT_BIT( 0xf0, IP_ACTIVE_LOW, IPT_UNUSED )
+
+	PORT_START("KSO3")
+	PORT_BIT( 0x03, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Insert") PORT_CODE(KEYCODE_INSERT) PORT_CHAR(UCHAR_MAMEKEY(INSERT))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F12") PORT_CODE(KEYCODE_F12) PORT_CHAR(UCHAR_MAMEKEY(F12))
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_UNUSED )
+	// the Windows keys tend to be taken by the host OS, so the Menu key is
+	// the default; the field can be reassigned in the input menu
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Fn") PORT_CODE(KEYCODE_MENU) PORT_CODE(KEYCODE_RWIN)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(UTF8_RIGHT) PORT_CODE(KEYCODE_RIGHT) PORT_CHAR(UCHAR_MAMEKEY(RIGHT))
+
+	PORT_START("KSO4")
+	PORT_BIT( 0x03, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Delete") PORT_CODE(KEYCODE_DEL) PORT_CHAR(UCHAR_MAMEKEY(DEL))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F11") PORT_CODE(KEYCODE_F11) PORT_CHAR(UCHAR_MAMEKEY(F11))
+	PORT_BIT( 0x30, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Num Lock") PORT_CODE(KEYCODE_NUMLOCK) PORT_CHAR(UCHAR_MAMEKEY(NUMLOCK))
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(UTF8_DOWN) PORT_CODE(KEYCODE_DOWN) PORT_CHAR(UCHAR_MAMEKEY(DOWN))
+
+	PORT_START("KSO5")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(u8"\u00c4") PORT_CODE(KEYCODE_QUOTE)
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(u8"\u00dc") PORT_CODE(KEYCODE_OPENBRACE)
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(u8"\u00df ?") PORT_CODE(KEYCODE_MINUS)
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("0 =") PORT_CODE(KEYCODE_0)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("P") PORT_CODE(KEYCODE_P)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(u8"\u00d6") PORT_CODE(KEYCODE_COLON)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("< >") PORT_CODE(KEYCODE_BACKSLASH2)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("- _") PORT_CODE(KEYCODE_SLASH)
+
+	PORT_START("KSO6")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F7") PORT_CODE(KEYCODE_F7) PORT_CHAR(UCHAR_MAMEKEY(F7))
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F8") PORT_CODE(KEYCODE_F8) PORT_CHAR(UCHAR_MAMEKEY(F8))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("9 )") PORT_CODE(KEYCODE_9)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("O") PORT_CODE(KEYCODE_O)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("L") PORT_CODE(KEYCODE_L)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(". :") PORT_CODE(KEYCODE_STOP)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_UNUSED )
+
+	PORT_START("KSO7")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F6") PORT_CODE(KEYCODE_F6) PORT_CHAR(UCHAR_MAMEKEY(F6))
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("+ *") PORT_CODE(KEYCODE_CLOSEBRACE)
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(u8"\u00b4 `") PORT_CODE(KEYCODE_EQUALS)
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("8 (") PORT_CODE(KEYCODE_8)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("I") PORT_CODE(KEYCODE_I)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("K") PORT_CODE(KEYCODE_K)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(", ;") PORT_CODE(KEYCODE_COMMA)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_UNUSED )
+
+	PORT_START("KSO8")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("H") PORT_CODE(KEYCODE_H)
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Z") PORT_CODE(KEYCODE_Y)
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("6 &") PORT_CODE(KEYCODE_6)
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("7 /") PORT_CODE(KEYCODE_7)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("U") PORT_CODE(KEYCODE_U)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("J") PORT_CODE(KEYCODE_J)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("M") PORT_CODE(KEYCODE_M)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("N") PORT_CODE(KEYCODE_N)
+
+	PORT_START("KSO9")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F5") PORT_CODE(KEYCODE_F5) PORT_CHAR(UCHAR_MAMEKEY(F5))
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Backspace") PORT_CODE(KEYCODE_BACKSPACE) PORT_CHAR(8)
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F9") PORT_CODE(KEYCODE_F9) PORT_CHAR(UCHAR_MAMEKEY(F9))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F10") PORT_CODE(KEYCODE_F10) PORT_CHAR(UCHAR_MAMEKEY(F10))
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("# '") PORT_CODE(KEYCODE_BACKSLASH)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Enter") PORT_CODE(KEYCODE_ENTER) PORT_CODE(KEYCODE_ENTER_PAD) PORT_CHAR(13)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Space") PORT_CODE(KEYCODE_SPACE) PORT_CHAR(' ')
+
+	PORT_START("KSO10")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("G") PORT_CODE(KEYCODE_G)
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("T") PORT_CODE(KEYCODE_T)
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("5 %") PORT_CODE(KEYCODE_5)
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("4 $") PORT_CODE(KEYCODE_4)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("R") PORT_CODE(KEYCODE_R)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F") PORT_CODE(KEYCODE_F)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("V") PORT_CODE(KEYCODE_V)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("B") PORT_CODE(KEYCODE_B)
+
+	PORT_START("KSO11")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F4") PORT_CODE(KEYCODE_F4) PORT_CHAR(UCHAR_MAMEKEY(F4))
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F3") PORT_CODE(KEYCODE_F3) PORT_CHAR(UCHAR_MAMEKEY(F3))
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F2") PORT_CODE(KEYCODE_F2) PORT_CHAR(UCHAR_MAMEKEY(F2))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(u8"3 \u00a7") PORT_CODE(KEYCODE_3)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("E") PORT_CODE(KEYCODE_E)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("D") PORT_CODE(KEYCODE_D)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("C") PORT_CODE(KEYCODE_C)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_UNUSED )
+
+	PORT_START("KSO12")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Caps Lock") PORT_CODE(KEYCODE_CAPSLOCK) PORT_CHAR(UCHAR_MAMEKEY(CAPSLOCK))
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("F1") PORT_CODE(KEYCODE_F1) PORT_CHAR(UCHAR_MAMEKEY(F1))
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("2 \"") PORT_CODE(KEYCODE_2)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("W") PORT_CODE(KEYCODE_W)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("S") PORT_CODE(KEYCODE_S)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("X") PORT_CODE(KEYCODE_X)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_UNUSED )
+
+	PORT_START("KSO13")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Esc") PORT_CODE(KEYCODE_ESC) PORT_CHAR(UCHAR_MAMEKEY(ESC))
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Tab") PORT_CODE(KEYCODE_TAB) PORT_CHAR(9)
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME(u8"^ \u00b0") PORT_CODE(KEYCODE_TILDE)
+	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("1 !") PORT_CODE(KEYCODE_1)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Q") PORT_CODE(KEYCODE_Q)
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("A") PORT_CODE(KEYCODE_A)
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Y") PORT_CODE(KEYCODE_Z)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_UNUSED )
+
+	PORT_START("KSO14")
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Left Shift") PORT_CODE(KEYCODE_LSHIFT) PORT_CHAR(UCHAR_SHIFT_1)
+	PORT_BIT( 0x3c, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Right Shift") PORT_CODE(KEYCODE_RSHIFT)
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_UNUSED )
+
+	PORT_START("KSO15")
+	PORT_BIT( 0x03, IP_ACTIVE_LOW, IPT_UNUSED )
+	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_KEYBOARD ) PORT_NAME("Ctrl") PORT_CODE(KEYCODE_LCONTROL) PORT_CODE(KEYCODE_RCONTROL) PORT_CHAR(UCHAR_MAMEKEY(LCONTROL))
+	PORT_BIT( 0xf8, IP_ACTIVE_LOW, IPT_UNUSED )
 INPUT_PORTS_END
 
 void pcd5nd_state::machine_start()
@@ -899,34 +980,30 @@ void pcd5nd_state::machine_start()
 	save_item(NAME(m_acc_regs));
 	save_item(NAME(m_port92));
 	save_item(NAME(m_kbc_a20));
-	save_item(NAME(m_kbc_sys));
 	save_item(NAME(m_smm_ready));
 	save_item(NAME(m_smiact));
-	save_item(NAME(m_kbc_cmd60));
-	save_item(NAME(m_kbc_pending_data));
-	save_item(NAME(m_kbc_fifo));
-	save_item(NAME(m_kbc_fifo_count));
-	save_item(NAME(m_kbc2_fifo));
-	save_item(NAME(m_kbc2_fifo_count));
-	save_item(NAME(m_kbc2_last_cmd));
-	save_item(NAME(m_kbc_e1));
-	save_item(NAME(m_kbc_e2));
-	save_item(NAME(m_kbc_event));
+	save_item(NAME(m_kbc_latch));
+	save_item(NAME(m_kbc_p1));
+	save_item(NAME(m_kbc_p2));
+	save_item(NAME(m_kbc_p3));
+	save_item(NAME(m_kbc_led));
+	save_item(NAME(m_kbc_reg));
+	save_item(NAME(m_kbd_clk));
+	save_item(NAME(m_kbd_data));
+	save_item(NAME(m_aux_clk));
+	save_item(NAME(m_aux_data));
 	save_pointer(NAME(m_smram), 0x10000);
 	save_item(NAME(m_smram_window));
-	save_item(NAME(m_fn_prev));
 	save_item(NAME(m_hdd_until));
 
 	m_status_timer = timer_alloc(FUNC(pcd5nd_state::status_update), this);
-	m_fn_timer = timer_alloc(FUNC(pcd5nd_state::fn_scan), this);
 }
 
 /***************************************************************************
     Function display
 
-    The real one is driven by the keyboard/power management controller.
-    CapsLK, NumLK and ScrLK come straight from the keyboard LED outputs
-    (led1, led0, led2), the rest is derived here: running from the mains
+    The real one is driven by the keyboard/power management controller (thru
+    latches not identified yet), it is derived here: running from the mains
     adapter with a full battery in compartment 1, CPU at full speed, disk
     symbols while the drive motor runs or the IDE ports are accessed.
 ***************************************************************************/
@@ -943,8 +1020,6 @@ TIMER_CALLBACK_MEMBER(pcd5nd_state::status_update)
 
 void pcd5nd_state::machine_reset()
 {
-	m_kbc_sys = false;
-	m_kbc_cmd60 = false;
 	m_smm_ready = false;
 	m_smiact = 0;
 	m_acc_index = 0;
@@ -956,12 +1031,9 @@ void pcd5nd_state::machine_reset()
 	m_port92 = 0;
 	update_a20();
 
-	std::fill(std::begin(m_kbc_pending_data), std::end(m_kbc_pending_data), 0);
-	m_kbc_fifo_count = 0;
-	m_kbc2_fifo_count = 0;
-	m_kbc2_last_cmd = false;
-	m_kbc_event = 0;
-	m_fn_prev = 0;
+	// the keyboard controller powers the system up after about half a second
+	std::fill(std::begin(m_kbc_latch), std::end(m_kbc_latch), 0x00);
+	m_maincpu->set_input_line(INPUT_LINE_RESET, ASSERT_LINE);
 	m_dseg.select(0);
 	update_smram_window();
 
@@ -986,7 +1058,6 @@ void pcd5nd_state::machine_reset()
 			[this] (offs_t offset, u32 &data, u32 mem_mask) { m_hdd_until = machine().time() + attotime::from_msec(100); },
 			&m_hdd_tap);
 	m_status_timer->adjust(attotime::from_msec(50), 0, attotime::from_msec(50));
-	m_fn_timer->adjust(attotime::from_msec(20), 0, attotime::from_msec(20));
 }
 
 static void pcd5nd_isa_onboard(device_slot_interface &device)
@@ -1015,17 +1086,32 @@ void pcd5nd_state::pcd5nd(machine_config &config)
 
 	// the keyboard controller sits outside the chipset, see above
 	config.device_remove("mb:keybc");
-	KBDC8042(config, m_kbdc);
-	m_kbdc->set_keyboard_type(kbdc8042_device::KBDC8042_PS2);
-	m_kbdc->set_interrupt_type(kbdc8042_device::KBDC8042_DOUBLE);
-	m_kbdc->system_reset_callback().set([this] (int state) { if (state) system_reset(); });
-	m_kbdc->gate_a20_callback().set(FUNC(pcd5nd_state::kbc_a20_w));
-	m_kbdc->input_buffer_full_callback().set("mb:pic8259_master", FUNC(pic8259_device::ir1_w));
-	m_kbdc->input_buffer_full_mouse_callback().set("mb:pic8259_slave", FUNC(pic8259_device::ir4_w));
-	m_kbdc->set_keyboard_tag("at_keyboard");
+	I80C51SL(config, m_kbc, 16_MHz_XTAL);
+	m_kbc->set_addrmap(AS_PROGRAM, &pcd5nd_state::kbc_program);
+	m_kbc->set_addrmap(AS_DATA, &pcd5nd_state::kbc_xdata);
+	m_kbc->ksi_cb().set(FUNC(pcd5nd_state::kbc_ksi_r));
+	m_kbc->led_cb().set(FUNC(pcd5nd_state::kbc_led_w));
+	m_kbc->ain_cb<0>().set_ioport("AIN0");
+	m_kbc->ain_cb<1>().set_ioport("AIN1");
+	m_kbc->ain_cb<2>().set_ioport("AIN2");
+	m_kbc->ain_cb<3>().set_ioport("AIN3");
+	m_kbc->port_in_cb<1>().set(FUNC(pcd5nd_state::kbc_p1_r));
+	m_kbc->port_out_cb<1>().set(FUNC(pcd5nd_state::kbc_p1_w));
+	m_kbc->port_out_cb<2>().set(FUNC(pcd5nd_state::kbc_p2_w));
+	m_kbc->port_in_cb<3>().set(FUNC(pcd5nd_state::kbc_p3_r));
+	m_kbc->port_out_cb<3>().set(FUNC(pcd5nd_state::kbc_p3_w));
+	m_kbc->pcobf_cb().set("mb:pic8259_master", FUNC(pic8259_device::ir1_w));
+	m_kbc->auxobf1_cb().set("mb:pic8259_slave", FUNC(pic8259_device::ir4_w));
+	m_kbc->gatea20_cb().set(FUNC(pcd5nd_state::kbc_a20_w));
+	m_kbc->rcl_cb().set(FUNC(pcd5nd_state::kbc_rcl_w));
 
-	at_keyboard_device &at_keyb(AT_KEYB(config, "at_keyboard", pc_keyboard_device::KEYBOARD_TYPE::AT, 1));
-	at_keyb.keypress().set(m_kbdc, FUNC(kbdc8042_device::keyboard_w));
+	// external keyboard on the docking unit, trackball
+	PC_KBDC(config, m_kbd, pc_at_keyboards, nullptr);
+	m_kbd->out_clock_cb().set(FUNC(pcd5nd_state::kbd_clk_w));
+	m_kbd->out_data_cb().set(FUNC(pcd5nd_state::kbd_data_w));
+	PC_KBDC(config, m_aux, ps2_mice, STR_HLE_PS2_MOUSE);
+	m_aux->out_clock_cb().set(FUNC(pcd5nd_state::aux_clk_w));
+	m_aux->out_data_cb().set(FUNC(pcd5nd_state::aux_data_w));
 
 	// DS12885 with 128 bytes of CMOS, the panel ID lives at $41
 	ds12885_device &rtc(DS12885(config.replace(), "mb:rtc"));
@@ -1090,7 +1176,7 @@ ROM_START( pcd5nd )
 	ROMX_LOAD( "pcd-5nd_flash_28010.bin", 0x00000, 0x20000, CRC(4fb29624) SHA1(a908de2e6bd2fb21642eac35889c26f761e65557), ROM_BIOS(2) )
 
 	ROM_REGION( 0x8000, "kbc", 0 )
-	// Phoenix MultiKey, "DK5Q3E21 1995-10-26", not hooked up
+	// Phoenix MultiKey, "DK5Q3E21 1995-10-26"
 	ROM_LOAD( "pc-d_5nd_27c256_3e21_5nd_m.bin", 0x0000, 0x8000, CRC(cd81e22d) SHA1(ce041965345967debd7880473cc6d574ee551d0a) )
 ROM_END
 
