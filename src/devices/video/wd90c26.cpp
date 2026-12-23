@@ -4,8 +4,20 @@
 
 Paradise / Western Digital SVGA LCD chipsets variants
 
+WD90C24A/A2 flat panel support (as used in the Siemens Nixdorf PCD-4ND):
+- PR18 bits 1-0 select the panel interface (00 dual panel STN, 11 TFT),
+  bit 2 the colour TFT and bit 3 the monochrome TFT interface
+- PR19 bit 4 enables the flat panel, bit 2 enables auto centering or (with
+  bit 3) vertical expansion
+- PR39 bit 5 selects the colour STN interface; a monochrome panel shows
+  I = 0.3R + 0.59G + 0.11B in 64 grey levels
+The picture is placed on a fixed 640x480 panel; 9 dot text is drawn with
+8 dots when it would not fit.
+
 TODO:
-- WD90C20/'C20A, WD90C22 & WD90C24;
+- WD90C20/'C20A, WD90C22;
+- WD90C24A: mapping RAM (PR33-PR35), STN dithering, blinking (PR37),
+  dual panel timings (PR36), PR41 vertical expansion start value;
 ...
 - Locking for extra GC addresses;
 
@@ -20,9 +32,15 @@ TODO:
 
 
 DEFINE_DEVICE_TYPE(WD90C26,  wd90c26_vga_device,   "wd90c26_vga",  "Western Digital WD90C26 VGA Controller")
+DEFINE_DEVICE_TYPE(WD90C24A, wd90c24a_vga_device,  "wd90c24a_vga", "Western Digital WD90C24A VGA Controller")
 
 wd90c26_vga_device::wd90c26_vga_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: wd90c11a_vga_device(mconfig, WD90C26, tag, owner, clock)
+	: wd90c26_vga_device(mconfig, WD90C26, tag, owner, clock)
+{
+}
+
+wd90c26_vga_device::wd90c26_vga_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
+	: wd90c11a_vga_device(mconfig, type, tag, owner, clock)
 {
 	m_crtc_space_config = address_space_config("crtc_regs", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(wd90c26_vga_device::crtc_map), this));
 	m_gc_space_config = address_space_config("gc_regs", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(wd90c26_vga_device::gc_map), this));
@@ -118,4 +136,157 @@ void wd90c26_vga_device::sequencer_map(address_map &map)
 //  m_ext_seq_view[1](0x14, 0x14) PR34A Video Memory Virtual Page
 //  m_ext_seq_view[1](0x16, 0x16) PR45 Video Signature Control
 //  m_ext_seq_view[1](0x17, 0x18) PR45A/PR45B Signature Analyzer
+}
+
+
+/**************************************************************************************************
+
+WD90C24A/A2
+
+**************************************************************************************************/
+
+wd90c24a_vga_device::wd90c24a_vga_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: wd90c26_vga_device(mconfig, WD90C24A, tag, owner, clock)
+{
+	m_crtc_space_config = address_space_config("crtc_regs", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(wd90c24a_vga_device::crtc_map), this));
+	m_gc_space_config = address_space_config("gc_regs", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(wd90c24a_vga_device::gc_map), this));
+	m_seq_space_config = address_space_config("sequencer_regs", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(wd90c24a_vga_device::sequencer_map), this));
+}
+
+void wd90c24a_vga_device::device_start()
+{
+	wd90c26_vga_device::device_start();
+
+	m_fp_bitmap.allocate(1280, 1024);
+
+	save_item(NAME(m_pr18_fp_status));
+	save_item(NAME(m_fp_control));
+	save_item(NAME(m_pr1b_fp_unlock));
+	save_item(NAME(m_pr35_powerdown));
+	save_item(NAME(m_pr36_lcd_height));
+	save_item(NAME(m_pr37_blink));
+	save_item(NAME(m_pr39_color_lcd));
+	save_item(NAME(m_pr41_vexp));
+	save_item(NAME(m_pr44_refresh));
+}
+
+void wd90c24a_vga_device::device_reset()
+{
+	wd90c26_vga_device::device_reset();
+
+	m_pr18_fp_status = 0;
+	m_fp_control[0] = 0x20; // CRT enabled, flat panel disabled
+	m_fp_control[1] = 0;
+	m_pr1b_fp_unlock = 0;
+	m_pr35_powerdown = 0;
+	m_pr36_lcd_height = 0;
+	m_pr37_blink = 0;
+	m_pr39_color_lcd = 0;
+	m_pr41_vexp = 0;
+	m_pr44_refresh = 0;
+}
+
+void wd90c24a_vga_device::crtc_map(address_map &map)
+{
+	wd90c26_vga_device::crtc_map(map);
+	// PR41 Vertical Expansion Initial Value
+	map(0x37, 0x37).lrw8(
+		NAME([this] (offs_t offset) { return m_pr41_vexp; }),
+		NAME([this] (offs_t offset, u8 data) { m_pr41_vexp = data; })
+	);
+	// PR37 Flat Panel Blinking Control
+	map(0x3c, 0x3c).lrw8(
+		NAME([this] (offs_t offset) { return m_pr37_blink; }),
+		NAME([this] (offs_t offset, u8 data) { m_pr37_blink = data; })
+	);
+	// PR39 Color LCD Control
+	map(0x3e, 0x3e).lrw8(
+		NAME([this] (offs_t offset) { return m_pr39_color_lcd; }),
+		NAME([this] (offs_t offset, u8 data) {
+			m_pr39_color_lcd = data;
+			LOG("PR39 Color LCD Control W %02x\n", data);
+		})
+	);
+	// PR44 Power-Down Memory Refresh Control
+	map(0x3f, 0x3f).lrw8(
+		NAME([this] (offs_t offset) { return m_pr44_refresh; }),
+		NAME([this] (offs_t offset, u8 data) { m_pr44_refresh = data; })
+	);
+}
+
+void wd90c24a_vga_device::recompute_params()
+{
+	wd90c26_vga_device::recompute_params();
+
+	if (!vga.crtc.horz_disp_end || !vga.crtc.vert_disp_end || !vga.crtc.horz_total || !vga.crtc.vert_total)
+		return;
+
+	// The panel always gets its native resolution, the CRTC picture is placed on it
+	// in screen_update. Keep the frame period of the CRT timings for the vblank timer.
+	const int htotal = std::max(screen().width(), PANEL_WIDTH + 16);
+	const int vtotal = std::max(screen().height(), PANEL_HEIGHT + 2);
+	const attotime period = screen().frame_period();
+
+	screen().configure(htotal, vtotal, rectangle(0, PANEL_WIDTH - 1, 0, PANEL_HEIGHT - 1), period);
+	m_vblank_timer->adjust(vga.crtc.sync_en ? screen().time_until_pos(vga.crtc.vert_blank_start) : attotime::never, 0);
+}
+
+uint32_t wd90c24a_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
+{
+	bitmap.fill(rgb_t::black(), cliprect);
+
+	const bool screen_on = vga.crtc.sync_en && !BIT(vga.sequencer.data[1], 5);
+	if (!screen_on || !vga.crtc.horz_disp_end || !vga.crtc.vert_disp_end)
+		return 0;
+
+	// 9 dot text does not fit on the panel, draw it with 8 dots
+	const bool text = !vga.gc.alpha_dis;
+	const u8 seq1 = vga.sequencer.data[1];
+	const bool nine_dot = text && !BIT(seq1, 0);
+	if (nine_dot && (vga.crtc.horz_disp_end + 1) * 9 > PANEL_WIDTH)
+		vga.sequencer.data[1] |= 0x01;
+
+	const int hclock_m = (text && !BIT(vga.sequencer.data[1], 0)) ? 9 : 8;
+	const int width = std::min((vga.crtc.horz_disp_end + 1) * hclock_m, m_fp_bitmap.width());
+	const int height = std::min(vga.crtc.vert_disp_end + 1, m_fp_bitmap.height());
+	const rectangle src(0, width - 1, 0, height - 1);
+	m_fp_bitmap.fill(rgb_t::black(), src);
+	wd90c26_vga_device::screen_update(screen, m_fp_bitmap, src);
+	vga.sequencer.data[1] = seq1;
+
+	// PR19 bit 2 enables auto centering, with bit 3 vertical expansion instead
+	// (approximated by line replication up to the panel height)
+	const u8 pr19 = m_fp_control[0];
+	const bool v_comp = BIT(pr19, 2);
+	const bool v_expand = v_comp && BIT(pr19, 3) && (height < PANEL_HEIGHT);
+	const int out_h = v_expand ? PANEL_HEIGHT : std::min(height, PANEL_HEIGHT);
+	const int out_w = std::min(width, PANEL_WIDTH);
+	const int xoff = (PANEL_WIDTH - out_w) / 2;
+	const int yoff = v_comp ? (PANEL_HEIGHT - out_h) / 2 : 0;
+
+	for (int y = std::max(cliprect.min_y, yoff); y <= std::min(cliprect.max_y, yoff + out_h - 1); y++)
+	{
+		const int sy = v_expand ? ((y - yoff) * height / PANEL_HEIGHT) : (y - yoff);
+		if (sy < 0 || sy >= height)
+			continue;
+		const u32 *const s = &m_fp_bitmap.pix(sy);
+		u32 *const d = &bitmap.pix(y);
+		for (int x = std::max(cliprect.min_x, xoff); x <= std::min(cliprect.max_x, xoff + out_w - 1); x++)
+		{
+			const rgb_t c(s[x - xoff]);
+			if (m_mono_panel)
+			{
+				// 64 grey levels
+				const int i = ((c.r() * 77 + c.g() * 151 + c.b() * 28) >> 8) >> 2;
+				const u8 g = pal6bit(i);
+				d[x] = rgb_t(g, g, g);
+			}
+			else
+			{
+				d[x] = c;
+			}
+		}
+	}
+
+	return 0;
 }

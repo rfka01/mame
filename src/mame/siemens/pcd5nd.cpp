@@ -2,10 +2,10 @@
 // copyright-holders:rfka01
 /***************************************************************************
 
-    Siemens Nixdorf PCD-5ND notebook (1995)
+    Siemens Nixdorf PCD-5ND (1995) and PCD-4ND (1994) notebooks
 
     Main board DADK5MBBF5 REV:3E, display/video board DADK5WB1B01 REV:3B.
-    The PCD-4ND is the i486 sister model in the same case.
+    The PCD-4ND is the i486 sister model in the same case, see below.
 
     - CPU: Intel Pentium P54C/LM, 75 or 90 MHz, 256 KiB L2 cache
       (emulated as the 90 MHz model)
@@ -47,6 +47,24 @@
     a 4 KiB option ROM at E900; C0000-DFFFF is treated as plain RAM here
     (D0000-DFFFF becomes SMRAM in SMM, see below).
 
+    PCD-4ND:
+    - CPU: Intel i486SX, DX2 or DX4-75/100 (SL enhanced), emulated as DX4-75
+    - RAM: 4 MiB on board, one card with 4, 8 or 16 MiB (8, 12 or 20 MiB in total)
+    - Video: Western Digital WD90C24A on VL-Bus, 1 MiB, 640x480 panel:
+      monochrome 64 grey levels 9.5", DSTN 256 colours 10.4" or TFT 256
+      colours 9.5" (only colour and monochrome are offered here)
+    - Keyboard controller: 80C51SL with Phoenix MultiKey "DK9Q3C11 1994-07-27"
+      (27C256), the same key matrix as the PCD-5ND, but the board latches
+      are written thru P1 instead of external data memory, see below
+    - BIOS: Phoenix "A486 Version 1.03", 128 KiB flash. Up to F3O51 the lower
+      64 KiB hold the uncompressed WD VGA BIOS (E0000-E9FFF) and the
+      PhoenixMISER option ROM (EA000-EFFFF), F3Q42 uses compressed modules
+      like the PCD-5ND.
+    The panel type comes from the keyboard controller (command C7 reads a
+    buffer onto P1, bits 5-4 inverted): the system BIOS stores it in CMOS
+    $41 bits 2-0 (0 monochrome, 1 colour STN, 2 colour TFT, 4 TFT) and the VGA
+    BIOS programs PR18 from it (00 dual panel STN, 11 TFT).
+
     TODO:
     - ACC chipset beyond shadowing, SMM and DRAM bank decoding: cache, power
       management timers and their SMI sources
@@ -70,6 +88,7 @@
 #include "machine/ds128x.h"
 #include "machine/pc87334.h"
 #include "video/pc_vga_chips.h"
+#include "video/wd90c26.h"
 
 #include "screen.h"
 
@@ -150,9 +169,30 @@ protected:
 	virtual void device_start() override ATTR_COLD { }
 };
 
-DEFINE_DEVICE_TYPE(PCD5ND_MEM8,  pcd5nd_mem8_device,  "pcd5nd_mem8",  "PCD-4ND/5ND 8 MB memory module")
-DEFINE_DEVICE_TYPE(PCD5ND_MEM16, pcd5nd_mem16_device, "pcd5nd_mem16", "PCD-4ND/5ND 16 MB memory module")
-DEFINE_DEVICE_TYPE(PCD5ND_MEM32, pcd5nd_mem32_device, "pcd5nd_mem32", "PCD-4ND/5ND 32 MB memory module")
+class pcd4nd_mem4_device : public pcd5nd_memory_module_device
+{
+public:
+	pcd4nd_mem4_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
+};
+
+class pcd4nd_mem8_device : public pcd5nd_memory_module_device
+{
+public:
+	pcd4nd_mem8_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
+};
+
+class pcd4nd_mem16_device : public pcd5nd_memory_module_device
+{
+public:
+	pcd4nd_mem16_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
+};
+
+DEFINE_DEVICE_TYPE(PCD5ND_MEM8,  pcd5nd_mem8_device,  "pcd5nd_mem8",  "PCD-5ND 8 MB memory module")
+DEFINE_DEVICE_TYPE(PCD5ND_MEM16, pcd5nd_mem16_device, "pcd5nd_mem16", "PCD-5ND 16 MB memory module")
+DEFINE_DEVICE_TYPE(PCD5ND_MEM32, pcd5nd_mem32_device, "pcd5nd_mem32", "PCD-5ND 32 MB memory module")
+DEFINE_DEVICE_TYPE(PCD4ND_MEM4,  pcd4nd_mem4_device,  "pcd4nd_mem4",  "PCD-4ND 4 MB memory card")
+DEFINE_DEVICE_TYPE(PCD4ND_MEM8,  pcd4nd_mem8_device,  "pcd4nd_mem8",  "PCD-4ND 8 MB memory card")
+DEFINE_DEVICE_TYPE(PCD4ND_MEM16, pcd4nd_mem16_device, "pcd4nd_mem16", "PCD-4ND 16 MB memory card")
 DEFINE_DEVICE_TYPE(PCD5ND_MEMORY_SLOT, pcd5nd_memory_slot_device, "pcd5nd_memslot", "PCD-4ND/5ND memory expansion slot")
 
 pcd5nd_mem8_device::pcd5nd_mem8_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
@@ -167,6 +207,20 @@ pcd5nd_mem32_device::pcd5nd_mem32_device(const machine_config &mconfig, const ch
 	: pcd5nd_memory_module_device(mconfig, PCD5ND_MEM32, tag, owner, clock, 32, 0)
 { }
 
+// the 4ND cards: one 4 MiB bank, two 4 MiB banks, one 16 MiB bank
+// (the BIOS knows 4, 4+4, 4+4+4 and 4+16 MiB)
+pcd4nd_mem4_device::pcd4nd_mem4_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
+	: pcd5nd_memory_module_device(mconfig, PCD4ND_MEM4, tag, owner, clock, 4, 0)
+{ }
+
+pcd4nd_mem8_device::pcd4nd_mem8_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
+	: pcd5nd_memory_module_device(mconfig, PCD4ND_MEM8, tag, owner, clock, 4, 4)
+{ }
+
+pcd4nd_mem16_device::pcd4nd_mem16_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
+	: pcd5nd_memory_module_device(mconfig, PCD4ND_MEM16, tag, owner, clock, 16, 0)
+{ }
+
 pcd5nd_memory_slot_device::pcd5nd_memory_slot_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
 	: device_t(mconfig, PCD5ND_MEMORY_SLOT, tag, owner, clock)
 	, device_single_card_slot_interface<pcd5nd_memory_module_device>(mconfig, *this)
@@ -179,18 +233,24 @@ static void pcd5nd_memory_modules(device_slot_interface &device)
 	device.option_add("32m", PCD5ND_MEM32);
 }
 
+static void pcd4nd_memory_modules(device_slot_interface &device)
+{
+	device.option_add("4m",  PCD4ND_MEM4);
+	device.option_add("8m",  PCD4ND_MEM8);
+	device.option_add("16m", PCD4ND_MEM16);
+}
+
 
 namespace {
 
-class pcd5nd_state : public driver_device
+class pcd_nd_state : public driver_device
 {
-public:
-	pcd5nd_state(const machine_config &mconfig, device_type type, const char *tag)
+protected:
+	pcd_nd_state(const machine_config &mconfig, device_type type, const char *tag)
 		: driver_device(mconfig, type, tag)
 		, m_maincpu(*this, "maincpu")
 		, m_mb(*this, "mb")
 		, m_memslot(*this, "memslot")
-		, m_vga(*this, "vga")
 		, m_kbc(*this, "kbc")
 		, m_kbd(*this, "kbd")
 		, m_aux(*this, "aux")
@@ -198,7 +258,6 @@ public:
 		, m_dseg(*this, "dseg")
 		, m_kso(*this, "KSO%u", 0U)
 		, m_panel(*this, "PANEL")
-		, m_gain(*this, "GA_IN")
 		, m_floppy(*this, "board1:superio:fdc:%u", 0U)
 		, m_out_kbd_led(*this, "led%u", 0U)
 		, m_out_turbo(*this, "lcd_turbo")
@@ -215,14 +274,12 @@ public:
 		, m_out_battery(*this, "battery_led")
 	{ }
 
-	void pcd5nd(machine_config &config) ATTR_COLD;
-
-protected:
 	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
 
-private:
-	required_device<pentium_device> m_maincpu;
+	void pcd_nd_common(machine_config &config) ATTR_COLD;
+
+	required_device<i386_device> m_maincpu;
 	required_device<at_mb_device> m_mb;
 	required_device<pcd5nd_memory_slot_device> m_memslot;
 
@@ -232,7 +289,10 @@ private:
 	offs_t m_bank_size[4]{};
 	offs_t m_bank_offset[4]{};
 	u8 m_dram_config = 0xff;
-	required_device<f65545_vga_device> m_vga;
+	u8 m_onboard_mb = 8;
+	// DRAM configuration (registers 12 and 00) to MiB, from the BIOS table
+	const u8 (*m_config_mb)[2] = nullptr;
+	size_t m_config_count = 0;
 	required_device<i80c51sl_device> m_kbc;
 	required_device<pc_kbdc_device> m_kbd;
 	required_device<pc_kbdc_device> m_aux;
@@ -240,7 +300,6 @@ private:
 	memory_view m_dseg;
 	required_ioport_array<16> m_kso;
 	required_ioport m_panel;
-	required_ioport m_gain;
 	optional_device_array<floppy_connector, 2> m_floppy;
 	output_finder<3> m_out_kbd_led;
 	output_finder<> m_out_turbo;
@@ -298,12 +357,8 @@ private:
 	void update_a20();
 
 	void kbc_program(address_map &map) ATTR_COLD;
-	void kbc_xdata(address_map &map) ATTR_COLD;
-	u8 kbc_latch_r(offs_t offset);
 	void kbc_latch_w(offs_t offset, u8 data);
 	u8 kbc_ksi_r(offs_t offset);
-	void kbc_led_w(u8 data);
-	u8 kbc_p1_r();
 	void kbc_p1_w(u8 data);
 	void kbc_p2_w(u8 data);
 	u8 kbc_p3_r();
@@ -326,11 +381,59 @@ private:
 };
 
 
+class pcd5nd_state : public pcd_nd_state
+{
+public:
+	pcd5nd_state(const machine_config &mconfig, device_type type, const char *tag)
+		: pcd_nd_state(mconfig, type, tag)
+		, m_vga(*this, "vga")
+		, m_gain(*this, "GA_IN")
+	{ }
+
+	void pcd5nd(machine_config &config) ATTR_COLD;
+
+private:
+	required_device<f65545_vga_device> m_vga;
+	required_ioport m_gain;
+
+	void main_map_5nd(address_map &map) ATTR_COLD;
+	void main_io_5nd(address_map &map) ATTR_COLD;
+	void kbc_xdata(address_map &map) ATTR_COLD;
+	u8 kbc_latch_r(offs_t offset);
+	void kbc_led_w(u8 data);
+	u8 kbc_p1_r();
+};
+
+
+class pcd4nd_state : public pcd_nd_state
+{
+public:
+	pcd4nd_state(const machine_config &mconfig, device_type type, const char *tag)
+		: pcd_nd_state(mconfig, type, tag)
+		, m_vga(*this, "vga")
+	{ }
+
+	void pcd4nd(machine_config &config) ATTR_COLD;
+
+protected:
+	virtual void machine_reset() override ATTR_COLD;
+
+private:
+	required_device<wd90c24a_vga_device> m_vga;
+
+	void main_map_4nd(address_map &map) ATTR_COLD;
+	void main_io_4nd(address_map &map) ATTR_COLD;
+	void kbc_led_w(u8 data);
+	u8 kbc_p1_r();
+	void kbc_p3_w(u8 data);
+};
+
+
 /***************************************************************************
     ACC chipset configuration registers
 ***************************************************************************/
 
-u8 pcd5nd_state::acc_r(offs_t offset)
+u8 pcd_nd_state::acc_r(offs_t offset)
 {
 	if (offset == 0)
 		return m_acc_index;
@@ -338,7 +441,7 @@ u8 pcd5nd_state::acc_r(offs_t offset)
 	return m_acc_regs[m_acc_index];
 }
 
-void pcd5nd_state::acc_w(offs_t offset, u8 data)
+void pcd_nd_state::acc_w(offs_t offset, u8 data)
 {
 	if (offset == 0)
 	{
@@ -368,7 +471,7 @@ void pcd5nd_state::acc_w(offs_t offset, u8 data)
 	}
 }
 
-void pcd5nd_state::update_shadow()
+void pcd_nd_state::update_shadow()
 {
 	const u8 reg = m_acc_regs[0x02];
 	const bool read_ram = BIT(reg, 4);
@@ -390,7 +493,7 @@ void pcd5nd_state::update_shadow()
 
 // SMI# stays asserted until the CPU acknowledges it with SMIACT#: the core
 // samples the line between instructions, a zero length pulse would be lost
-void pcd5nd_state::smiact_w(int state)
+void pcd_nd_state::smiact_w(int state)
 {
 	if (state)
 		m_maincpu->set_input_line(INPUT_LINE_SMI, CLEAR_LINE);
@@ -400,22 +503,31 @@ void pcd5nd_state::smiact_w(int state)
 	m_dseg.select(state ? 1 : 0);
 }
 
-offs_t pcd5nd_state::smram_top() const
-{
-	static const u8 config_mb[][2] = {
-		{ 0x00, 0x01 }, { 0x04, 0x02 }, { 0x07, 0x03 }, { 0x09, 0x04 }, { 0x10, 0x08 }, { 0x11, 0x05 },
-		{ 0x12, 0x06 }, { 0x13, 0x07 }, { 0x14, 0x10 }, { 0x15, 0x09 }, { 0x16, 0x0a }, { 0x17, 0x18 },
-		{ 0x18, 0x0d }, { 0x19, 0x10 }, { 0x20, 0x14 }, { 0x21, 0x28 }, { 0x22, 0x1c }, { 0x23, 0x20 },
-		{ 0x24, 0x24 }, { 0x25, 0x28 }, { 0x26, 0x30 }, { 0x27, 0x34 }, { 0x28, 0x40 } };
+// DRAM configuration to MiB, as in the BIOS tables (5ND EA00:04E5, 4ND EA00:0402):
+// the configurations 10, 14, 17 and 21 used by the BIOS are 8, 8+8, 8+8+8 and
+// 8+32 MiB on the 5ND, 4, 4+4, 4+4+4 and 4+16 MiB on the 4ND
+static const u8 pcd5nd_config_mb[][2] = {
+	{ 0x00, 0x01 }, { 0x04, 0x02 }, { 0x07, 0x03 }, { 0x09, 0x04 }, { 0x10, 0x08 }, { 0x11, 0x05 },
+	{ 0x12, 0x06 }, { 0x13, 0x07 }, { 0x14, 0x10 }, { 0x15, 0x09 }, { 0x16, 0x0a }, { 0x17, 0x18 },
+	{ 0x18, 0x0d }, { 0x19, 0x10 }, { 0x20, 0x14 }, { 0x21, 0x28 }, { 0x22, 0x1c }, { 0x23, 0x20 },
+	{ 0x24, 0x24 }, { 0x25, 0x28 }, { 0x26, 0x30 }, { 0x27, 0x34 }, { 0x28, 0x40 } };
 
+static const u8 pcd4nd_config_mb[][2] = {
+	{ 0x00, 0x01 }, { 0x04, 0x02 }, { 0x07, 0x03 }, { 0x09, 0x04 }, { 0x10, 0x04 }, { 0x11, 0x05 },
+	{ 0x12, 0x06 }, { 0x13, 0x07 }, { 0x14, 0x08 }, { 0x15, 0x09 }, { 0x16, 0x0a }, { 0x17, 0x0c },
+	{ 0x18, 0x0d }, { 0x19, 0x10 }, { 0x20, 0x14 }, { 0x21, 0x14 }, { 0x22, 0x1c }, { 0x23, 0x20 },
+	{ 0x24, 0x24 }, { 0x25, 0x28 }, { 0x26, 0x30 }, { 0x27, 0x34 }, { 0x28, 0x40 } };
+
+offs_t pcd_nd_state::smram_top() const
+{
 	const u8 key = ((m_acc_regs[0x12] & 0x03) << 4) | (m_acc_regs[0x00] & 0x0f);
-	for (auto const &entry : config_mb)
-		if (entry[0] == key)
-			return offs_t(entry[1]) << 20;
+	for (size_t i = 0; i < m_config_count; i++)
+		if (m_config_mb[i][0] == key)
+			return offs_t(m_config_mb[i][1]) << 20;
 	return 0;
 }
 
-void pcd5nd_state::update_smram_window()
+void pcd_nd_state::update_smram_window()
 {
 	address_space &space = m_maincpu->space(AS_PROGRAM);
 	const offs_t top = smram_top();
@@ -452,7 +564,7 @@ void pcd5nd_state::update_smram_window()
     size of the selected configuration.
 ***************************************************************************/
 
-void pcd5nd_state::update_dram()
+void pcd_nd_state::update_dram()
 {
 	const u8 config = ((m_acc_regs[0x12] & 0x03) << 4) | (m_acc_regs[0x00] & 0x0f);
 	if (config == m_dram_config)
@@ -490,7 +602,7 @@ void pcd5nd_state::update_dram()
 
 // each 32-bit access is two 16-bit accesses to the IDE data port
 template <offs_t Port>
-u32 pcd5nd_state::ide32_r(offs_t offset, u32 mem_mask)
+u32 pcd_nd_state::ide32_r(offs_t offset, u32 mem_mask)
 {
 	if (!BIT(m_acc_regs[0x30], 2))
 		return 0xffffffff;
@@ -505,7 +617,7 @@ u32 pcd5nd_state::ide32_r(offs_t offset, u32 mem_mask)
 }
 
 template <offs_t Port>
-void pcd5nd_state::ide32_w(offs_t offset, u32 data, u32 mem_mask)
+void pcd_nd_state::ide32_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	if (!BIT(m_acc_regs[0x30], 2))
 		return;
@@ -519,7 +631,7 @@ void pcd5nd_state::ide32_w(offs_t offset, u32 data, u32 mem_mask)
 
 // the keyboard controller pulls bit 3 of its output latch at $0002 low to
 // report a hot key (Fn combination) to the chipset
-void pcd5nd_state::hotkey_smi()
+void pcd_nd_state::hotkey_smi()
 {
 	LOGKBC("hot key SMI\n");
 	m_acc_regs[0x7d] |= 0x10;
@@ -533,7 +645,7 @@ void pcd5nd_state::hotkey_smi()
     A20 gate, port 92h
 ***************************************************************************/
 
-u8 pcd5nd_state::port92_r()
+u8 pcd_nd_state::port92_r()
 {
 	return m_port92;
 }
@@ -544,7 +656,7 @@ u8 pcd5nd_state::port92_r()
 // returns after a reset, and otherwise programs $2e/$2f instead. Resets that
 // resume POST (cache test, return from protected mode) keep the Super I/O as
 // programmed from Setup, the BIOS does not set it up again after them.
-void pcd5nd_state::system_reset()
+void pcd_nd_state::system_reset()
 {
 	u8 shutdown;
 	{
@@ -560,7 +672,7 @@ void pcd5nd_state::system_reset()
 			superio->reset();
 }
 
-void pcd5nd_state::port92_w(u8 data)
+void pcd_nd_state::port92_w(u8 data)
 {
 	if (BIT(data, 0) && !BIT(m_port92, 0))
 		system_reset();
@@ -569,13 +681,13 @@ void pcd5nd_state::port92_w(u8 data)
 	update_a20();
 }
 
-void pcd5nd_state::kbc_a20_w(int state)
+void pcd_nd_state::kbc_a20_w(int state)
 {
 	m_kbc_a20 = state;
 	update_a20();
 }
 
-void pcd5nd_state::update_a20()
+void pcd_nd_state::update_a20()
 {
 	m_maincpu->set_input_line(INPUT_LINE_A20, (m_kbc_a20 || BIT(m_port92, 1)) ? ASSERT_LINE : CLEAR_LINE);
 }
@@ -605,9 +717,17 @@ void pcd5nd_state::update_a20()
       AIN0-3       battery/charger readings
     The keyboard matrix (16 scan lines x 8 sense lines) is decoded from the
     firmware tables (key code = KSI * 16 + KSO, table at $26FC).
+
+    PCD-4ND (Phoenix MultiKey "DK9Q3C11 1994-07-27", no second register set):
+    the firmware writes its latches thru P1 only, strobed high by P0.4 (RAM
+    $AE, as the 5ND latch at $0000: keyboard LEDs), P0.7 (RAM $89, as the 5ND
+    latch at $0002: hot key and system reset), P0.5 (RAM $8B) and P3.6
+    (RAM $AF); P0.6 is a separate output. With P2.7 low a buffer drives P1,
+    bits 5-4 are the panel type (inverted, 11 monochrome, 01 colour TFT),
+    the BIOS reads the buffer with command C7.
 ***************************************************************************/
 
-void pcd5nd_state::kbc_program(address_map &map)
+void pcd_nd_state::kbc_program(address_map &map)
 {
 	map(0x0000, 0x7fff).rom().region("kbc", 0);
 }
@@ -627,7 +747,7 @@ u8 pcd5nd_state::kbc_latch_r(offs_t offset)
 	return (m_gain->read() & ~0x34) | ((panel & 0x03) << 4) | (fdd ? 0x00 : 0x04);
 }
 
-void pcd5nd_state::kbc_latch_w(offs_t offset, u8 data)
+void pcd_nd_state::kbc_latch_w(offs_t offset, u8 data)
 {
 	const u8 old = m_kbc_latch[offset];
 	m_kbc_latch[offset] = data;
@@ -664,7 +784,7 @@ void pcd5nd_state::kbc_latch_w(offs_t offset, u8 data)
 	}
 }
 
-u8 pcd5nd_state::kbc_ksi_r(offs_t offset)
+u8 pcd_nd_state::kbc_ksi_r(offs_t offset)
 {
 	return m_kso[offset & 0x0f]->read();
 }
@@ -693,17 +813,45 @@ u8 pcd5nd_state::kbc_p1_r()
 	return m_kbc_p1;
 }
 
-void pcd5nd_state::kbc_p1_w(u8 data)
+void pcd4nd_state::kbc_led_w(u8 data)
+{
+	// P0.4, P0.5 and P0.7 (LED0, LED1, LED3) strobe P1 into latches
+	if (!BIT(m_kbc_led, 0) && BIT(data, 0))
+		kbc_latch_w(0, m_kbc_p1);
+	if (!BIT(m_kbc_led, 1) && BIT(data, 1))
+		kbc_latch_w(1, m_kbc_p1);
+	if (!BIT(m_kbc_led, 3) && BIT(data, 3))
+		kbc_latch_w(2, m_kbc_p1);
+	m_kbc_led = data;
+}
+
+u8 pcd4nd_state::kbc_p1_r()
+{
+	// with P2.7 low a buffer drives P1, bits 5-4 are the panel type
+	if (!BIT(m_kbc_p2, 7))
+		return 0xce | (m_panel->read() & 0x30);
+	return m_kbc_p1;
+}
+
+void pcd4nd_state::kbc_p3_w(u8 data)
+{
+	// P3.6 strobes P1 into the fourth latch
+	if (!BIT(m_kbc_p3, 6) && BIT(data, 6))
+		kbc_latch_w(3, m_kbc_p1);
+	pcd_nd_state::kbc_p3_w(data);
+}
+
+void pcd_nd_state::kbc_p1_w(u8 data)
 {
 	m_kbc_p1 = data;
 }
 
-void pcd5nd_state::kbc_p2_w(u8 data)
+void pcd_nd_state::kbc_p2_w(u8 data)
 {
 	m_kbc_p2 = data;
 }
 
-u8 pcd5nd_state::kbc_p3_r()
+u8 pcd_nd_state::kbc_p3_r()
 {
 	// open drain lines: the controller's own output and the device
 	return m_kbc_p3
@@ -711,7 +859,7 @@ u8 pcd5nd_state::kbc_p3_r()
 			& ~(m_aux_clk ? 0x00 : 0x08) & ~(m_aux_data ? 0x00 : 0x20);
 }
 
-void pcd5nd_state::kbc_p3_w(u8 data)
+void pcd_nd_state::kbc_p3_w(u8 data)
 {
 	m_kbc_p3 = data;
 	m_kbd->clock_write_from_mb(BIT(data, 0));
@@ -720,30 +868,30 @@ void pcd5nd_state::kbc_p3_w(u8 data)
 	m_aux->data_write_from_mb(BIT(data, 5));
 }
 
-void pcd5nd_state::kbd_clk_w(int state)
+void pcd_nd_state::kbd_clk_w(int state)
 {
 	m_kbd_clk = state;
 	m_kbc->sif0_w(state);
 }
 
-void pcd5nd_state::kbd_data_w(int state)
+void pcd_nd_state::kbd_data_w(int state)
 {
 	m_kbd_data = state;
 }
 
-void pcd5nd_state::aux_clk_w(int state)
+void pcd_nd_state::aux_clk_w(int state)
 {
 	m_aux_clk = state;
 	m_kbc->set_input_line(MCS51_INT1_LINE, state ? CLEAR_LINE : ASSERT_LINE);
 }
 
-void pcd5nd_state::aux_data_w(int state)
+void pcd_nd_state::aux_data_w(int state)
 {
 	m_aux_data = state;
 }
 
 // RCL (host reset), active low
-void pcd5nd_state::kbc_rcl_w(int state)
+void pcd_nd_state::kbc_rcl_w(int state)
 {
 	if (!state)
 		system_reset();
@@ -754,11 +902,10 @@ void pcd5nd_state::kbc_rcl_w(int state)
     Address maps
 ***************************************************************************/
 
-void pcd5nd_state::main_map(address_map &map)
+void pcd_nd_state::main_map(address_map &map)
 {
 	map.unmap_value_high();
-	// RAM is installed in machine_start
-	map(0x000a0000, 0x000bffff).rw(m_vga, FUNC(f65545_vga_device::mem_r), FUNC(f65545_vga_device::mem_w));
+	// RAM is installed in machine_start, video memory in the model maps
 	// RAM normally, SMRAM in SMM
 	map(0x000d0000, 0x000dffff).view(m_dseg);
 	m_dseg[0](0x000d0000, 0x000dffff).nopw();
@@ -775,7 +922,7 @@ void pcd5nd_state::main_map(address_map &map)
 	map(0xfffe0000, 0xffffffff).rom().region("bios", 0);
 }
 
-void pcd5nd_state::main_io(address_map &map)
+void pcd_nd_state::main_io(address_map &map)
 {
 	map.unmap_value_high();
 	map(0x0000, 0x001f).rw("mb:dma8237_1", FUNC(am9517a_device::read), FUNC(am9517a_device::write));
@@ -791,21 +938,45 @@ void pcd5nd_state::main_io(address_map &map)
 	map(0x0070, 0x007f).w(m_mb, FUNC(at_mb_device::rtcas_nmi_w)).umask32(0x00ff00ff);
 	map(0x0070, 0x007f).rw("mb:rtc", FUNC(mc146818_device::data_r), FUNC(mc146818_device::data_w)).umask32(0xff00ff00);
 	map(0x0080, 0x008f).rw(m_mb, FUNC(at_mb_device::page8_r), FUNC(at_mb_device::page8_w));
-	map(0x0092, 0x0092).rw(FUNC(pcd5nd_state::port92_r), FUNC(pcd5nd_state::port92_w));
+	map(0x0092, 0x0092).rw(FUNC(pcd_nd_state::port92_r), FUNC(pcd_nd_state::port92_w));
 	map(0x00a0, 0x00a3).rw("mb:pic8259_slave", FUNC(pic8259_device::read), FUNC(pic8259_device::write)).umask32(0x0000ffff);
 	map(0x00c0, 0x00df).rw("mb:dma8237_2", FUNC(am9517a_device::read), FUNC(am9517a_device::write)).umask32(0x00ff00ff);
 	map(0x00ed, 0x00ed).lw8(NAME([] (u8 data) { })); // I/O delay
 	map(0x00f0, 0x00f0).w(m_mb, FUNC(at_mb_device::fpu_clear_w));
-	map(0x00f2, 0x00f3).rw(FUNC(pcd5nd_state::acc_r), FUNC(pcd5nd_state::acc_w));
-	map(0x03b0, 0x03df).m(m_vga, FUNC(f65545_vga_device::io_map));
+	map(0x00f2, 0x00f3).rw(FUNC(pcd_nd_state::acc_r), FUNC(pcd_nd_state::acc_w));
 	// 32-bit IDE data ports of the chipset: with ACC register 30h bit 2 set
 	// the BIOS transfers sectors with rep insd/outsd at 1F0h+400h (170h+400h)
-	map(0x05f0, 0x05f3).rw(FUNC(pcd5nd_state::ide32_r<0x1f0>), FUNC(pcd5nd_state::ide32_w<0x1f0>));
-	map(0x0570, 0x0573).rw(FUNC(pcd5nd_state::ide32_r<0x170>), FUNC(pcd5nd_state::ide32_w<0x170>));
+	map(0x05f0, 0x05f3).rw(FUNC(pcd_nd_state::ide32_r<0x1f0>), FUNC(pcd_nd_state::ide32_w<0x1f0>));
+	map(0x0570, 0x0573).rw(FUNC(pcd_nd_state::ide32_r<0x170>), FUNC(pcd_nd_state::ide32_w<0x170>));
 
-	// second keyboard controller register set, used by the SMI handler
+	// second keyboard controller register set, used by the SMI handler of
+	// the 5ND (the 4ND firmware leaves it disabled, it reads back as $ff)
 	map(0x0460, 0x0460).lrw8(NAME([this] () { return m_kbc->host_r(2); }), NAME([this] (u8 data) { m_kbc->host_w(2, data); }));
 	map(0x0464, 0x0464).lrw8(NAME([this] () { return m_kbc->host_r(3); }), NAME([this] (u8 data) { m_kbc->host_w(3, data); }));
+}
+
+void pcd5nd_state::main_map_5nd(address_map &map)
+{
+	main_map(map);
+	map(0x000a0000, 0x000bffff).rw(m_vga, FUNC(f65545_vga_device::mem_r), FUNC(f65545_vga_device::mem_w));
+}
+
+void pcd5nd_state::main_io_5nd(address_map &map)
+{
+	main_io(map);
+	map(0x03b0, 0x03df).m(m_vga, FUNC(f65545_vga_device::io_map));
+}
+
+void pcd4nd_state::main_map_4nd(address_map &map)
+{
+	main_map(map);
+	map(0x000a0000, 0x000bffff).rw(m_vga, FUNC(wd90c24a_vga_device::mem_r), FUNC(wd90c24a_vga_device::mem_w));
+}
+
+void pcd4nd_state::main_io_4nd(address_map &map)
+{
+	main_io(map);
+	map(0x03b0, 0x03df).m(m_vga, FUNC(wd90c24a_vga_device::io_map));
 }
 
 
@@ -813,29 +984,7 @@ void pcd5nd_state::main_io(address_map &map)
     Machine
 ***************************************************************************/
 
-static INPUT_PORTS_START( pcd5nd )
-	PORT_START("PANEL")
-	PORT_CONFNAME( 0x07, 0x01, "LCD panel" )
-	PORT_CONFSETTING(    0x01, "TFT colour 800x600" )
-	PORT_CONFSETTING(    0x00, "TFT colour 640x480" )
-
-	PORT_START("GA_IN")
-	PORT_CONFNAME( 0x01, 0x01, "Board status bit 0" )
-	PORT_CONFSETTING(    0x00, "0" )
-	PORT_CONFSETTING(    0x01, "1" )
-	PORT_CONFNAME( 0x02, 0x02, "Board status bit 1 (docking unit?)" )
-	PORT_CONFSETTING(    0x00, "0" )
-	PORT_CONFSETTING(    0x02, "1" )
-	PORT_CONFNAME( 0x08, 0x08, "Board status bit 3" )
-	PORT_CONFSETTING(    0x00, "0" )
-	PORT_CONFSETTING(    0x08, "1" )
-	PORT_CONFNAME( 0x40, 0x40, "Board status bit 6" )
-	PORT_CONFSETTING(    0x00, "0" )
-	PORT_CONFSETTING(    0x40, "1" )
-	PORT_CONFNAME( 0x80, 0x80, "Board status bit 7" )
-	PORT_CONFSETTING(    0x00, "0" )
-	PORT_CONFSETTING(    0x80, "1" )
-
+static INPUT_PORTS_START( pcd_nd )
 	PORT_START("AIN0")
 	PORT_ADJUSTER(0xc0, "KBC AIN0")
 	PORT_START("AIN1")
@@ -991,12 +1140,48 @@ static INPUT_PORTS_START( pcd5nd )
 	PORT_BIT( 0xf8, IP_ACTIVE_LOW, IPT_UNUSED )
 INPUT_PORTS_END
 
-void pcd5nd_state::machine_start()
+static INPUT_PORTS_START( pcd5nd )
+	PORT_INCLUDE( pcd_nd )
+
+	PORT_START("PANEL")
+	PORT_CONFNAME( 0x07, 0x01, "LCD panel" )
+	PORT_CONFSETTING(    0x01, "TFT colour 800x600" )
+	PORT_CONFSETTING(    0x00, "TFT colour 640x480" )
+
+	PORT_START("GA_IN")
+	PORT_CONFNAME( 0x01, 0x01, "Board status bit 0" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x01, "1" )
+	PORT_CONFNAME( 0x02, 0x02, "Board status bit 1 (docking unit?)" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x02, "1" )
+	PORT_CONFNAME( 0x08, 0x08, "Board status bit 3" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x08, "1" )
+	PORT_CONFNAME( 0x40, 0x40, "Board status bit 6" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x40, "1" )
+	PORT_CONFNAME( 0x80, 0x80, "Board status bit 7" )
+	PORT_CONFSETTING(    0x00, "0" )
+	PORT_CONFSETTING(    0x80, "1" )
+INPUT_PORTS_END
+
+static INPUT_PORTS_START( pcd4nd )
+	PORT_INCLUDE( pcd_nd )
+
+	// panel type at the keyboard controller, P1 bits 5-4 thru the buffer
+	PORT_START("PANEL")
+	PORT_CONFNAME( 0x30, 0x10, "LCD panel" )
+	PORT_CONFSETTING(    0x10, "Colour 640x480" )
+	PORT_CONFSETTING(    0x30, "Monochrome 640x480" )
+INPUT_PORTS_END
+
+void pcd_nd_state::machine_start()
 {
 	address_space &space = m_maincpu->space(AS_PROGRAM);
 
 	// bank 0 is the on board memory, the module adds banks 1 (and 2)
-	m_bank_size[0] = 8 << 20;
+	m_bank_size[0] = offs_t(m_onboard_mb) << 20;
 	m_bank_size[1] = offs_t(m_memslot->bank_mb(0)) << 20;
 	m_bank_size[2] = offs_t(m_memslot->bank_mb(1)) << 20;
 	m_bank_size[3] = 0;
@@ -1044,7 +1229,7 @@ void pcd5nd_state::machine_start()
 	save_item(NAME(m_smram_window));
 	save_item(NAME(m_hdd_until));
 
-	m_status_timer = timer_alloc(FUNC(pcd5nd_state::status_update), this);
+	m_status_timer = timer_alloc(FUNC(pcd_nd_state::status_update), this);
 }
 
 /***************************************************************************
@@ -1056,7 +1241,7 @@ void pcd5nd_state::machine_start()
     symbols while the drive motor runs or the IDE ports are accessed.
 ***************************************************************************/
 
-TIMER_CALLBACK_MEMBER(pcd5nd_state::status_update)
+TIMER_CALLBACK_MEMBER(pcd_nd_state::status_update)
 {
 	bool fdd = false;
 	for (auto &conn : m_floppy)
@@ -1066,7 +1251,7 @@ TIMER_CALLBACK_MEMBER(pcd5nd_state::status_update)
 	m_out_hdd = (machine().time() < m_hdd_until) ? 1 : 0;
 }
 
-void pcd5nd_state::machine_reset()
+void pcd_nd_state::machine_reset()
 {
 	m_smm_ready = false;
 	m_smiact = 0;
@@ -1108,12 +1293,18 @@ void pcd5nd_state::machine_reset()
 	m_status_timer->adjust(attotime::from_msec(50), 0, attotime::from_msec(50));
 }
 
+void pcd4nd_state::machine_reset()
+{
+	pcd_nd_state::machine_reset();
+	m_vga->set_mono_panel(m_panel->read() == 0x30);
+}
+
 static void pcd5nd_isa_onboard(device_slot_interface &device)
 {
 	device.option_add_internal("superio", PC87334);
 }
 
-void pcd5nd_state::superio_config(device_t *device)
+void pcd_nd_state::superio_config(device_t *device)
 {
 	pc87334_device &superio = *downcast<pc87334_device *>(device);
 	superio.set_baddr(0); // index/data at $398/$399, as probed first by the BIOS
@@ -1122,58 +1313,43 @@ void pcd5nd_state::superio_config(device_t *device)
 	superio.nrts1().set(":serport", FUNC(rs232_port_device::write_rts));
 }
 
-void pcd5nd_state::pcd5nd(machine_config &config)
+// everything but the CPU, video, memory card and the keyboard controller's board logic
+void pcd_nd_state::pcd_nd_common(machine_config &config)
 {
-	PENTIUM(config, m_maincpu, 90'000'000); // P54C/LM, 60 MHz bus x 1.5
-	m_maincpu->set_addrmap(AS_PROGRAM, &pcd5nd_state::main_map);
-	m_maincpu->set_addrmap(AS_IO, &pcd5nd_state::main_io);
 	m_maincpu->set_irq_acknowledge_callback("mb:pic8259_master", FUNC(pic8259_device::inta_cb));
-	m_maincpu->smiact().set(FUNC(pcd5nd_state::smiact_w));
+	m_maincpu->smiact().set(FUNC(pcd_nd_state::smiact_w));
 
 	AT_MB(config, m_mb).at_softlists(config);
 
 	// the keyboard controller sits outside the chipset, see above
 	config.device_remove("mb:keybc");
 	I80C51SL(config, m_kbc, 16_MHz_XTAL);
-	m_kbc->set_addrmap(AS_PROGRAM, &pcd5nd_state::kbc_program);
-	m_kbc->set_addrmap(AS_DATA, &pcd5nd_state::kbc_xdata);
-	m_kbc->ksi_cb().set(FUNC(pcd5nd_state::kbc_ksi_r));
-	m_kbc->led_cb().set(FUNC(pcd5nd_state::kbc_led_w));
+	m_kbc->set_addrmap(AS_PROGRAM, &pcd_nd_state::kbc_program);
+	m_kbc->ksi_cb().set(FUNC(pcd_nd_state::kbc_ksi_r));
 	m_kbc->ain_cb<0>().set_ioport("AIN0");
 	m_kbc->ain_cb<1>().set_ioport("AIN1");
 	m_kbc->ain_cb<2>().set_ioport("AIN2");
 	m_kbc->ain_cb<3>().set_ioport("AIN3");
-	m_kbc->port_in_cb<1>().set(FUNC(pcd5nd_state::kbc_p1_r));
-	m_kbc->port_out_cb<1>().set(FUNC(pcd5nd_state::kbc_p1_w));
-	m_kbc->port_out_cb<2>().set(FUNC(pcd5nd_state::kbc_p2_w));
-	m_kbc->port_in_cb<3>().set(FUNC(pcd5nd_state::kbc_p3_r));
-	m_kbc->port_out_cb<3>().set(FUNC(pcd5nd_state::kbc_p3_w));
+	m_kbc->port_out_cb<1>().set(FUNC(pcd_nd_state::kbc_p1_w));
+	m_kbc->port_out_cb<2>().set(FUNC(pcd_nd_state::kbc_p2_w));
+	m_kbc->port_in_cb<3>().set(FUNC(pcd_nd_state::kbc_p3_r));
 	m_kbc->pcobf_cb().set("mb:pic8259_master", FUNC(pic8259_device::ir1_w));
 	m_kbc->auxobf1_cb().set("mb:pic8259_slave", FUNC(pic8259_device::ir4_w));
-	m_kbc->gatea20_cb().set(FUNC(pcd5nd_state::kbc_a20_w));
-	m_kbc->rcl_cb().set(FUNC(pcd5nd_state::kbc_rcl_w));
+	m_kbc->gatea20_cb().set(FUNC(pcd_nd_state::kbc_a20_w));
+	m_kbc->rcl_cb().set(FUNC(pcd_nd_state::kbc_rcl_w));
 
 	// external keyboard on the docking unit, trackball
 	PC_KBDC(config, m_kbd, pc_at_keyboards, nullptr);
-	m_kbd->out_clock_cb().set(FUNC(pcd5nd_state::kbd_clk_w));
-	m_kbd->out_data_cb().set(FUNC(pcd5nd_state::kbd_data_w));
+	m_kbd->out_clock_cb().set(FUNC(pcd_nd_state::kbd_clk_w));
+	m_kbd->out_data_cb().set(FUNC(pcd_nd_state::kbd_data_w));
 	PC_KBDC(config, m_aux, ps2_mice, STR_HLE_PS2_MOUSE);
-	m_aux->out_clock_cb().set(FUNC(pcd5nd_state::aux_clk_w));
-	m_aux->out_data_cb().set(FUNC(pcd5nd_state::aux_data_w));
+	m_aux->out_clock_cb().set(FUNC(pcd_nd_state::aux_clk_w));
+	m_aux->out_data_cb().set(FUNC(pcd_nd_state::aux_data_w));
 
 	// DS12885 with 128 bytes of CMOS, the panel ID lives at $41
 	ds12885_device &rtc(DS12885(config.replace(), "mb:rtc"));
 	rtc.irq().set("mb:pic8259_slave", FUNC(pic8259_device::ir0_w));
 	rtc.set_century_index(0x32);
-
-	// VL-Bus video
-	screen_device &screen(SCREEN(config, "screen").set_lcd());
-	screen.set_raw(25.175_MHz_XTAL, 1056, 0, 800, 628, 0, 600);
-	screen.set_screen_update(m_vga, FUNC(f65545_vga_device::screen_update));
-
-	F65545_VGA(config, m_vga, 0);
-	m_vga->set_screen("screen");
-	m_vga->set_vram_size(0x100000);
 
 	// on board devices: PC87334 at $398 (FDC, COM1, IrDA UART, LPT), IDE stand-in
 	ISA16_SLOT(config, "board1", 0, "mb:isabus", pcd5nd_isa_onboard, "superio", true).set_option_machine_config("superio", superio_config);
@@ -1186,10 +1362,64 @@ void pcd5nd_state::pcd5nd(machine_config &config)
 	serport.ri_handler().set("board1:superio", FUNC(pc87334_device::nri1_w));
 	serport.cts_handler().set("board1:superio", FUNC(pc87334_device::ncts1_w));
 
+	config.set_default_layout(layout_pcd5nd);
+}
+
+void pcd5nd_state::pcd5nd(machine_config &config)
+{
+	PENTIUM(config, m_maincpu, 90'000'000); // P54C/LM, 60 MHz bus x 1.5
+	m_maincpu->set_addrmap(AS_PROGRAM, &pcd5nd_state::main_map_5nd);
+	m_maincpu->set_addrmap(AS_IO, &pcd5nd_state::main_io_5nd);
+
+	pcd_nd_common(config);
+	m_onboard_mb = 8;
+	m_config_mb = pcd5nd_config_mb;
+	m_config_count = std::size(pcd5nd_config_mb);
+
+	m_kbc->set_addrmap(AS_DATA, &pcd5nd_state::kbc_xdata);
+	m_kbc->led_cb().set(FUNC(pcd5nd_state::kbc_led_w));
+	m_kbc->port_in_cb<1>().set(FUNC(pcd5nd_state::kbc_p1_r));
+	m_kbc->port_out_cb<3>().set(FUNC(pcd5nd_state::kbc_p3_w));
+
+	// VL-Bus video
+	screen_device &screen(SCREEN(config, "screen").set_lcd());
+	screen.set_raw(25.175_MHz_XTAL, 1056, 0, 800, 628, 0, 600);
+	screen.set_screen_update(m_vga, FUNC(f65545_vga_device::screen_update));
+
+	F65545_VGA(config, m_vga, 0);
+	m_vga->set_screen("screen");
+	m_vga->set_vram_size(0x100000);
+
 	// 8 MiB on board plus the module: 8, 16, 24 or 40 MiB in total
 	PCD5ND_MEMORY_SLOT(config, m_memslot, pcd5nd_memory_modules, nullptr);
+}
 
-	config.set_default_layout(layout_pcd5nd);
+void pcd4nd_state::pcd4nd(machine_config &config)
+{
+	I486DX4(config, m_maincpu, 75'000'000); // DX4-75, 25 MHz bus x 3
+	m_maincpu->set_addrmap(AS_PROGRAM, &pcd4nd_state::main_map_4nd);
+	m_maincpu->set_addrmap(AS_IO, &pcd4nd_state::main_io_4nd);
+
+	pcd_nd_common(config);
+	m_onboard_mb = 4;
+	m_config_mb = pcd4nd_config_mb;
+	m_config_count = std::size(pcd4nd_config_mb);
+
+	m_kbc->led_cb().set(FUNC(pcd4nd_state::kbc_led_w));
+	m_kbc->port_in_cb<1>().set(FUNC(pcd4nd_state::kbc_p1_r));
+	m_kbc->port_out_cb<3>().set(FUNC(pcd4nd_state::kbc_p3_w));
+
+	// VL-Bus video, 640x480 panel
+	screen_device &screen(SCREEN(config, "screen").set_lcd());
+	screen.set_raw(25.175_MHz_XTAL, 800, 0, 640, 525, 0, 480);
+	screen.set_screen_update(m_vga, FUNC(wd90c24a_vga_device::screen_update));
+
+	WD90C24A(config, m_vga, 0);
+	m_vga->set_screen("screen");
+	m_vga->set_vram_size(0x100000);
+
+	// 4 MiB on board plus the card: 4, 8, 12 or 20 MiB in total
+	PCD5ND_MEMORY_SLOT(config, m_memslot, pcd4nd_memory_modules, nullptr);
 }
 
 
@@ -1228,8 +1458,41 @@ ROM_START( pcd5nd )
 	ROM_LOAD( "pc-d_5nd_27c256_3e21_5nd_m.bin", 0x0000, 0x8000, CRC(cd81e22d) SHA1(ce041965345967debd7880473cc6d574ee551d0a) )
 ROM_END
 
+/*
+    PCD-4ND BIOS versions
+
+    F3Q42 is BF3Q42.BIN from the SNI flash boot disk (FLASH95), with the
+    compressed modules in the lower 64 KiB. F3E41 is a dump of the chip:
+    WD VGA BIOS 01/14/94 at E0000, PhoenixMISER at EA000, system BIOS.
+    F3O51 is reconstructed from an update (4NDSYS.BIO for the system BIOS,
+    4NDVGA.VBI for the VGA BIOS) and the PhoenixMISER of the dumped chip.
+*/
+ROM_START( pcd4nd )
+	ROM_REGION32_LE( 0x20000, "bios", 0 )
+	ROM_DEFAULT_BIOS("f3q42")
+
+	// REV-F3Q42, 01/13/97, last release
+	ROM_SYSTEM_BIOS( 0, "f3q42", "REV-F3Q42 01/13/97" )
+	ROMX_LOAD( "bf3q42.bin", 0x00000, 0x20000, CRC(fa81cf6e) SHA1(91313a6856ca22f40710a6c9c8a65f8e340784ab), ROM_BIOS(0) )
+
+	// REV-F3O51/3I21, 11/08/95
+	ROM_SYSTEM_BIOS( 1, "f3o51", "REV-F3O51 11/08/95 (reconstructed)" )
+	ROMX_LOAD( "pcd-4nd_flash_28010.bin", 0x00000, 0x20000, CRC(53c0beea) SHA1(bfa17947529c51a8c9315884e156c01ddd23c0d8), ROM_BIOS(1) )
+	ROMX_LOAD( "4ndvga.vbi", 0x00000, 0x0a000, CRC(43c4d437) SHA1(0e04c0659a6bdca74be1b1f251da2f72bb5544d7), ROM_BIOS(1) )
+	ROMX_LOAD( "4ndsys.bio", 0x10000, 0x10000, CRC(0f3e598c) SHA1(8720472cf1fddb0f753f76e259a412db45664437), ROM_BIOS(1) )
+
+	// REV-F3E41, 10/07/94, VGA BIOS 01/14/94
+	ROM_SYSTEM_BIOS( 2, "f3e41", "REV-F3E41 10/07/94 (flash dump)" )
+	ROMX_LOAD( "pcd-4nd_flash_28010.bin", 0x00000, 0x20000, CRC(53c0beea) SHA1(bfa17947529c51a8c9315884e156c01ddd23c0d8), ROM_BIOS(2) )
+
+	ROM_REGION( 0x8000, "kbc", 0 )
+	// Phoenix MultiKey, "DK9Q3C11 1994-07-27"
+	ROM_LOAD( "pcd-4nd_27c256.bin", 0x0000, 0x8000, CRC(d4f6afe5) SHA1(bca81513da7887a7cf911d136a30de11a3126535) )
+ROM_END
+
 } // anonymous namespace
 
 
 //    YEAR  NAME    PARENT  COMPAT  MACHINE  INPUT   CLASS         INIT        COMPANY            FULLNAME   FLAGS
 COMP( 1995, pcd5nd, 0,      0,      pcd5nd,  pcd5nd, pcd5nd_state, empty_init, "Siemens Nixdorf", "PCD-5ND", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
+COMP( 1994, pcd4nd, 0,      0,      pcd4nd,  pcd4nd, pcd4nd_state, empty_init, "Siemens Nixdorf", "PCD-4ND", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )

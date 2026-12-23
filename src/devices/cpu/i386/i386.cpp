@@ -3098,6 +3098,7 @@ void i486_device::device_reset()
 	m_smi_latched = false;
 	m_nmi_masked = false;
 	m_nmi_latched = false;
+	m_smbase = 0x30000; // SL enhanced parts only, the SMI# pin is unused otherwise
 
 	x87_reset();
 
