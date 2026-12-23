@@ -256,6 +256,7 @@ protected:
 		, m_aux(*this, "aux")
 		, m_shadow(*this, "shadow")
 		, m_dseg(*this, "dseg")
+		, m_lowseg(*this, "lowseg")
 		, m_kso(*this, "KSO%u", 0U)
 		, m_panel(*this, "PANEL")
 		, m_floppy(*this, "board1:superio:fdc:%u", 0U)
@@ -298,11 +299,16 @@ protected:
 	int m_probe_banks = 4;
 	// 4ND: ACC register 1C bit 4 reports the second half of the 8 MiB card
 	bool m_acc_1c_card8 = false;
+	// SMRAM: where SMM sees it (5ND: D0000 after the BIOS relocated SMBASE,
+	// 4ND: SMBASE stays at 30000) and the offset of the window above DRAM
+	offs_t m_smram_smm_base = 0x000d0000;
+	offs_t m_smram_window_offset = 0x10000;
 	required_device<i80c51sl_device> m_kbc;
 	required_device<pc_kbdc_device> m_kbd;
 	required_device<pc_kbdc_device> m_aux;
 	memory_view m_shadow;
 	memory_view m_dseg;
+	memory_view m_lowseg;
 	required_ioport_array<16> m_kso;
 	required_ioport m_panel;
 	optional_device_array<floppy_connector, 2> m_floppy;
@@ -496,6 +502,12 @@ void pcd_nd_state::update_shadow()
     decoded with the BIOS' own table (EA00:04E5).
     SMI status is in registers 7C and 7D, 7D bit 4 is the keyboard controller
     hot key. The handlers acknowledge with register 5A bit 7.
+
+    PCD-4ND (F3Q42): the BIOS builds the SMRAM image at 80000 and copies it
+    to the window directly at the top of DRAM (EA00:0432, no 64 KiB gap).
+    SMBASE stays at 30000, so SMM sees the SMRAM at 30000-3FFFF (the handler
+    at EA00:5B88 uses 3000:xxxx for its data and stack); D0000 stays RAM.
+    The hot key handler fetches the event code with command EB thru $64/$60.
 ***************************************************************************/
 
 // SMI# stays asserted until the CPU acknowledges it with SMIACT#: the core
@@ -507,7 +519,10 @@ void pcd_nd_state::smiact_w(int state)
 	if (!state && m_smiact)
 		m_smm_ready = true;
 	m_smiact = state;
-	m_dseg.select(state ? 1 : 0);
+	if (m_smram_smm_base == 0x00030000)
+		m_lowseg.select(state ? 1 : 0);
+	else
+		m_dseg.select(state ? 1 : 0);
 }
 
 // DRAM configuration to MiB, as in the BIOS tables (5ND EA00:04E5, 4ND EA00:0402):
@@ -540,7 +555,7 @@ void pcd_nd_state::update_smram_window()
 {
 	address_space &space = m_maincpu->space(AS_PROGRAM);
 	const offs_t top = smram_top();
-	const offs_t window = (BIT(m_acc_regs[0x00], 7) && top) ? (top + 0x10000) : 0;
+	const offs_t window = (BIT(m_acc_regs[0x00], 7) && top) ? (top + m_smram_window_offset) : 0;
 	if (window == m_smram_window)
 		return;
 
@@ -929,7 +944,11 @@ void pcd_nd_state::main_map(address_map &map)
 {
 	map.unmap_value_high();
 	// RAM is installed in machine_start, video memory in the model maps
-	// RAM normally, SMRAM in SMM
+	// RAM normally, SMRAM in SMM on the 4ND (SMBASE stays at 30000)
+	map(0x00030000, 0x0003ffff).view(m_lowseg);
+	m_lowseg[0](0x00030000, 0x0003ffff).nopw();
+	m_lowseg[1](0x00030000, 0x0003ffff).nopw();
+	// RAM normally, SMRAM in SMM on the 5ND
 	map(0x000d0000, 0x000dffff).view(m_dseg);
 	m_dseg[0](0x000d0000, 0x000dffff).nopw();
 	m_dseg[1](0x000d0000, 0x000dffff).nopw();
@@ -1219,11 +1238,15 @@ void pcd_nd_state::machine_start()
 	std::fill_n(m_dram.get(), m_dram_size, 0);
 	u8 *const ram = m_dram.get();
 
-	space.install_ram(0x00000000, 0x0009ffff, ram);
-	space.install_ram(0x000c0000, 0x000cffff, ram + 0xc0000);
-
 	m_smram = std::make_unique<u8[]>(0x10000);
 	std::fill_n(m_smram.get(), 0x10000, 0);
+
+	space.install_ram(0x00000000, 0x0002ffff, ram);
+	space.install_ram(0x00040000, 0x0009ffff, ram + 0x40000);
+	space.install_ram(0x000c0000, 0x000cffff, ram + 0xc0000);
+
+	m_lowseg[0].install_ram(0x00030000, 0x0003ffff, ram + 0x30000);
+	m_lowseg[1].install_ram(0x00030000, 0x0003ffff, m_smram.get());
 	m_dseg[0].install_ram(0x000d0000, 0x000dffff, ram + 0xd0000);
 	m_dseg[1].install_ram(0x000d0000, 0x000dffff, m_smram.get());
 
@@ -1292,6 +1315,7 @@ void pcd_nd_state::machine_reset()
 	std::fill(std::begin(m_kbc_latch), std::end(m_kbc_latch), 0x00);
 	m_maincpu->set_input_line(INPUT_LINE_RESET, ASSERT_LINE);
 	m_dseg.select(0);
+	m_lowseg.select(0);
 	update_smram_window();
 
 	m_out_turbo = 1;
@@ -1429,6 +1453,8 @@ void pcd4nd_state::pcd4nd(machine_config &config)
 	m_config_mb = pcd4nd_config_mb;
 	m_config_count = std::size(pcd4nd_config_mb);
 	m_probe_window_shift = 24;
+	m_smram_smm_base = 0x00030000;
+	m_smram_window_offset = 0;
 	m_probe_banks = 2; // the second half of the 8 MiB card is not seen by the probe
 
 	m_kbc->led_cb().set(FUNC(pcd4nd_state::kbc_led_w));
