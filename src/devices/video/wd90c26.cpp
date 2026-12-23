@@ -168,6 +168,7 @@ void wd90c24a_vga_device::device_start()
 	save_item(NAME(m_pr39_color_lcd));
 	save_item(NAME(m_pr41_vexp));
 	save_item(NAME(m_pr44_refresh));
+	save_item(NAME(m_pr22_23_scratch));
 }
 
 void wd90c24a_vga_device::device_reset()
@@ -184,6 +185,18 @@ void wd90c24a_vga_device::device_reset()
 	m_pr39_color_lcd = 0;
 	m_pr41_vexp = 0;
 	m_pr44_refresh = 0;
+	m_pr22_23_scratch[0] = m_pr22_23_scratch[1] = 0;
+}
+
+void wd90c24a_vga_device::sequencer_map(address_map &map)
+{
+	wd90c26_vga_device::sequencer_map(map);
+	// PR22/PR23 scratch pad: the VGA BIOS keeps its flags here, PR23 bit 5
+	// selects auto centering instead of vertical expansion (Setup "Expanded Mode")
+	m_ext_seq_view[1](0x08, 0x09).lrw8(
+		NAME([this] (offs_t offset) { return m_pr22_23_scratch[offset]; }),
+		NAME([this] (offs_t offset, u8 data) { m_pr22_23_scratch[offset] = data; })
+	);
 }
 
 void wd90c24a_vga_device::crtc_map(address_map &map)

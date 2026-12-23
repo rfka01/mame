@@ -43,6 +43,7 @@ protected:
 	virtual void device_reset() override ATTR_COLD;
 
 	virtual void crtc_map(address_map &map) override ATTR_COLD;
+	virtual void sequencer_map(address_map &map) override ATTR_COLD;
 	virtual void recompute_params() override;
 
 private:
@@ -55,6 +56,7 @@ private:
 	u8 m_pr39_color_lcd = 0;
 	u8 m_pr41_vexp = 0;
 	u8 m_pr44_refresh = 0;
+	u8 m_pr22_23_scratch[2]{};
 };
 
 DECLARE_DEVICE_TYPE(WD90C26, wd90c26_vga_device)
