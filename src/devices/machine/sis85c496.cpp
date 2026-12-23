@@ -32,6 +32,7 @@ void sis85c496_host_device::config_map(address_map &map)
 		NAME([this] (offs_t offset, uint8_t data) {
 			logerror("SiS496: DRAM boundary [%02x] set %02x\n", offset, data);
 			m_dram_boundary[offset] = data;
+			remap_cb();
 		})
 	);
 	map(0x56, 0x56).lrw8(
@@ -235,6 +236,7 @@ void sis85c496_host_device::device_start()
 	save_item(NAME(m_port92));
 
 	save_item(NAME(m_shadctrl));
+	save_item(NAME(m_dram_boundary));
 	save_item(NAME(m_pci_keyb_ctrl));
 }
 
@@ -260,6 +262,7 @@ void sis85c496_host_device::device_reset()
 	m_isa_decoder = 0xff;
 	m_shadctrl = 0;
 	m_smramctrl = 0;
+	std::fill(std::begin(m_dram_boundary), std::end(m_dram_boundary), 0);
 	m_ide_vesa_ctrl = 0;
 	m_pci_keyb_ctrl = 0;
 
@@ -283,13 +286,24 @@ void sis85c496_host_device::map_bios(address_space *memory_space, uint32_t start
 
 void sis85c496_host_device::map_shadowram(address_space *memory_space, offs_t addrstart, offs_t addrend, void *baseptr)
 {
-	if (m_shadctrl & 0x100) // write protected?
+	// bit 9: shadow RAM read control (0 = reads go to the expansion bus/BIOS ROM, 1 = reads from DRAM)
+	// bit 8: shadow RAM write control (0 = writes go to DRAM, 1 = write protected)
+	// BIOSes copy themselves into shadow RAM with reads from ROM and writes to DRAM
+	const bool read_dram = BIT(m_shadctrl, 9);
+	const bool write_protect = BIT(m_shadctrl, 8);
+
+	if (read_dram)
 	{
-		memory_space->install_rom(addrstart, addrend, baseptr);
+		if (write_protect)
+			memory_space->install_rom(addrstart, addrend, baseptr);
+		else
+			memory_space->install_ram(addrstart, addrend, baseptr);
 	}
 	else
 	{
-		memory_space->install_ram(addrstart, addrend, baseptr);
+		map_bios(memory_space, addrstart, addrend);
+		if (!write_protect)
+			memory_space->install_writeonly(addrstart, addrend, baseptr);
 	}
 }
 
@@ -393,20 +407,32 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 		memory_space->install_ram(0x000c0000, 0x000c7fff, &ram[0x000c0000/4]);
 	}
 
-	// is SMRAM enabled at 6xxxx?
-	if ((m_smramctrl & 0x12) == 0x02)
-	{
-		throw emu_fatalerror("SiS496: SMRAM enabled at 6xxxx, not yet supported!\n");
-	}
 
 	// TODO: determined by ISA decoder
 	m_isabus->remap(AS_PROGRAM, 0, 1 << 24);
 	m_isabus->remap(AS_IO, 0, 0xffff);
 
-	if (m_isa_decoder & 0x01)
+	map_dram(memory_space);
+
+	// SMRAM at 6xxxx: logical 60000-6FFFF remapped to physical A0000 or B0000
+	// TODO: only the initialization mode (bit 2, remapping forced outside of SMM) is emulated,
+	// remapping while SMIACT# is asserted isn't
+	if ((m_smramctrl & 0x16) == 0x06)
 	{
-		logerror("SiS496: ISA base 640K enabled\n");
-		memory_space->install_ram(0x00000000, 0x0009ffff, &ram[0x00000000/4]);
+		if (m_smramctrl & 0x08)
+		{
+			memory_space->install_ram(0x00060000, 0x0006ffff, &ram[0x000b0000/4]);
+			logerror("SiS496: SMRAM at 6xxxx, phys Bxxxx\n");
+		}
+		else
+		{
+			memory_space->install_ram(0x00060000, 0x0006ffff, &ram[0x000a0000/4]);
+			logerror("SiS496: SMRAM at 6xxxx, phys Axxxx\n");
+		}
+	}
+	else if ((m_smramctrl & 0x12) == 0x02)
+	{
+		logerror("SiS496: SMRAM remapping at 6xxxx enabled for SMM (not emulated)\n");
 	}
 
 	if (BIT(m_ide_vesa_ctrl, 8))
@@ -429,8 +455,78 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 		}
 	}
 
-	// TODO: memory hole
-	memory_space->install_ram(0x00100000, ram_size - 1, &ram[0x00100000/4]);
+}
+
+void sis85c496_host_device::map_dram_range(address_space *memory_space, offs_t start, offs_t end, offs_t ramoffs)
+{
+	// keep the A0000-FFFFF hole (VGA, shadow RAM, BIOS) and honour the ISA decoder for 00000-9FFFF
+	if (start < 0x000a0000)
+	{
+		const offs_t e = std::min<offs_t>(end, 0x0009ffff);
+		if (m_isa_decoder & 0x01)
+			memory_space->install_ram(start, e, &ram[ramoffs / 4]);
+		if (end <= 0x0009ffff)
+			return;
+		ramoffs += 0x000a0000 - start;
+		start = 0x000a0000;
+	}
+	if (start < 0x00100000)
+	{
+		if (end < 0x00100000)
+			return;
+		ramoffs += 0x00100000 - start;
+		start = 0x00100000;
+	}
+	memory_space->install_ram(start, end, &ram[ramoffs / 4]);
+}
+
+void sis85c496_host_device::map_dram(address_space *memory_space)
+{
+	// registers 48h-4Fh hold the accumulated size of the eight DRAM rows in MB
+	bool sized = false;
+	for (int i = 0; i < 8; i++)
+		if (m_dram_boundary[i])
+			sized = true;
+
+	if (!sized)
+	{
+		// boundaries not programmed yet: map all memory flat
+		// (real hardware sees no DRAM at all until the BIOS sizes it)
+		map_dram_range(memory_space, 0x00000000, ram_size - 1, 0);
+		return;
+	}
+
+	// the installed memory is split into rows the way SIMMs would populate them
+	// (1/4/16/64 MB per row, e.g. 32 MB = one double sided SIMM = rows 0 and 1 with 16 MB each)
+	// a row decodes its whole boundary range, so a row programmed larger than its
+	// size mirrors it, which is what BIOS DRAM sizing routines look for
+	offs_t row_size[8], row_base[8];
+	offs_t left = ram_size, base = 0;
+	for (int i = 0; i < 8; i++)
+	{
+		offs_t s = 0;
+		for (offs_t cand : { 64U << 20, 16U << 20, 4U << 20, 1U << 20 })
+			if (cand <= left) { s = cand; break; }
+		row_size[i] = s;
+		row_base[i] = base;
+		base += s;
+		left -= s;
+	}
+
+	offs_t start = 0;
+	for (int i = 0; i < 8; i++)
+	{
+		const offs_t end = offs_t(m_dram_boundary[i]) << 20;
+		if (end > start)
+		{
+			if (row_size[i])
+			{
+				for (offs_t a = start; a < end; a += row_size[i])
+					map_dram_range(memory_space, a, std::min<offs_t>(a + row_size[i], end) - 1, row_base[i]);
+			}
+			start = end;
+		}
+	}
 }
 
 // Southbridge

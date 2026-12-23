@@ -72,6 +72,8 @@ protected:
 	virtual void device_config_complete() override;
 
 	void map_bios(address_space *memory_space, uint32_t start, uint32_t end);
+	void map_dram(address_space *memory_space);
+	void map_dram_range(address_space *memory_space, offs_t start, offs_t end, offs_t ramoffs);
 	void map_shadowram(address_space *memory_space, offs_t addrstart, offs_t addrend, void *baseptr);
 
 	virtual void reset_all_mappings() override;
