@@ -741,7 +741,8 @@ void pcd_nd_state::update_a20()
     latch at $0002: hot key and system reset), P0.5 (RAM $8B) and P3.6
     (RAM $AF); P0.6 is a separate output. With P2.7 low a buffer drives P1,
     bits 5-4 are the panel type (inverted, 11 monochrome, 01 colour TFT),
-    the BIOS reads the buffer with command C7.
+    bit 2 low is the diskette drive module (as bit 2 of the 5ND board
+    status), the BIOS reads the buffer with command C7.
 ***************************************************************************/
 
 void pcd_nd_state::kbc_program(address_map &map)
@@ -844,9 +845,14 @@ void pcd4nd_state::kbc_led_w(u8 data)
 
 u8 pcd4nd_state::kbc_p1_r()
 {
-	// with P2.7 low a buffer drives P1, bits 5-4 are the panel type
+	// with P2.7 low a buffer drives P1, bits 5-4 are the panel type, bit 2
+	// low = diskette drive module in the bay (POST clears the drive type in
+	// CMOS $10 without it)
 	if (!BIT(m_kbc_p2, 7))
-		return 0xce | (m_panel->read() & 0x30);
+	{
+		const bool fdd = m_floppy[0].found() && m_floppy[0]->get_device();
+		return 0xca | (fdd ? 0x00 : 0x04) | (m_panel->read() & 0x30);
+	}
 	return m_kbc_p1;
 }
 
