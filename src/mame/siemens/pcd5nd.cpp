@@ -208,7 +208,7 @@ pcd5nd_mem32_device::pcd5nd_mem32_device(const machine_config &mconfig, const ch
 { }
 
 // the 4ND cards: one 4 MiB bank, two 4 MiB banks, one 16 MiB bank
-// (the BIOS knows 4, 4+4, 4+4+4 and 4+16 MiB)
+// (8, 12 or 20 MiB with the on board memory, see the DRAM decoding)
 pcd4nd_mem4_device::pcd4nd_mem4_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
 	: pcd5nd_memory_module_device(mconfig, PCD4ND_MEM4, tag, owner, clock, 4, 0)
 { }
@@ -293,6 +293,11 @@ protected:
 	// DRAM configuration (registers 12 and 00) to MiB, from the BIOS table
 	const u8 (*m_config_mb)[2] = nullptr;
 	size_t m_config_count = 0;
+	// probe configuration: bank window size and banks visible in it
+	u8 m_probe_window_shift = 25;
+	int m_probe_banks = 4;
+	// 4ND: ACC register 1C bit 4 reports the second half of the 8 MiB card
+	bool m_acc_1c_card8 = false;
 	required_device<i80c51sl_device> m_kbc;
 	required_device<pc_kbdc_device> m_kbd;
 	required_device<pc_kbdc_device> m_aux;
@@ -438,6 +443,8 @@ u8 pcd_nd_state::acc_r(offs_t offset)
 	if (offset == 0)
 		return m_acc_index;
 
+	if (m_acc_index == 0x1c && m_acc_1c_card8)
+		return m_acc_regs[0x1c] | 0x10;
 	return m_acc_regs[m_acc_index];
 }
 
@@ -516,7 +523,9 @@ static const u8 pcd4nd_config_mb[][2] = {
 	{ 0x00, 0x01 }, { 0x04, 0x02 }, { 0x07, 0x03 }, { 0x09, 0x04 }, { 0x10, 0x04 }, { 0x11, 0x05 },
 	{ 0x12, 0x06 }, { 0x13, 0x07 }, { 0x14, 0x08 }, { 0x15, 0x09 }, { 0x16, 0x0a }, { 0x17, 0x0c },
 	{ 0x18, 0x0d }, { 0x19, 0x10 }, { 0x20, 0x14 }, { 0x21, 0x14 }, { 0x22, 0x1c }, { 0x23, 0x20 },
-	{ 0x24, 0x24 }, { 0x25, 0x28 }, { 0x26, 0x30 }, { 0x27, 0x34 }, { 0x28, 0x40 } };
+	{ 0x24, 0x24 }, { 0x25, 0x28 }, { 0x26, 0x30 }, { 0x27, 0x34 }, { 0x28, 0x40 },
+	{ 0x3d, 0x0c }, // probe for the 8 MiB card, not in the BIOS table
+	{ 0x3e, 0x0c } };
 
 offs_t pcd_nd_state::smram_top() const
 {
@@ -562,6 +571,13 @@ void pcd_nd_state::update_smram_window()
     unknown combination falls back to the 8 MiB configuration.
     Outside the probe configuration the DRAM is mapped linearly up to the
     size of the selected configuration.
+
+    PCD-4ND (F000:68B0): the probe configuration puts banks 0-3 at 0, 16, 32
+    and 48 MiB, the tests are at +1, +2 and +4 MiB. Combinations (F000:5F46)
+    4 / 4+4 / 4+16 MiB give 10h, 14h, 21h. The 8 MiB card looks like one
+    4 MiB bank in the probe and sets register 1C bit 4: then POST selects
+    configuration 3Dh, checks for memory at 8 MiB not repeating at 12 MiB and
+    programs 3Eh (12 MiB, register 13 = 0Dh).
 ***************************************************************************/
 
 void pcd_nd_state::update_dram()
@@ -577,13 +593,14 @@ void pcd_nd_state::update_dram()
 	if (config == 0x29)
 	{
 		// probe configuration
-		for (int bank = 0; bank < 4; bank++)
+		const offs_t window_size = offs_t(1) << m_probe_window_shift;
+		for (int bank = 0; bank < m_probe_banks; bank++)
 		{
 			const offs_t size = m_bank_size[bank];
 			if (!size)
 				continue;
-			const offs_t window = offs_t(bank) << 25;
-			for (offs_t start = window; start < window + 0x2000000; start += size)
+			const offs_t window = offs_t(bank) << m_probe_window_shift;
+			for (offs_t start = window; start < window + window_size; start += size)
 			{
 				const offs_t first = std::max<offs_t>(start, 0x00100000);
 				if (first < start + size)
@@ -1185,6 +1202,7 @@ void pcd_nd_state::machine_start()
 	m_bank_size[1] = offs_t(m_memslot->bank_mb(0)) << 20;
 	m_bank_size[2] = offs_t(m_memslot->bank_mb(1)) << 20;
 	m_bank_size[3] = 0;
+	m_acc_1c_card8 = (m_probe_banks < 3) && m_bank_size[2];
 	m_dram_size = 0;
 	for (int bank = 0; bank < 4; bank++)
 	{
@@ -1404,6 +1422,8 @@ void pcd4nd_state::pcd4nd(machine_config &config)
 	m_onboard_mb = 4;
 	m_config_mb = pcd4nd_config_mb;
 	m_config_count = std::size(pcd4nd_config_mb);
+	m_probe_window_shift = 24;
+	m_probe_banks = 2; // the second half of the 8 MiB card is not seen by the probe
 
 	m_kbc->led_cb().set(FUNC(pcd4nd_state::kbc_led_w));
 	m_kbc->port_in_cb<1>().set(FUNC(pcd4nd_state::kbc_p1_r));
