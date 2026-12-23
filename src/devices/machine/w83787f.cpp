@@ -29,6 +29,13 @@ TODO:
 #define LOGWARN(...)      LOGMASKED(LOG_WARN, __VA_ARGS__)
 #define LOGMAP(...)       LOGMASKED(LOG_MAP, __VA_ARGS__)
 
+// Power-on defaults are latched from strapping pins; these are the values with the
+// internal pull-ups/pull-downs only (W83787IF datasheet, table 7-6):
+// CR0: IDE enabled at 1F0h, FDC enabled at 3F0h, SPP, no power down
+// CR1: UART A at COM1 (3F8h), UART B at COM2 (2F8h), parallel port at LPT1 (378h)
+static constexpr u8 CR0_DEFAULT = 0x50;
+static constexpr u8 CR1_DEFAULT = 0x2c;
+
 // "Winbond I/O with Serial-Infrared Support"
 DEFINE_DEVICE_TYPE(W83787F, w83787f_device, "w83787f", "Winbond W83787F Super I/O")
 
@@ -59,6 +66,8 @@ void w83787f_device::device_start()
 //	m_isa->set_dma_channel(1, this, true);
 	m_isa->set_dma_channel(2, this, true);
 //	m_isa->set_dma_channel(3, this, true);
+	m_cr0 = CR0_DEFAULT;
+	m_cr1 = CR1_DEFAULT;
 	remap(AS_IO, 0, 0x400);
 
 	save_item(NAME(m_cr0));
@@ -68,8 +77,9 @@ void w83787f_device::device_start()
 void w83787f_device::device_reset()
 {
 	m_locked_state = true;
-	m_cr0 = 0;
-	m_cr1 = 0;
+	m_cr0 = CR0_DEFAULT;
+	m_cr1 = CR1_DEFAULT;
+	remap(AS_IO, 0, 0x400);
 }
 
 device_memory_interface::space_config_vector w83787f_device::memory_space_config() const
