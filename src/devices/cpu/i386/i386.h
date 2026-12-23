@@ -1606,9 +1606,16 @@ public:
 	// construction/destruction
 	i486_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
+	// SL enhanced parts (486SL, later 486SX/DX/DX2, all DX4) have SMM and SMI#
+	void set_sl_enhanced(bool sl) { m_sl_enhanced = sl; }
+
 protected:
 	i486_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
 
+	bool m_sl_enhanced = false;
+
+	virtual bool execute_input_edge_triggered(int inputnum) const noexcept override { return inputnum == INPUT_LINE_NMI || inputnum == INPUT_LINE_SMI; }
+	virtual void execute_set_input(int inputnum, int state) override;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 };

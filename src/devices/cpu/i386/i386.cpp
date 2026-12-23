@@ -107,6 +107,7 @@ i486sx_device::i486sx_device(const machine_config &mconfig, const char *tag, dev
 i486dx4_device::i486dx4_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: i486_device(mconfig, I486DX4, tag, owner, clock)
 {
+	m_sl_enhanced = true; // all DX4 are SL enhanced
 }
 
 pentium_device::pentium_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
@@ -2868,6 +2869,25 @@ void i386_device::execute_set_input(int irqline, int state)
 	}
 }
 
+void i486_device::execute_set_input(int irqline, int state)
+{
+	if ( irqline == INPUT_LINE_SMI )
+	{
+		// only the SL enhanced parts have SMI#, it also ends a HLT
+		if ( !m_sl_enhanced )
+			return;
+		if ( state != CLEAR_LINE && m_halted )
+			m_halted = 0;
+		if ( !m_smi && state && m_smm )
+			m_smi_latched = true;
+		m_smi = state;
+	}
+	else
+	{
+		i386_device::execute_set_input(irqline, state);
+	}
+}
+
 void pentium_device::execute_set_input(int irqline, int state)
 {
 	if ( irqline == INPUT_LINE_SMI )
@@ -3065,6 +3085,12 @@ void i486_device::device_start()
 	m_pq_line = 16;
 
 	build_opcode_table(OP_I386 | (m_x87_present ? OP_FPU : 0) | OP_I486);
+	if (m_sl_enhanced)
+	{
+		// RSM (0F AA)
+		m_opcode_table2_16[0xaa] = m_opcode_table366_16[0xaa] = &i486_device::pentium_rsm;
+		m_opcode_table2_32[0xaa] = m_opcode_table366_32[0xaa] = &i486_device::pentium_rsm;
+	}
 	build_x87_opcode_table();
 	m_cycle_table_rm = cycle_table_rm[CPU_CYCLES_I486].get();
 	m_cycle_table_pm = cycle_table_pm[CPU_CYCLES_I486].get();
@@ -3098,7 +3124,8 @@ void i486_device::device_reset()
 	m_smi_latched = false;
 	m_nmi_masked = false;
 	m_nmi_latched = false;
-	m_smbase = 0x30000; // SL enhanced parts only, the SMI# pin is unused otherwise
+	if (m_sl_enhanced)
+		m_smbase = 0x30000;
 
 	x87_reset();
 
