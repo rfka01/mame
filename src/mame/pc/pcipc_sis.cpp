@@ -283,6 +283,14 @@ ROM_START( aa486s )
 	ROMX_LOAD( "si4a0304.awd", 0x00000, 0x20000, CRC(a00ad907) SHA1(598d97ea29f930a9359429dc540d27bfdd0fcd20), ROM_BIOS(1))
 ROM_END
 
+// Arstoria AS496 - Chipset: SiS 85C496, 85C497, Winbond W83787F (or W83777F) - CPU: Socket 3 - RAM: SIMM72x4, Cache: 128/256/512KB
+// BIOS: 32pin - Keyboard-BIOS: BESTKEY - on board: IDEx2, Floppy, 2xser, par (EPP/ECP) - ISA16: 4, PCI: 3
+// BIOS-String: 09/12/96-SiS-496-497/A/B-2A4IBR2CC-00 / ARSTORIA AS496 V2 09/12/96
+ROM_START( as496 )
+	ROM_REGION32_LE(0x20000, "pci:05.0", 0)
+	ROM_LOAD( "as496.bin", 0x00000, 0x20000, CRC(745f8cc8) SHA1(46b9be25a7027a879482a412c9fe5687bbb28f08))
+ROM_END
+
 // ASUS PVI-486SP3 (Socket 3, 2xSIMM72, Cache: 128/256/512KB, 2 IDE, 3 PCI, 4 ISA, 1 VLB)
 // SiS 85C496 + 85C497; UMC UM8669F; AMIKEY-2; BIOS: 29EE010 (32pin)
 ROM_START( a486sp3 )
@@ -500,6 +508,8 @@ COMP( 1995, abpm4,     0, 0, sis496, 0, sis496_state, empty_init, "ABit", "AB-PM
 COMP( 1995, abpv4,     0, 0, sis496, 0, sis496_state, empty_init, "ABit", "AB-PV4 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
 
 COMP( 199?, aoap43,    0, 0, sis496, 0, sis496_state, empty_init, "AOpen", "AP43 (SiS 85C496/85C497 chipset)",  MACHINE_NOT_WORKING ) // crashes while enabling cache?
+
+COMP( 1996, as496,     0, 0, sis496, 0, sis496_state, empty_init, "Arstoria", "AS496 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )
 
 COMP( 1994, a486sp3,   0, 0, sis496, 0, sis496_state, empty_init, "Asus", "PVI-486SP3 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
 COMP( 1995, aa486s,    0, 0, sis496, 0, sis496_state, empty_init, "Asus", "PCI/I-A486S (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // -bios 0 crashes on boot, -bios 1 hardlocks MAME
