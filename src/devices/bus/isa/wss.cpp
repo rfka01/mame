@@ -82,6 +82,10 @@ void isa16_wss_device::device_start()
 {
 	set_isa_device();
 
+	// the ISA bus can remap the card before device_reset() has read the jumper,
+	// remap() skips the codec ports until then
+	m_port_base = 0;
+
 	save_item(NAME(m_config));
 	save_item(NAME(m_port_base));
 	save_item(NAME(m_irq_line));
@@ -109,6 +113,10 @@ void isa16_wss_device::remap(int space_id, offs_t start, offs_t end)
 		m_isa->install_device(0x0220, 0x022f, *this, &isa16_wss_device::host_io);
 
 		m_isa->install_device(0x0388, 0x038b, read8sm_delegate(*m_opl3, FUNC(ymf262_device::read)), write8sm_delegate(*m_opl3, FUNC(ymf262_device::write)));
+
+		// base address not known before device_reset()
+		if (!m_port_base)
+			return;
 
 		// 0x530 ~ 0x533
 		m_isa->install_device(m_port_base + 0, m_port_base + 3, read8sm_delegate(*this, FUNC(isa16_wss_device::config_r)), write8sm_delegate(*this, FUNC(isa16_wss_device::config_w)));
