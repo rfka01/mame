@@ -186,8 +186,11 @@ void w83787f_device::write(offs_t offset, u8 data)
 	switch (offset)
 	{
 		// EFER
-		// TODO: 0x89 with GMRD# pin
-		case 0: m_locked_state = (data != 0x88); break;
+		// The enable value is strapped by pin 41 (GMRD#/HEFERE) at power-on: 89h with the
+		// internal pull-up (default), 88h when pulled low. Boards differ (LS-486E BIOSes use
+		// 88h, AS496 uses 89h) and the strap isn't known per board, so accept both.
+		// TODO: make the strap configurable and keep CR0C bit 5 (HEFERE) in sync
+		case 0: m_locked_state = (data != 0x88) && (data != 0x89); break;
 		// EFIR
 		case 1: m_index = data; break;
 		// EFDR
@@ -232,13 +235,9 @@ void w83787f_device::config_map(address_map &map)
 	map(0x09, 0x09).lrw8(
 		NAME([this] (offs_t offset) {
 			// TODO: doc claims 0x9 for 'IF, unknown value for regular 'F
-			// conveniently break in debugger, should be trivial to pinpoint from SW
-			// (sis85c496 BIOS don't)
+			// (read by the AS496 BIOS)
 			if (!machine().side_effects_disabled())
-			{
 				LOG("CR9: Read Chip ID\n");
-				machine().debug_break();
-			}
 			return 9;
 		}),
 		NAME([this] (offs_t offset, u8 data){
