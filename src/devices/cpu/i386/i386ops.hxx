@@ -1281,6 +1281,7 @@ void i386_device::i386_repeat(int invert_flag)
 		if (count && m_TF && (!flag || (invert_flag ? !*flag : *flag)))
 		{
 			// single-step trap after each iteration, return to the string instruction
+			// (the trap itself flushes the prefetch queue)
 			m_eip = m_prev_eip;
 			CHANGE_PC(m_eip);
 			return;
@@ -1297,8 +1298,9 @@ outofcycles:
 	 * time to execute cycles */
 	if(flag && (invert_flag ? *flag : !*flag))
 		return;
+	// resume the same string instruction, which stays in the prefetch queue
 	m_eip = m_prev_eip;
-	CHANGE_PC(m_eip);
+	m_pc = i386_translate(CS, m_eip, -1);
 	CYCLES_NUM(-cycle_base);
 }
 

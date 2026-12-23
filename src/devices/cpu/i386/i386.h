@@ -443,6 +443,18 @@ protected:
 	inline uint8_t FETCH();
 	inline uint16_t FETCH16();
 	inline uint32_t FETCH32();
+
+	// instruction prefetch queue (386/486 only, Pentium and later snoop and don't need it)
+	// modelled as an "always full" window of linear addresses; see pq_read()
+	void pq_flush() { m_pq_len = 0; }
+	bool pq_load_line(uint32_t linear);
+	bool pq_read(uint32_t pc, uint8_t &value);
+	uint8_t  m_pq[64];      // ring buffer, indexed by linear address & 63
+	uint32_t m_pq_base;     // linear address of first valid byte (line aligned)
+	uint32_t m_pq_len;      // number of valid bytes from m_pq_base
+	uint32_t m_pq_size;     // queue depth in bytes (0 = disabled)
+	uint32_t m_pq_line;     // fetch granularity in bytes
+	uint32_t m_pq_cur;      // line of the last successful read (fast path, valid while m_pq_len != 0)
 	inline uint8_t READ8(uint32_t ea) { return READ8PL(ea, m_CPL); }
 	inline uint16_t READ16(uint32_t ea) { return READ16PL(ea, m_CPL); }
 	inline uint32_t READ32(uint32_t ea) { return READ32PL(ea, m_CPL); }

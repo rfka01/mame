@@ -350,6 +350,7 @@ bool i386_device::translate_address(int pl, int type, offs_t *address, uint32_t 
 void i386_device::CHANGE_PC(uint32_t pc)
 {
 	m_pc = i386_translate(CS, pc, -1 );
+	pq_flush();
 }
 
 void i386_device::NEAR_BRANCH(int32_t offs)
@@ -357,6 +358,77 @@ void i386_device::NEAR_BRANCH(int32_t offs)
 	/* TODO: limit */
 	m_eip += offs;
 	m_pc += offs;
+	pq_flush();
+}
+
+/*
+    Prefetch queue
+
+    The 386 and 486 don't snoop their prefetch queue, so code that is already
+    queued keeps executing after the underlying memory changes until the next
+    control transfer. Some BIOSes rely on this, e.g. the Award BIOS of the
+    SOYO SY-4SAW2 disables the F-segment shadow RAM and executes a
+    "rep movsb" that follows the OUT instruction from the queue.
+
+    The queue is modelled as always full: it holds the line containing the
+    current instruction plus enough following lines to reach m_pq_size bytes
+    of lookahead, and keeps one line behind so that REP restarts (which
+    rewind m_pc to the prefix) are served from the queue as well. Lookahead
+    that can't be translated is simply not fetched; a page fault is only
+    raised when execution actually reaches the address.
+*/
+
+bool i386_device::pq_load_line(uint32_t linear)
+{
+	offs_t address = linear;
+	uint32_t error;
+	if (!translate_address(m_CPL, TR_FETCH, &address, &error))
+		return false;
+	address &= m_a20_mask;
+	for (uint32_t i = 0; i < m_pq_line; i += 4)
+	{
+		const uint32_t d = mem_pr32(address + i);
+		const uint32_t o = linear + i;
+		m_pq[(o + 0) & 63] = d;
+		m_pq[(o + 1) & 63] = d >> 8;
+		m_pq[(o + 2) & 63] = d >> 16;
+		m_pq[(o + 3) & 63] = d >> 24;
+	}
+	return true;
+}
+
+bool i386_device::pq_read(uint32_t pc, uint8_t &value)
+{
+	const uint32_t pcline = pc & ~(m_pq_line - 1);
+
+	// outside the queued window (and not directly following it): restart at the current line
+	if (!m_pq_len || (pc - m_pq_base) > m_pq_len || pcline < m_pq_base)
+	{
+		m_pq_base = pcline;
+		m_pq_len = 0;
+	}
+
+	// drop lines more than one line behind the current one
+	while ((pcline - m_pq_base) > m_pq_line)
+	{
+		m_pq_base += m_pq_line;
+		m_pq_len -= m_pq_line;
+	}
+
+	// top up to full depth ahead of the current line
+	while ((m_pq_base + m_pq_len) < (pcline + m_pq_size))
+	{
+		if (!pq_load_line(m_pq_base + m_pq_len))
+			break;
+		m_pq_len += m_pq_line;
+	}
+
+	if ((pc - m_pq_base) >= m_pq_len)
+		return false;
+
+	m_pq_cur = pcline;
+	value = m_pq[pc & 63];
+	return true;
 }
 
 uint8_t i386_device::FETCH()
@@ -364,6 +436,29 @@ uint8_t i386_device::FETCH()
 	uint8_t value;
 	offs_t address = m_pc;
 	uint32_t error;
+
+	// fast path: still in the same, already loaded and topped-up line
+	if (m_pq_len && ((m_pc & ~(m_pq_line - 1)) == m_pq_cur))
+	{
+		value = m_pq[m_pc & 63];
+#ifdef DEBUG_MISSING_OPCODE
+		m_opcode_bytes[m_opcode_bytes_length] = value;
+		m_opcode_bytes_length = (m_opcode_bytes_length + 1) & 15;
+#endif
+		m_eip++;
+		m_pc++;
+		return value;
+	}
+	if (m_pq_size && pq_read(m_pc, value))
+	{
+#ifdef DEBUG_MISSING_OPCODE
+		m_opcode_bytes[m_opcode_bytes_length] = value;
+		m_opcode_bytes_length = (m_opcode_bytes_length + 1) & 15;
+#endif
+		m_eip++;
+		m_pc++;
+		return value;
+	}
 
 	if(!translate_address(m_CPL,TR_FETCH,&address,&error))
 		PF_THROW(error);
@@ -383,7 +478,7 @@ uint16_t i386_device::FETCH16()
 	offs_t address = m_pc;
 	uint32_t error;
 
-	if( !WORD_ALIGNED(address) ) {       /* Unaligned read */
+	if( m_pq_size || !WORD_ALIGNED(address) ) {       /* Unaligned read */
 		value = (FETCH() << 0);
 		value |= (FETCH() << 8);
 	} else {
@@ -402,7 +497,7 @@ uint32_t i386_device::FETCH32()
 	offs_t address = m_pc;
 	uint32_t error;
 
-	if( !DWORD_ALIGNED(m_pc) ) {      /* Unaligned read */
+	if( m_pq_size || !DWORD_ALIGNED(m_pc) ) {      /* Unaligned read (or prefetch queue) */
 		value = (FETCH() << 0);
 		value |= (FETCH() << 8);
 		value |= (FETCH() << 16);
@@ -2048,6 +2143,14 @@ void i386_device::i386_common_init()
 
 	machine().save().register_postload(save_prepost_delegate(FUNC(i386_device::i386_postload), this));
 
+	// prefetch queue disabled by default, enabled by the 386/486 device_start
+	std::fill(std::begin(m_pq), std::end(m_pq), 0);
+	m_pq_base = 0;
+	m_pq_len = 0;
+	m_pq_size = 0;
+	m_pq_line = 4;
+	m_pq_cur = 0;
+
 	m_ferr_handler(0);
 
 	set_icountptr(m_cycles);
@@ -2057,6 +2160,10 @@ void i386_device::i386_common_init()
 void i386_device::device_start()
 {
 	i386_common_init();
+
+	// 386: 16 byte queue, fetched a dword at a time
+	m_pq_size = 16;
+	m_pq_line = 4;
 
 	build_opcode_table(OP_I386 | (m_x87_present ? OP_FPU : 0));
 	m_cycle_table_rm = cycle_table_rm[CPU_CYCLES_I386].get();
@@ -2789,13 +2896,22 @@ void i386_device::i386_set_a20_line(int state)
 	}
 	// TODO: how does A20M and the tlb interact
 	vtlb_flush_dynamic();
+	pq_flush();
 }
 
 void i386_device::execute_run()
 {
 	int cycles = m_cycles;
 	m_base_cycles = cycles;
-	CHANGE_PC(m_eip);
+
+	// recompute the linear PC, but keep the prefetch queue across timeslices
+	// unless EIP/CS were changed from outside (debugger, state import)
+	{
+		const uint32_t old_pc = m_pc;
+		m_pc = i386_translate(CS, m_eip, -1);
+		if (m_pc != old_pc)
+			pq_flush();
+	}
 
 	if (m_halted)
 	{
@@ -2943,6 +3059,10 @@ void i386_device::opcode_wrmsr(uint64_t data, bool &valid_msr)
 void i486_device::device_start()
 {
 	i386_common_init();
+
+	// 486: 32 byte queue (two 16 byte prefetch buffers), fetched a cache line at a time
+	m_pq_size = 32;
+	m_pq_line = 16;
 
 	build_opcode_table(OP_I386 | (m_x87_present ? OP_FPU : 0) | OP_I486);
 	build_x87_opcode_table();
