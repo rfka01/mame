@@ -303,6 +303,9 @@ protected:
 	// 4ND: SMBASE stays at 30000) and the offset of the window above DRAM
 	offs_t m_smram_smm_base = 0x000d0000;
 	offs_t m_smram_window_offset = 0x10000;
+	// 5ND: hot key SMIs only after the first SMI moved SMBASE to D0000;
+	// the 4ND handler lives at the default SMBASE, the BIOS never moves it
+	bool m_smi_needs_reloc = true;
 	required_device<i80c51sl_device> m_kbc;
 	required_device<pc_kbdc_device> m_kbd;
 	required_device<pc_kbdc_device> m_aux;
@@ -668,7 +671,7 @@ void pcd_nd_state::hotkey_smi()
 	LOGKBC("hot key SMI\n");
 	m_acc_regs[0x7d] |= 0x10;
 	// only once the BIOS has set up its SMI handler (first SMI completed)
-	if (m_smm_ready)
+	if (m_smm_ready || !m_smi_needs_reloc)
 		m_maincpu->set_input_line(INPUT_LINE_SMI, ASSERT_LINE);
 }
 
@@ -1455,6 +1458,7 @@ void pcd4nd_state::pcd4nd(machine_config &config)
 	m_probe_window_shift = 24;
 	m_smram_smm_base = 0x00030000;
 	m_smram_window_offset = 0;
+	m_smi_needs_reloc = false;
 	m_probe_banks = 2; // the second half of the 8 MiB card is not seen by the probe
 
 	m_kbc->led_cb().set(FUNC(pcd4nd_state::kbc_led_w));
