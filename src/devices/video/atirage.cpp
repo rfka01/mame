@@ -1017,6 +1017,21 @@ u32 atirage_device::src_pixel(int x, int y)
 	return read_pixel(&m_mach64->get_framebuffer_addr()[addr], code, m_big_endian_fb);
 }
 
+// Read one bit of a 1 bpp blit source; the pitch is still in 8-pixel units
+bool atirage_device::src_mono_bit(int x, int y)
+{
+	const u32 pitch = BIT(m_regs0[SRC_OFF_PITCH], 22, 10);     // bytes per line
+	const u32 addr = (BIT(m_regs0[SRC_OFF_PITCH], 0, 20) * 8) + (u32(y) * pitch) + (u32(x) >> 3);
+	if (addr >= m_mach64->get_framebuffer_size())
+	{
+		return false;
+	}
+
+	const u8 bits = m_mach64->get_framebuffer_addr()[addr];
+	const int col = x & 7;
+	return BIT(bits, BIT(m_regs0[DP_PIX_WIDTH], 24) ? col : (7 - col));
+}
+
 // Host data is a single register aliased over sixteen consecutive addresses for burst
 // write operations.
 void atirage_device::host_data_w(u32 data)
@@ -1205,14 +1220,23 @@ void atirage_device::draw_rectangle()
 	const u32 bkgd_src = BIT(m_regs0[DP_SRC], 0, 3);
 
 	// A monochrome source picks the foreground or background half of the data path per pixel.
-	if ((mono_src != MONO_ALWAYS_1) && (mono_src != MONO_HOST) && (mono_src != MONO_PATTERN))
+	if ((mono_src != MONO_ALWAYS_1) && (mono_src != MONO_HOST) && (mono_src != MONO_PATTERN) && (mono_src != MONO_BLIT))
 	{
 		LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled DP_MONO_SRC %d\n", mono_src);
 		return;
 	}
 
+	// A monochrome blit source is a 1 bpp bitmap in VRAM (Windows draws menu arrows,
+	// check marks and greyed text from such bitmaps).
+	const bool mono_blit = (mono_src == MONO_BLIT);
+	if (mono_blit && (BIT(m_regs0[DP_PIX_WIDTH], 8, 4) != 0))
+	{
+		LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled mono blit from DP_SRC_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
+		return;
+	}
+
 	// Color expansion only makes sense when both halves come from a color register.
-	if (((mono_src == MONO_HOST) || (mono_src == MONO_PATTERN))
+	if (((mono_src == MONO_HOST) || (mono_src == MONO_PATTERN) || mono_blit)
 			&& (((frgd_src != SRC_FRGD_CLR) && (frgd_src != SRC_BKGD_CLR))
 				|| ((bkgd_src != SRC_FRGD_CLR) && (bkgd_src != SRC_BKGD_CLR))))
 	{
@@ -1320,6 +1344,8 @@ void atirage_device::draw_rectangle()
 	const u32 bkgd_clr = (bkgd_src == SRC_FRGD_CLR)
 			? (m_regs0[DP_FRGD_CLR] & clr_mask) : (m_regs0[DP_BKGD_CLR] & clr_mask);
 	const bool mono_pat = (mono_src == MONO_PATTERN);
+	const bool src_traj = (frgd_src == SRC_BLIT) || mono_blit;
+	bool mono_set = true;
 
 	for (int iy = 0; iy < height; iy++)
 	{
@@ -1328,11 +1354,14 @@ void atirage_device::draw_rectangle()
 
 		for (int ix = 0; ix < width; ix++)
 		{
-			if (frgd_src == SRC_BLIT)
+			if (src_traj)
 			{
 				if (line_visible)
 				{
-					src = linear_en ? src_pixel(int(linear), 0) : src_pixel(sx, sy);
+					if (mono_blit)
+						mono_set = linear_en ? src_mono_bit(int(linear), 0) : src_mono_bit(sx, sy);
+					else
+						src = linear_en ? src_pixel(int(linear), 0) : src_pixel(sx, sy);
 				}
 
 				// the source is still consumed even if the destination is clipped
@@ -1352,9 +1381,9 @@ void atirage_device::draw_rectangle()
 			{
 				const int x = start_x + (ix * x_step);
 
-				if (mono_pat)
+				if (mono_pat || mono_blit)
 				{
-					const bool set = pattern_bit(x, y);
+					const bool set = mono_pat ? pattern_bit(x, y) : mono_set;
 					dst_pixel(x, y, set ? frgd_clr : bkgd_clr, set ? frgd_mix : bkgd_mix);
 				}
 				else
@@ -1365,7 +1394,7 @@ void atirage_device::draw_rectangle()
 		}
 
 		// The destination advancing in Y restarts the X traversal and steps the source Y.
-		if ((frgd_src == SRC_BLIT) && !linear_en)
+		if (src_traj && !linear_en)
 		{
 			sx = src_x0;
 			x_span = width1;

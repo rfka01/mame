@@ -84,6 +84,7 @@ private:
 	void set_gui_engine(u32 data);
 	bool dst_pixel(int x, int y, u32 src, u32 mix);
 	u32 src_pixel(int x, int y);
+	bool src_mono_bit(int x, int y);
 	bool pattern_bit(int x, int y) const;
 	void host_data_w(u32 data);
 
