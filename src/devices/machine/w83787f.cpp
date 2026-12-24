@@ -62,10 +62,10 @@ w83787f_device::w83787f_device(const machine_config &mconfig, const char *tag, d
 void w83787f_device::device_start()
 {
 	set_isa_device();
-//	m_isa->set_dma_channel(0, this, true);
-//	m_isa->set_dma_channel(1, this, true);
+//  m_isa->set_dma_channel(0, this, true);
+//  m_isa->set_dma_channel(1, this, true);
 	m_isa->set_dma_channel(2, this, true);
-//	m_isa->set_dma_channel(3, this, true);
+//  m_isa->set_dma_channel(3, this, true);
 	m_cr0 = CR0_DEFAULT;
 	m_cr1 = CR1_DEFAULT;
 	remap(AS_IO, 0, 0x400);

@@ -2567,6 +2567,8 @@ if BUSES["EPSON_SIO"] then
 	files {
 		MAME_DIR .. "src/devices/bus/epson_sio/epson_sio.cpp",
 		MAME_DIR .. "src/devices/bus/epson_sio/epson_sio.h",
+		MAME_DIR .. "src/devices/bus/epson_sio/hx20dc.cpp",
+		MAME_DIR .. "src/devices/bus/epson_sio/hx20dc.h",
 		MAME_DIR .. "src/devices/bus/epson_sio/pf10.cpp",
 		MAME_DIR .. "src/devices/bus/epson_sio/pf10.h",
 		MAME_DIR .. "src/devices/bus/epson_sio/tf20.cpp",
@@ -3064,6 +3066,50 @@ if BUSES["HP_SIMM"] then
 		MAME_DIR .. "src/devices/bus/hp_simm/font.h",
 		MAME_DIR .. "src/devices/bus/hp_simm/ram.cpp",
 		MAME_DIR .. "src/devices/bus/hp_simm/ram.h",
+	}
+end
+
+---------------------------------------------------
+--
+--@src/devices/bus/hx20/bcr.h,BUSES["HX20_BCR"] = true
+---------------------------------------------------
+
+if BUSES["HX20_BCR"] then
+	files {
+		MAME_DIR .. "src/devices/bus/hx20/bcr.cpp",
+		MAME_DIR .. "src/devices/bus/hx20/bcr.h",
+		MAME_DIR .. "src/devices/bus/hx20/wand.cpp",
+		MAME_DIR .. "src/devices/bus/hx20/wand.h",
+	}
+end
+
+---------------------------------------------------
+--
+--@src/devices/bus/hx20/exp.h,BUSES["HX20_EXP"] = true
+---------------------------------------------------
+
+if BUSES["HX20_EXP"] then
+	files {
+		MAME_DIR .. "src/devices/bus/hx20/exp.cpp",
+		MAME_DIR .. "src/devices/bus/hx20/exp.h",
+		MAME_DIR .. "src/devices/bus/hx20/h20eu.cpp",
+		MAME_DIR .. "src/devices/bus/hx20/h20eu.h",
+	}
+end
+
+---------------------------------------------------
+--
+--@src/devices/bus/hx20/pac.h,BUSES["HX20_PAC"] = true
+---------------------------------------------------
+
+if BUSES["HX20_PAC"] then
+	files {
+		MAME_DIR .. "src/devices/bus/hx20/mcass.cpp",
+		MAME_DIR .. "src/devices/bus/hx20/mcass.h",
+		MAME_DIR .. "src/devices/bus/hx20/pac.cpp",
+		MAME_DIR .. "src/devices/bus/hx20/pac.h",
+		MAME_DIR .. "src/devices/bus/hx20/romcart.cpp",
+		MAME_DIR .. "src/devices/bus/hx20/romcart.h",
 	}
 end
 
@@ -5436,21 +5482,6 @@ end
 
 ---------------------------------------------------
 --
---@src/devices/bus/roland/extport.h,BUSES["ROLAND_EXT"] = true
----------------------------------------------------
-
-if BUSES["ROLAND_EXT"] then
-	files {
-		MAME_DIR .. "src/devices/bus/roland/extport.cpp",
-		MAME_DIR .. "src/devices/bus/roland/extport.h",
-		MAME_DIR .. "src/devices/bus/roland/mouse.cpp",
-		MAME_DIR .. "src/devices/bus/roland/mouse.h",
-	}
-end
-
-
----------------------------------------------------
---
 --@src/devices/bus/rs232/rs232.h,BUSES["RS232"] = true
 ---------------------------------------------------
 
@@ -6827,8 +6858,8 @@ if BUSES["VIP"] then
 		MAME_DIR .. "src/devices/bus/vip/vp590.h",
 		MAME_DIR .. "src/devices/bus/vip/vp595.cpp",
 		MAME_DIR .. "src/devices/bus/vip/vp595.h",
-	    MAME_DIR .. "src/devices/bus/vip/vp601.cpp",
-    	MAME_DIR .. "src/devices/bus/vip/vp601.h",
+		MAME_DIR .. "src/devices/bus/vip/vp601.cpp",
+		MAME_DIR .. "src/devices/bus/vip/vp601.h",
 		MAME_DIR .. "src/devices/bus/vip/vp700.cpp",
 		MAME_DIR .. "src/devices/bus/vip/vp700.h",
 	}
