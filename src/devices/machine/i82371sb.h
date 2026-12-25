@@ -50,6 +50,14 @@ public:
 	template <typename T> void set_cpu_tag(T &&tag) { m_maincpu.set_tag(std::forward<T>(tag)); }
 	// optional writable BIOS chip instead of the ROM region of this device
 	template <typename T> void set_bios_flash(T &&tag) { m_flash.set_tag(std::forward<T>(tag)); }
+	// BIOS chip larger than the address lines the board gives it: only the low address bits
+	// within a window of this size come from the bus, the rest from bios_page_w (board logic)
+	void set_bios_window(u32 size) { m_bios_window = size; }
+	void bios_page_w(u32 page) { m_bios_page = page; }
+	// PIIX4 style APMC SMI: enabled from the power management function (DEVACTB APMC_EN),
+	// SMI# stays asserted until the CPU acknowledges it with SMIACT#
+	void apmc_en_w(int state) { m_apmc_smi_en = state; }
+	void smiact_w(int state);
 
 	void pc_pirqa_w(int state);
 	void pc_pirqb_w(int state);
@@ -196,6 +204,10 @@ private:
 
 	u32 bios_size() const;
 	void map_bios(address_space *memory_space, uint32_t start, uint32_t end);
+	u32 m_bios_window = 0;
+	u32 m_bios_page = 0;
+	bool m_apmc_smi_en = false;
+	bool m_apmc_smi = false;
 
 	// southbridge
 	required_device<cpu_device> m_maincpu;

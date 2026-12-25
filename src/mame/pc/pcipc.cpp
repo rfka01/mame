@@ -37,6 +37,7 @@
 #include "machine/i82439tx.h"
 #include "machine/i82443bx_host.h"
 #include "machine/it8671f.h"
+#include "machine/pc87317.h"
 #include "machine/pci.h"
 #include "machine/w83977tf.h"
 
@@ -66,6 +67,7 @@ public:
 	void pcinv3(machine_config &config) ATTR_COLD;
 	void pciagp(machine_config &config) ATTR_COLD;
 	void se440bx2(machine_config &config) ATTR_COLD;
+	void d981(machine_config &config) ATTR_COLD;
 
 	pcipc_state(const machine_config &mconfig, device_type type, const char *tag);
 
@@ -86,6 +88,7 @@ private:
 	static void smc707_superio_config(device_t *device);
 	static void winbond_superio_config(device_t *device);
 	static void ite_superio_config(device_t *device);
+	static void national_superio_config(device_t *device);
 };
 
 pcipc_state::pcipc_state(const machine_config &mconfig, device_type type, const char *tag) : driver_device(mconfig, type, tag)
@@ -509,6 +512,7 @@ static void isa_internal_devices(device_slot_interface &device)
 	device.option_add("fdc37m707", FDC37M707);
 	device.option_add("w83977tf", W83977TF);
 	device.option_add("it8671f", IT8671F);
+	device.option_add("pc87317", PC87317);
 }
 
 static void isa_com(device_slot_interface &device)
@@ -587,6 +591,25 @@ void pcipc_state::ite_superio_config(device_t *device)
 	ite.nrts2().set(":serport1", FUNC(rs232_port_device::write_rts));
 }
 
+void pcipc_state::national_superio_config(device_t *device)
+{
+	pc87317_device &sio = *downcast<pc87317_device *>(device);
+	sio.set_baddr(3);
+	sio.kbdreset().set_inputline(":maincpu", INPUT_LINE_RESET);
+	sio.gatea20().set(":pci:07.0", FUNC(i82371eb_isa_device::a20gate_w));
+	sio.irq1().set(":pci:07.0", FUNC(i82371eb_isa_device::pc_irq1_w));
+	sio.irq8().set(":pci:07.0", FUNC(i82371eb_isa_device::pc_irq8n_w));
+	sio.txd1().set(":serport0", FUNC(rs232_port_device::write_txd));
+	sio.ndtr1().set(":serport0", FUNC(rs232_port_device::write_dtr));
+	sio.nrts1().set(":serport0", FUNC(rs232_port_device::write_rts));
+	sio.txd2().set(":serport1", FUNC(rs232_port_device::write_txd));
+	sio.ndtr2().set(":serport1", FUNC(rs232_port_device::write_dtr));
+	sio.nrts2().set(":serport1", FUNC(rs232_port_device::write_rts));
+	// D981: GPIO port 1 bit 1 drives A17 of the BIOS flash, of which the board decodes 128K
+	sio.gpio_out<0>().set([device] (u8 data) {
+		device->machine().root_device().subdevice<i82371eb_isa_device>("pci:07.0")->bios_page_w(BIT(data, 1));
+	});
+}
 
 void pcipc_state::pcipc_map(address_map &map)
 {
@@ -849,6 +872,75 @@ void pcipc_state::se440bx2(machine_config &config)
 }
 
 
+// SPD of a 64 MB unbuffered PC66/PC100 SDRAM DIMM (8 x 64 Mbit, 4 internal banks, CL2/3)
+static const u8 d981_spd_64m[256] = {
+	0x80, 0x08, 0x04, 0x0c, 0x09, 0x01, 0x40, 0x00, 0x01, 0xa0, 0x60, 0x00, 0x80, 0x08, 0x00, 0x01,
+	0x8f, 0x04, 0x06, 0x01, 0x01, 0x00, 0x0e, 0xf0, 0x70, 0x00, 0x00, 0x14, 0x0f, 0x14, 0x2d, 0x10,
+	0x20, 0x10, 0x20, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x5b,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0xad,
+};
+
+void pcipc_state::d981(machine_config &config)
+{
+	// Slot 1, 66 MHz bus
+	pentium2_device &maincpu(PENTIUM2(config, "maincpu", 233'333'333));
+	maincpu.set_addrmap(AS_PROGRAM, &pcipc_state::pcipc_map);
+	maincpu.set_addrmap(AS_IO, &pcipc_state::pcipc_map_io);
+	maincpu.set_irq_acknowledge_callback("pci:07.0:pic8259_master", FUNC(pic8259_device::inta_cb));
+	maincpu.smiact().set("pci:00.0", FUNC(i82443bx_host_device::smi_act_w));
+	maincpu.smiact().append("pci:07.0", FUNC(i82371eb_isa_device::smiact_w));
+
+	PCI_ROOT(config, "pci");
+	I82443LX_HOST(config, "pci:00.0", 0, "maincpu", 64*1024*1024).set_drb_decode(8*1024*1024);
+	I82443LX_BRIDGE(config, "pci:01.0", 0);
+
+	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:07.0", "maincpu", true));
+	isa.set_bios_window(0x20000);
+	isa.bios_page_w(1);
+	isa.boot_state_hook().set(FUNC(pcipc_state::boot_state_phoenix_ver40_rev6_w));
+	isa.smi().set_inputline("maincpu", INPUT_LINE_SMI);
+	isa.a20m().set_inputline("maincpu", INPUT_LINE_A20);
+
+	i82371eb_ide_device &ide(I82371EB_IDE(config, "pci:07.1", "maincpu"));
+	ide.irq_pri().set("pci:07.0", FUNC(i82371eb_isa_device::pc_irq14_w));
+	ide.irq_sec().set("pci:07.0", FUNC(i82371eb_isa_device::pc_mirq0_w));
+
+	I82371EB_USB (config, "pci:07.2");
+	I82371EB_ACPI(config, "pci:07.3").apmc_en().set("pci:07.0", FUNC(i82371eb_isa_device::apmc_en_w));
+	ACPI_PIIX4   (config, "pci:07.3:acpi");
+	// the BIOS reads the SPD of the DIMM sockets at 54h-57h
+	SMBUS        (config, "pci:07.3:smbus", 0).set_spd_data(0x54, d981_spd_64m);
+
+	ISA16_SLOT(config, "board4", 0, "pci:07.0:isabus", isa_internal_devices, "pc87317", true).set_option_machine_config("pc87317", national_superio_config);
+	ISA16_SLOT(config, "isa1",   0, "pci:07.0:isabus", pc_isa16_cards, nullptr, false);
+	ISA16_SLOT(config, "isa2",   0, "pci:07.0:isabus", pc_isa16_cards, nullptr, false);
+
+	rs232_port_device &serport0(RS232_PORT(config, "serport0", isa_com, nullptr));
+	serport0.rxd_handler().set("board4:pc87317", FUNC(pc87317_device::rxd1_w));
+	serport0.dcd_handler().set("board4:pc87317", FUNC(pc87317_device::ndcd1_w));
+	serport0.dsr_handler().set("board4:pc87317", FUNC(pc87317_device::ndsr1_w));
+	serport0.ri_handler().set("board4:pc87317", FUNC(pc87317_device::nri1_w));
+	serport0.cts_handler().set("board4:pc87317", FUNC(pc87317_device::ncts1_w));
+
+	rs232_port_device &serport1(RS232_PORT(config, "serport1", isa_com, nullptr));
+	serport1.rxd_handler().set("board4:pc87317", FUNC(pc87317_device::rxd2_w));
+	serport1.dcd_handler().set("board4:pc87317", FUNC(pc87317_device::ndcd2_w));
+	serport1.dsr_handler().set("board4:pc87317", FUNC(pc87317_device::ndsr2_w));
+	serport1.ri_handler().set("board4:pc87317", FUNC(pc87317_device::nri2_w));
+	serport1.cts_handler().set("board4:pc87317", FUNC(pc87317_device::ncts2_w));
+
+	PCI_SLOT(config, "pci:01.0:0", agp_cards, 0, 0, 1, 2, 3, "laguna3d");
+	PCI_SLOT(config, "pci:1", pci_cards, 13, 0, 1, 2, 3, nullptr);
+	PCI_SLOT(config, "pci:2", pci_cards, 14, 1, 2, 3, 0, nullptr);
+	PCI_SLOT(config, "pci:3", pci_cards, 15, 2, 3, 0, 1, nullptr);
+
+	x86_softlists(config);
+}
+
 ROM_START(pcipc)
 	ROM_REGION32_LE(0x40000, "pci:07.0", 0) /* PC bios */
 	ROM_SYSTEM_BIOS(0, "m55ns04", "m55ns04") // Micronics M55HI-Plus with no sound
@@ -878,6 +970,11 @@ ROM_START(pciagp)
 ROM_END
 
 // same MB type as midqslvr.cpp
+ROM_START(d981)
+	ROM_REGION32_LE(0x40000, "pci:07.0", 0)
+	ROM_LOAD( "d981_110.bin", 0x00000, 0x40000, NO_DUMP )
+ROM_END
+
 ROM_START(se440bx2)
 	ROM_REGION32_LE(0x80000, "pci:07.0", ROMREGION_ERASEFF) /* PC bios */
 	ROM_SYSTEM_BIOS(0, "p17", "P17-0024")
@@ -919,4 +1016,5 @@ COMP(1998, pcipc,    0,     0, pcipc,   0, pcipc_state, empty_init, "Hack Inc.",
 COMP(1998, pcipcs7,  pcipc, 0, pcipcs7, 0, pcipc_state, empty_init, "Hack Inc.", "Sandbox PCI PC (430HX, Socket 7 CPU)", 0 ) // alternative of above, for running already installed OSes at their nominal speed + fiddling with MMX
 COMP(1998, pcipctx,  0,     0, pcipctx, 0, pcipc_state, empty_init, "Hack Inc.", "Sandbox PCI PC (430TX)", MACHINE_NOT_WORKING) // shows the initial Award logo then crashes on ISA state 0xbf: chipset init
 COMP(1999, pciagp,   0,     0, pciagp,  0, pcipc_state, empty_init, "Hack Inc.", "Sandbox PCI/AGP PC (440BX)", MACHINE_NOT_WORKING) // eventually PnP breaks OS booting, AGP cards aren't good enough, has issues with PCI pin mapper (no ROM present?)
+COMP(1998, d981,     0,     0, d981,    0, pcipc_state, empty_init, "Siemens Nixdorf", "D981 (EXPERIMENT)", MACHINE_NOT_WORKING)
 COMP(1998, se440bx2, 0,     0, se440bx2,0, pcipc_state, empty_init, "Intel",     "SE440BX-2 \"Seattle 2\"", MACHINE_NOT_WORKING) // Initial rev in '98. Black screen, never wake up video card after SMI. Wants better ACPI, eventually do the same SMBus loop as midqslvr.cpp

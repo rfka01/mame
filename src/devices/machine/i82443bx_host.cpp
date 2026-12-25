@@ -48,6 +48,29 @@ i82443lx_host_device::i82443lx_host_device(const machine_config &mconfig, const 
 	set_ids_host(0x80867180, 0x00, 0x00000000);
 }
 
+void i82443lx_host_device::config_map(address_map &map)
+{
+	i82443bx_host_device::config_map(map);
+
+	map(0x50, 0x56).lrw8(
+			NAME([this] (offs_t offset) { return m_paccfg[offset]; }),
+			NAME([this] (offs_t offset, u8 data) { m_paccfg[offset] = data; }));
+}
+
+void i82443lx_host_device::device_start()
+{
+	i82443bx_host_device::device_start();
+
+	save_item(NAME(m_paccfg));
+}
+
+void i82443lx_host_device::device_reset()
+{
+	i82443bx_host_device::device_reset();
+
+	std::fill(std::begin(m_paccfg), std::end(m_paccfg), 0);
+}
+
 void i82443bx_host_device::config_map(address_map &map)
 {
 	i82439hx_host_device::config_map(map);

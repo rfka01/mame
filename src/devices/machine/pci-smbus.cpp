@@ -85,6 +85,13 @@ void smbus_device::hst_cnt_w(uint8_t data)
 	hst_cnt = data;
 	logerror("%s: hst_cnt = %02x\n", tag(), hst_cnt);
 
+	if(m_spd_used) {
+		if(BIT(data, 6))
+			do_transaction();
+		hst_cnt &= ~0x40;
+		return;
+	}
+
 	if(xmit_slva != 0xa1)
 		hst_sts = 4;
 	else {
@@ -110,6 +117,45 @@ void smbus_device::hst_cnt_w(uint8_t data)
 		hst_sts = 2;
 		hst_d0 = eeprom[hst_cmd];
 	}
+}
+
+void smbus_device::do_transaction()
+{
+	const u8 addr = xmit_slva >> 1;
+	const bool read = BIT(xmit_slva, 0);
+	const u8 *spd = ((addr & 0x78) == 0x50) ? m_spd[addr & 7] : nullptr;
+
+	// INTR on success, DEV_ERR when no slave acknowledges
+	hst_sts = (hst_sts & ~0x1e) | 0x04;
+	if(!spd)
+		return;
+
+	u8 &ptr = m_spd_ptr[addr & 7];
+	switch(BIT(hst_cnt, 2, 3)) {
+	case 0: // quick
+		break;
+	case 1: // send/receive byte
+		if(read)
+			hst_d0 = spd[ptr++];
+		else
+			ptr = hst_cmd;
+		break;
+	case 2: // byte data
+		ptr = hst_cmd;
+		if(read)
+			hst_d0 = spd[ptr++];
+		break;
+	case 3: // word data
+		ptr = hst_cmd;
+		if(read) {
+			hst_d0 = spd[ptr++];
+			hst_d1 = spd[ptr++];
+		}
+		break;
+	default:
+		return;
+	}
+	hst_sts = (hst_sts & ~0x1e) | 0x02;
 }
 
 uint8_t smbus_device::hst_cmd_r()

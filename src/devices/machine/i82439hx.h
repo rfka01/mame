@@ -32,6 +32,10 @@ public:
 	void set_ram_size(int ram_size);
 	// take size and memory from a RAM device instead of set_ram_size
 	template <typename T> void set_ram_tag(T &&tag) { m_ram_dev.set_tag(std::forward<T>(tag)); }
+	// decode memory above 1 MB through the DRAM row boundary registers, with all RAM in row 0
+	// (a single-sided module in the first socket) and the other rows empty; unit is the DRB
+	// granularity in bytes. Lets a BIOS that probes each row find the real size.
+	void set_drb_decode(u32 unit) { m_drb_unit = unit; }
 
 	void smi_act_w(int state);
 
@@ -56,6 +60,7 @@ private:
 	optional_device<ram_device> m_ram_dev;
 	std::vector<uint32_t> ram;
 	uint32_t *m_ram;
+	u32 m_drb_unit = 0;
 
 	uint8_t latency_timer, bist;
 	uint8_t acon, pcon, cc, dramec, dramc, dramt;

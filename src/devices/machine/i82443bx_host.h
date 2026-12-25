@@ -63,6 +63,16 @@ public:
 		set_ram_size(ram_size);
 	}
 	i82443lx_host_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
+
+protected:
+	virtual void config_map(address_map &map) override ATTR_COLD;
+
+	virtual void device_start() override ATTR_COLD;
+	virtual void device_reset() override ATTR_COLD;
+
+private:
+	// PACCFG, DBC, DRT (DRAM row type) and the reserved bytes around them, kept for readback
+	u8 m_paccfg[7]{};
 };
 
 class i82443bx_bridge_device : public pci_bridge_device

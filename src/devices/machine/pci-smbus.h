@@ -16,6 +16,11 @@ public:
 
 	void map(address_map &map) ATTR_COLD;
 
+	// SPD EEPROM of a memory module at 7-bit slave address 50h-57h (256 bytes, owned by the caller).
+	// Once any is set, the host controller answers byte and byte data reads from these EEPROMs
+	// and reports a device error for every other slave, instead of the fixed EEPROM at A1h.
+	void set_spd_data(u8 address, const u8 *data) { m_spd[address & 7] = data; m_spd_used = true; }
+
 protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
@@ -57,6 +62,12 @@ private:
 	uint8_t notify_daddr_r();
 	uint8_t notify_dlow_r();
 	uint8_t notify_dhigh_r();
+
+	void do_transaction();
+
+	const u8 *m_spd[8] = { };
+	bool m_spd_used = false;
+	u8 m_spd_ptr[8] = { };
 
 	uint16_t slv_data;
 

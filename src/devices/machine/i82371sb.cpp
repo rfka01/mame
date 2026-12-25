@@ -456,7 +456,21 @@ u32 i82371sb_isa_device::bios_size() const
 void i82371sb_isa_device::map_bios(address_space *memory_space, uint32_t start, uint32_t end)
 {
 	uint32_t mask = bios_size() - 1;
-	if (m_flash)
+	if (m_bios_window)
+	{
+		const offs_t wmask = m_bios_window - 1;
+		const offs_t base = start & wmask;
+		memory_space->install_readwrite_handler(start, end,
+				read8sm_delegate(*this, [this, base, wmask, mask] (offs_t offset) {
+					const offs_t a = ((m_bios_page * m_bios_window) | ((base + offset) & wmask)) & mask;
+					return m_flash ? m_flash->read(a) : m_region->base()[a];
+				}, "bios_r"),
+				write8sm_delegate(*this, [this, base, wmask, mask] (offs_t offset, u8 data) {
+					if (m_flash)
+						m_flash->write(((m_bios_page * m_bios_window) | ((base + offset) & wmask)) & mask, data);
+				}, "bios_w"));
+	}
+	else if (m_flash)
 	{
 		const offs_t base = start & mask;
 		memory_space->install_readwrite_handler(start, end,
@@ -952,11 +966,27 @@ void i82371sb_isa_device::write_apmcapms(offs_t offset, uint8_t data)
 		apmc = data;
 		if (smien & 128)
 			smireq |= (1 << 7);
-		update_smireq_line();
+		if (m_apmc_smi_en)
+		{
+			m_apmc_smi = true;
+			m_smi_callback(1);
+		}
+		else
+			update_smireq_line();
 	}
 	else
 		apms = data;
 	logerror("write apmcapms %d %02x\n", offset, data);
+}
+
+void i82371sb_isa_device::smiact_w(int state)
+{
+	// state is 1 while the CPU is in SMM
+	if (state && m_apmc_smi)
+	{
+		m_apmc_smi = false;
+		update_smireq_line();
+	}
 }
 
 uint8_t i82371sb_isa_device::reset_control_r(offs_t offset)

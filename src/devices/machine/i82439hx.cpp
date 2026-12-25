@@ -188,6 +188,23 @@ void i82439hx_host_device::map_extra(uint64_t memory_window_start, uint64_t memo
 	if(pam[0] & 0x20)
 		memory_space->install_writeonly(0x000f0000, 0x000fffff, &m_ram[0x000f0000/4]);
 
+	if(m_drb_unit) {
+		// row 0 holds all the RAM; a row larger than that sees it mirrored, as the upper
+		// address lines are not connected, and the other rows are empty
+		const u64 row_end = u64(drb[0]) * m_drb_unit;
+		for(u64 base = 0; base < row_end; base += ram_size) {
+			const u64 start = std::max<u64>(base, 0x00100000);
+			const u64 end = std::min<u64>(base + ram_size, row_end);
+			if(start < end)
+				memory_space->install_ram(start, end - 1, &m_ram[(start - base) / 4]);
+		}
+		if(!row_end)
+			memory_space->unmap_readwrite(0x00000000, 0x0009ffff);
+		if(!memory_hole_upper && row_end > 0x00f00000)
+			memory_space->unmap_readwrite(0x00f00000, 0x00ffffff);
+		return;
+	}
+
 	// extended memory, only as far as there is RAM
 	const offs_t ram_top = ram_size;
 	if(ram_top > 0x00100000)
@@ -347,6 +364,8 @@ void i82439hx_host_device::drb_w(offs_t offset, uint8_t data)
 {
 	drb[offset] = data;
 	logerror("drb[%d] = %02x\n", offset, drb[offset]);
+	if(m_drb_unit)
+		remap_cb();
 }
 
 uint8_t i82439hx_host_device::drt_r()
