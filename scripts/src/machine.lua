@@ -5214,6 +5214,18 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/pc87317.h,MACHINES["PC87317"] = true
+---------------------------------------------------
+
+if MACHINES["PC87317"] then
+	files {
+		MAME_DIR .. "src/devices/machine/pc87317.cpp",
+		MAME_DIR .. "src/devices/machine/pc87317.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/pc87334.h,MACHINES["PC87334"] = true
 ---------------------------------------------------
 
