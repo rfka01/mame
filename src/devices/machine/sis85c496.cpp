@@ -189,7 +189,9 @@ sis85c496_host_device::sis85c496_host_device(const machine_config &mconfig, cons
 	m_pc_kbdc(*this, "kbd"),
 	m_isabus(*this, "isabus"),
 	m_ide(*this, "ide%u", 1U),
-	m_at_spkrdata(0), m_pit_out2(0), m_dma_channel(0), m_cur_eop(false), m_dma_high_byte(0), m_at_speaker(0), m_refresh(false), m_channel_check(0), m_nmi_enabled(0)
+	m_at_spkrdata(0), m_pit_out2(0), m_dma_channel(0), m_cur_eop(false), m_dma_high_byte(0), m_at_speaker(0), m_refresh(false), m_channel_check(0), m_nmi_enabled(0),
+	m_ram_dev(*this, finder_base::DUMMY_TAG),
+	m_ram(nullptr)
 {
 }
 
@@ -231,7 +233,16 @@ void sis85c496_host_device::device_start()
 	m_shadctrl = 0;
 	m_smramctrl = 0;
 
-	ram.resize(ram_size/4);
+	if (m_ram_dev)
+	{
+		ram_size = m_ram_dev->size();
+		m_ram = m_ram_dev->pointer<uint32_t>();
+	}
+	else
+	{
+		ram.resize(ram_size/4);
+		m_ram = ram.data();
+	}
 
 	save_item(NAME(m_port92));
 
@@ -318,12 +329,12 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 	{
 		if (m_smramctrl & 0x08)
 		{
-			memory_space->install_ram(0x000e0000, 0x000effff, &ram[0x000b0000/4]);
+			memory_space->install_ram(0x000e0000, 0x000effff, &m_ram[0x000b0000/4]);
 			logerror("SiS496: SMRAM at Exxxx, phys Bxxxx\n");
 		}
 		else
 		{
-			memory_space->install_ram(0x000e0000, 0x000effff, &ram[0x000a0000/4]);
+			memory_space->install_ram(0x000e0000, 0x000effff, &m_ram[0x000a0000/4]);
 			logerror("SiS496: SMRAM at Exxxx, phys Axxxx\n");
 		}
 
@@ -350,13 +361,13 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 				if (m_shadctrl & 0x20)
 				{
 					logerror("SiS496: shadow RAM at e8000\n");
-					map_shadowram(memory_space, 0x000e8000, 0x000effff, &ram[0x000e8000/4]);
+					map_shadowram(memory_space, 0x000e8000, 0x000effff, &m_ram[0x000e8000/4]);
 				}
 
 				if (m_shadctrl & 0x10)
 				{
 					logerror("SiS496: shadow RAM at e0000\n");
-					map_shadowram(memory_space, 0x000e0000, 0x000e7fff, &ram[0x000e0000/4]);
+					map_shadowram(memory_space, 0x000e0000, 0x000e7fff, &m_ram[0x000e0000/4]);
 				}
 			}
 		}
@@ -375,13 +386,13 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 			if (m_shadctrl & 0x80)
 			{
 				logerror("SiS496: shadow RAM at f8000\n");
-				map_shadowram(memory_space, 0x000f8000, 0x000fffff, &ram[0x000f8000/4]);
+				map_shadowram(memory_space, 0x000f8000, 0x000fffff, &m_ram[0x000f8000/4]);
 			}
 
 			if (m_shadctrl & 0x40)
 			{
 				logerror("SiS496: shadow RAM at f0000\n");
-				map_shadowram(memory_space, 0x000f0000, 0x000f7fff, &ram[0x000f0000/4]);
+				map_shadowram(memory_space, 0x000f0000, 0x000f7fff, &m_ram[0x000f0000/4]);
 			}
 		}
 	}
@@ -389,22 +400,22 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 	if (m_shadctrl & 0x08)
 	{
 		logerror("SiS496: shadow RAM at d8000\n");
-		memory_space->install_ram(0x000d8000, 0x000dffff, &ram[0x000d8000/4]);
+		memory_space->install_ram(0x000d8000, 0x000dffff, &m_ram[0x000d8000/4]);
 	}
 	if (m_shadctrl & 0x04)
 	{
 		logerror("SiS496: shadow RAM at d0000\n");
-		memory_space->install_ram(0x000d0000, 0x000d7fff, &ram[0x000d0000/4]);
+		memory_space->install_ram(0x000d0000, 0x000d7fff, &m_ram[0x000d0000/4]);
 	}
 	if (m_shadctrl & 0x02)
 	{
 		logerror("SiS496: shadow RAM at c8000\n");
-		memory_space->install_ram(0x000c8000, 0x000cffff, &ram[0x000c8000/4]);
+		memory_space->install_ram(0x000c8000, 0x000cffff, &m_ram[0x000c8000/4]);
 	}
 	if (m_shadctrl & 0x01)
 	{
 		logerror("SiS496: shadow RAM at d8000\n");
-		memory_space->install_ram(0x000c0000, 0x000c7fff, &ram[0x000c0000/4]);
+		memory_space->install_ram(0x000c0000, 0x000c7fff, &m_ram[0x000c0000/4]);
 	}
 
 
@@ -421,12 +432,12 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 	{
 		if (m_smramctrl & 0x08)
 		{
-			memory_space->install_ram(0x00060000, 0x0006ffff, &ram[0x000b0000/4]);
+			memory_space->install_ram(0x00060000, 0x0006ffff, &m_ram[0x000b0000/4]);
 			logerror("SiS496: SMRAM at 6xxxx, phys Bxxxx\n");
 		}
 		else
 		{
-			memory_space->install_ram(0x00060000, 0x0006ffff, &ram[0x000a0000/4]);
+			memory_space->install_ram(0x00060000, 0x0006ffff, &m_ram[0x000a0000/4]);
 			logerror("SiS496: SMRAM at 6xxxx, phys Axxxx\n");
 		}
 	}
@@ -464,7 +475,7 @@ void sis85c496_host_device::map_dram_range(address_space *memory_space, offs_t s
 	{
 		const offs_t e = std::min<offs_t>(end, 0x0009ffff);
 		if (m_isa_decoder & 0x01)
-			memory_space->install_ram(start, e, &ram[ramoffs / 4]);
+			memory_space->install_ram(start, e, &m_ram[ramoffs / 4]);
 		if (end <= 0x0009ffff)
 			return;
 		ramoffs += 0x000a0000 - start;
@@ -477,7 +488,7 @@ void sis85c496_host_device::map_dram_range(address_space *memory_space, offs_t s
 		ramoffs += 0x00100000 - start;
 		start = 0x00100000;
 	}
-	memory_space->install_ram(start, end, &ram[ramoffs / 4]);
+	memory_space->install_ram(start, end, &m_ram[ramoffs / 4]);
 }
 
 void sis85c496_host_device::map_dram(address_space *memory_space)

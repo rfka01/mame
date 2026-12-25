@@ -22,6 +22,9 @@ DECLARE_DEVICE_TYPE(DIMM_SDRAM_128MB, device_t)
 
 
 void sdr_sdram_modules(device_slot_interface &device);
+
+// SPD EEPROM contents (256 bytes) of a generic unbuffered PC100 SDRAM module
+void sdram_spd_generate(uint8_t *spd, unsigned rows, unsigned cols, unsigned banks, unsigned ranks);
 void ddr_sdram_modules(device_slot_interface &device);
 
 

@@ -125,13 +125,15 @@ void smbus_device::do_transaction()
 {
 	const u8 addr = xmit_slva >> 1;
 	const bool read = BIT(xmit_slva, 0);
-	device_dimm_interface *const dimm = ((addr & 0x78) == 0x50 && m_dimm[addr & 7]) ? m_dimm[addr & 7]->module() : nullptr;
+	const bool spd_addr = (addr & 0x78) == 0x50;
+	device_dimm_interface *const dimm = (spd_addr && m_dimm[addr & 7]) ? m_dimm[addr & 7]->module() : nullptr;
+	const u8 *const data = spd_addr ? m_spd[addr & 7] : nullptr;
 
 	// INTR on success, DEV_ERR when no slave acknowledges
 	hst_sts = (hst_sts & ~0x1e) | 0x04;
-	if(!dimm)
+	if(!dimm && !data)
 		return;
-	auto spd = [dimm] (u8 offset) { return dimm->spd_read(offset); };
+	auto spd = [dimm, data] (u8 offset) { return dimm ? dimm->spd_read(offset) : data[offset]; };
 
 	u8 &ptr = m_spd_ptr[addr & 7];
 	switch(BIT(hst_cnt, 2, 3)) {

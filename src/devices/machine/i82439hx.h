@@ -40,6 +40,9 @@ public:
 	void set_drb_decode(u32 unit) { m_drb_unit = unit; }
 	// memory module socket n, holding rows 2n and 2n+1 (needs set_drb_decode)
 	template <typename T> void set_dimm_slot(unsigned n, T &&tag) { m_dimm[n].set_tag(std::forward<T>(tag)); }
+	// memory of DRAM row n, for drivers that fit modules themselves (before the first reset;
+	// needs set_drb_decode)
+	void set_row_memory(unsigned row, void *base, u32 size) { m_row_ptr[row] = reinterpret_cast<uint32_t *>(base); m_row_size[row] = size; m_rows_valid = true; }
 
 	void smi_act_w(int state);
 

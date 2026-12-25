@@ -25,6 +25,7 @@
 #include "bus/rs232/terminal.h"
 #include "cpu/i386/i386.h"
 #include "machine/pci.h"
+#include "machine/ram.h"
 #include "machine/sis85c496.h"
 #include "machine/w83787f.h"
 #include "sound/cdda.h"
@@ -131,7 +132,10 @@ void sis496_state::sis496(machine_config &config)
 	m_maincpu->set_irq_acknowledge_callback("pci:05.0:pic8259_master", FUNC(pic8259_device::inta_cb));
 
 	PCI_ROOT(config, "pci");
-	sis85c496_host_device &host(SIS85C496_HOST(config, "pci:05.0", 0, "maincpu", 32*1024*1024));
+	// four 72-pin SIMM sockets; the chipset decodes up to 255 MB
+	RAM(config, RAM_TAG).set_default_size("32M").set_extra_options("1M,2M,4M,8M,16M,64M,128M");
+	sis85c496_host_device &host(SIS85C496_HOST(config, "pci:05.0", 0, "maincpu", 0));
+	host.set_ram_tag(RAM_TAG);
 
 	SPEAKER(config, "headphone", 2).front();
 	host.subdevice<abstract_ata_interface_device>("ide2")->slot(0).set_option_machine_config("cdrom", cdrom_config);

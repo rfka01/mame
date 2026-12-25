@@ -52,6 +52,7 @@
 #include "machine/intelfsh.h"
 #include "machine/pci.h"
 #include "machine/pci-smbus.h"
+#include "machine/ram.h"
 #include "machine/w83977tf.h"
 #include "video/atirage.h"
 
@@ -180,7 +181,9 @@ void umaxpc2100_state::umaxpc2100(machine_config &config)
 
 	PCI_ROOT(config, "pci");
 	// 2x DIMM, max 256 MB
-	I82439TX(config, "pci:00.0", m_maincpu, 64*1024*1024);
+	// the 430TX decodes up to 256 MB
+	RAM(config, RAM_TAG).set_default_size("64M").set_extra_options("8M,16M,32M,128M,256M");
+	I82439TX(config, "pci:00.0", m_maincpu, 0).set_ram_tag(RAM_TAG);
 
 	// really 82371AB, the 'EB model stands in
 	// the BIOS chip is writable, the BIOS keeps its ESCD (PnP configuration) there

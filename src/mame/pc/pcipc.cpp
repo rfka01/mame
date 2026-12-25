@@ -19,7 +19,7 @@
 
 #include "emu.h"
 
-#include "bus/dimm/dimm.h"
+#include "bus/dimm/modules.h"
 #include "bus/isa/isa_cards.h"
 #include "bus/pci/pci_slot.h"
 #include "bus/rs232/hlemouse.h"
@@ -40,6 +40,7 @@
 #include "machine/it8671f.h"
 #include "machine/pc87317.h"
 #include "machine/pci.h"
+#include "machine/ram.h"
 #include "machine/w83977tf.h"
 
 #include "softlist_dev.h"
@@ -68,14 +69,12 @@ public:
 	void pcinv3(machine_config &config) ATTR_COLD;
 	void pciagp(machine_config &config) ATTR_COLD;
 	void se440bx2(machine_config &config) ATTR_COLD;
-	void d981(machine_config &config) ATTR_COLD;
 
 	pcipc_state(const machine_config &mconfig, device_type type, const char *tag);
 
 protected:
 	void x86_softlists(machine_config &config) ATTR_COLD;
 
-private:
 	void pcipc_map(address_map &map) ATTR_COLD;
 	void pcipc_map_io(address_map &map) ATTR_COLD;
 	[[maybe_unused]] void boot_state_phoenix_w(uint8_t data);
@@ -90,13 +89,72 @@ private:
 	static void winbond_superio_config(device_t *device);
 	static void ite_superio_config(device_t *device);
 	static void national_superio_config(device_t *device);
-
-	optional_device_array<sdr_sdram_slot_device, 4> m_dimm;
 };
 
 pcipc_state::pcipc_state(const machine_config &mconfig, device_type type, const char *tag) : driver_device(mconfig, type, tag)
-	, m_dimm(*this, "dimm%u", 0U)
 {
+}
+
+// Siemens Nixdorf D981: the memory comes as SDRAM DIMMs, which the BIOS sizes through their
+// SPD EEPROMs; the RAM size option picks a set of modules for the sockets
+class d981_state : public pcipc_state
+{
+public:
+	d981_state(const machine_config &mconfig, device_type type, const char *tag)
+		: pcipc_state(mconfig, type, tag)
+		, m_host(*this, "pci:00.0")
+		, m_smbus(*this, "pci:07.3:smbus")
+		, m_ram(*this, RAM_TAG)
+	{
+	}
+
+	void d981(machine_config &config) ATTR_COLD;
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+
+private:
+	required_device<i82443lx_host_device> m_host;
+	required_device<smbus_device> m_smbus;
+	required_device<ram_device> m_ram;
+
+	u8 m_spd[4][256];
+};
+
+void d981_state::machine_start()
+{
+	pcipc_state::machine_start();
+
+	// the largest modules first, as few as possible; module rows (sides) are DRAM rows 2n, 2n+1
+	struct module { u32 mb; u8 rows, cols, banks, ranks; };
+	static const module modules[] = {
+		{ 128, 12, 9, 4, 2 },   // 2 x 64 MB, 64 Mbit x8
+		{  64, 12, 9, 4, 1 },   // 64 Mbit x8
+		{  32, 12, 8, 4, 1 },   // 64 Mbit x16
+		{  16, 11, 9, 2, 1 },   // 16 Mbit x8
+	};
+
+	u8 *base = m_ram->pointer();
+	u32 left = m_ram->size() >> 20;
+	for (int socket = 0; socket < 4; socket++)
+	{
+		const module *m = nullptr;
+		for (const module &cand : modules)
+			if (cand.mb <= left) { m = &cand; break; }
+		if (!m)
+			break;
+		left -= m->mb;
+		sdram_spd_generate(m_spd[socket], m->rows, m->cols, m->banks, m->ranks);
+		m_smbus->set_spd_data(0x54 + socket, m_spd[socket]);
+		const u32 rank_bytes = (m->mb << 20) / m->ranks;
+		for (int rank = 0; rank < m->ranks; rank++)
+		{
+			m_host->set_row_memory(socket * 2 + rank, base, rank_bytes);
+			base += rank_bytes;
+		}
+	}
+	if (left)
+		fatalerror("d981: %u MB of RAM do not fit the DIMM sockets\n", m_ram->size() >> 20);
 }
 
 void pcipc_state::machine_start()
@@ -646,7 +704,8 @@ void pcipc_state::pcipc(machine_config &config)
 	maincpu.smiact().set("pci:00.0", FUNC(i82439hx_host_device::smi_act_w));
 
 	PCI_ROOT(config, "pci");
-	I82439HX(config, "pci:00.0", "maincpu", 256*1024*1024);
+	RAM(config, RAM_TAG).set_default_size("256M").set_extra_options("8M,16M,32M,64M,128M,512M");
+	I82439HX(config, "pci:00.0", "maincpu", 0).set_ram_tag(RAM_TAG);
 
 	i82371sb_isa_device &isa(I82371SB_ISA(config, "pci:07.0", "maincpu"));
 	isa.boot_state_hook().set(FUNC(pcipc_state::boot_state_phoenix_ver40_rev6_w));
@@ -706,7 +765,8 @@ void pcipc_state::pcipctx(machine_config &config)
 //  maincpu.smiact().set("pci:00.0", FUNC(i82439tx_host_device::smi_act_w));
 
 	PCI_ROOT(config, "pci");
-	I82439TX(config, "pci:00.0", "maincpu", 256*1024*1024);
+	RAM(config, RAM_TAG).set_default_size("256M").set_extra_options("8M,16M,32M,64M,128M");
+	I82439TX(config, "pci:00.0", "maincpu", 0).set_ram_tag(RAM_TAG);
 
 	// TODO: Really 'AB
 	// a20m doesn't seem to work right either way
@@ -764,7 +824,8 @@ void pcipc_state::pciagp(machine_config &config)
 	maincpu.smiact().set("pci:00.0", FUNC(i82443bx_host_device::smi_act_w));
 
 	PCI_ROOT(config, "pci");
-	I82443BX_HOST(config, "pci:00.0", "maincpu", 128*1024*1024);
+	RAM(config, RAM_TAG).set_default_size("128M").set_extra_options("16M,32M,64M,256M,512M");
+	I82443BX_HOST(config, "pci:00.0", "maincpu", 0).set_ram_tag(RAM_TAG);
 	I82443BX_BRIDGE(config, "pci:01.0", 0 );
 
 	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:07.0", 0, "maincpu"));
@@ -825,7 +886,8 @@ void pcipc_state::se440bx2(machine_config &config)
 
 	PCI_ROOT(config, "pci");
 	// Max 768MB
-	I82443BX_HOST(config, "pci:00.0", "maincpu", 128*1024*1024);
+	RAM(config, RAM_TAG).set_default_size("128M").set_extra_options("16M,32M,64M,256M,512M");
+	I82443BX_HOST(config, "pci:00.0", "maincpu", 0).set_ram_tag(RAM_TAG);
 	I82443BX_BRIDGE(config, "pci:01.0", 0 );
 
 	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:07.0", "maincpu", true));
@@ -876,29 +938,27 @@ void pcipc_state::se440bx2(machine_config &config)
 }
 
 
-void pcipc_state::d981(machine_config &config)
+void d981_state::d981(machine_config &config)
 {
 	// Slot 1, 66 MHz bus
 	pentium2_device &maincpu(PENTIUM2(config, "maincpu", 233'333'333));
-	maincpu.set_addrmap(AS_PROGRAM, &pcipc_state::pcipc_map);
-	maincpu.set_addrmap(AS_IO, &pcipc_state::pcipc_map_io);
+	maincpu.set_addrmap(AS_PROGRAM, &d981_state::pcipc_map);
+	maincpu.set_addrmap(AS_IO, &d981_state::pcipc_map_io);
 	maincpu.set_irq_acknowledge_callback("pci:07.0:pic8259_master", FUNC(pic8259_device::inta_cb));
 	maincpu.smiact().set("pci:00.0", FUNC(i82443bx_host_device::smi_act_w));
 	maincpu.smiact().append("pci:07.0", FUNC(i82371eb_isa_device::smiact_w));
 
 	PCI_ROOT(config, "pci");
-	// memory comes from the DIMM sockets
-	i82443lx_host_device &host(I82443LX_HOST(config, "pci:00.0", 0, "maincpu", 0));
-	host.set_drb_decode(8*1024*1024);
-	for (int i = 0; i < 4; i++)
-		host.set_dimm_slot(i, m_dimm[i]);
+	// three DIMM sockets and an optional fourth, up to 512 MB SDRAM (unbuffered, 66 MHz)
+	RAM(config, m_ram).set_default_size("64M").set_extra_options("16M,32M,48M,96M,128M,192M,256M,384M,512M");
+	I82443LX_HOST(config, m_host, 0, "maincpu", 0).set_drb_decode(8*1024*1024);
 	I82443LX_BRIDGE(config, "pci:01.0", 0);
 
 	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:07.0", "maincpu", true));
 	isa.apm_sts().set("pci:07.3:acpi", FUNC(acpi_piix4_device::apm_sts_w));
 	isa.set_bios_window(0x20000);
 	isa.bios_page_w(1);
-	isa.boot_state_hook().set(FUNC(pcipc_state::boot_state_phoenix_ver40_rev6_w));
+	isa.boot_state_hook().set(FUNC(d981_state::boot_state_phoenix_ver40_rev6_w));
 	isa.smi().set_inputline("maincpu", INPUT_LINE_SMI);
 	isa.a20m().set_inputline("maincpu", INPUT_LINE_A20);
 
@@ -909,13 +969,8 @@ void pcipc_state::d981(machine_config &config)
 	I82371EB_USB (config, "pci:07.2");
 	I82371EB_ACPI(config, "pci:07.3").apmc_en().set("pci:07.0", FUNC(i82371eb_isa_device::apmc_en_w));
 	ACPI_PIIX4   (config, "pci:07.3:acpi");
-	// the BIOS reads the SPD of the DIMM sockets at 54h-57h; the fourth socket is optional
-	smbus_device &smbus(SMBUS(config, "pci:07.3:smbus", 0));
-	for (int i = 0; i < 4; i++)
-	{
-		SDR_SDRAM_SLOT(config, m_dimm[i], i ? nullptr : "sdram_64mb");
-		smbus.set_dimm_slot(0x54 + i, m_dimm[i]);
-	}
+	// the BIOS reads the SPD of the DIMM sockets at 54h-57h
+	SMBUS(config, m_smbus, 0).set_spd_mode();
 
 	ISA16_SLOT(config, "board4", 0, "pci:07.0:isabus", isa_internal_devices, "pc87317", true).set_option_machine_config("pc87317", national_superio_config);
 	ISA16_SLOT(config, "isa1",   0, "pci:07.0:isabus", pc_isa16_cards, nullptr, false);
@@ -1021,5 +1076,5 @@ COMP(1998, pcipc,    0,     0, pcipc,   0, pcipc_state, empty_init, "Hack Inc.",
 COMP(1998, pcipcs7,  pcipc, 0, pcipcs7, 0, pcipc_state, empty_init, "Hack Inc.", "Sandbox PCI PC (430HX, Socket 7 CPU)", 0 ) // alternative of above, for running already installed OSes at their nominal speed + fiddling with MMX
 COMP(1998, pcipctx,  0,     0, pcipctx, 0, pcipc_state, empty_init, "Hack Inc.", "Sandbox PCI PC (430TX)", MACHINE_NOT_WORKING) // shows the initial Award logo then crashes on ISA state 0xbf: chipset init
 COMP(1999, pciagp,   0,     0, pciagp,  0, pcipc_state, empty_init, "Hack Inc.", "Sandbox PCI/AGP PC (440BX)", MACHINE_NOT_WORKING) // eventually PnP breaks OS booting, AGP cards aren't good enough, has issues with PCI pin mapper (no ROM present?)
-COMP(1998, d981,     0,     0, d981,    0, pcipc_state, empty_init, "Siemens Nixdorf", "D981 (EXPERIMENT)", MACHINE_NOT_WORKING)
+COMP(1998, d981,     0,     0, d981,    0, d981_state,  empty_init, "Siemens Nixdorf", "D981 (EXPERIMENT)", MACHINE_NOT_WORKING)
 COMP(1998, se440bx2, 0,     0, se440bx2,0, pcipc_state, empty_init, "Intel",     "SE440BX-2 \"Seattle 2\"", MACHINE_NOT_WORKING) // Initial rev in '98. Black screen, never wake up video card after SMI. Wants better ACPI, eventually do the same SMBus loop as midqslvr.cpp

@@ -21,6 +21,11 @@ public:
 	// set, the host controller answers byte and byte data reads from the modules and reports a
 	// device error for every other slave, instead of the fixed EEPROM at A1h.
 	template <typename T> void set_dimm_slot(u8 address, T &&tag) { m_dimm[address & 7].set_tag(std::forward<T>(tag)); m_spd_used = true; }
+	// SPD EEPROM contents (256 bytes, owned by the caller) of a module fitted by the driver
+	// at 7-bit address 50h-57h, for boards that derive their modules from a RAM size;
+	// needs set_spd_mode at configuration time
+	void set_spd_data(u8 address, const u8 *data) { m_spd[address & 7] = data; }
+	void set_spd_mode() { m_spd_used = true; }
 
 protected:
 	virtual void device_start() override ATTR_COLD;
@@ -67,6 +72,7 @@ private:
 	void do_transaction();
 
 	optional_device_array<dimm_slot_device, 8> m_dimm;
+	const u8 *m_spd[8] = { };
 	bool m_spd_used = false;
 	u8 m_spd_ptr[8] = { };
 

@@ -97,6 +97,53 @@ DEFINE_DEVICE_TYPE_PRIVATE(DIMM_MICRON_128MB_PC133, spd_dimm_device, micron_mt18
 
 
 
+// SPD contents of an unbuffered PC100 SDRAM module (Intel PC SDRAM SPD specification 1.2,
+// also good for 66 MHz, CL2 at 15 ns), from its organisation: row and column address bits,
+// internal banks and ranks (sides)
+void sdram_spd_generate(uint8_t *spd, unsigned rows, unsigned cols, unsigned banks, unsigned ranks)
+{
+	const uint32_t rank_bytes = (uint32_t(1) << (rows + cols)) * banks * 8;
+	std::fill_n(spd, 256, 0);
+	spd[0] = 0x80;          // 128 bytes used
+	spd[1] = 0x08;          // 256 bytes EEPROM
+	spd[2] = 0x04;          // SDRAM
+	spd[3] = rows;          // row address bits
+	spd[4] = cols;          // column address bits
+	spd[5] = ranks;         // module rows
+	spd[6] = 64;            // data width
+	spd[8] = 0x01;          // LVTTL
+	spd[9] = 0xa0;          // tCK 10 ns at highest CL
+	spd[10] = 0x60;         // tAC 6 ns
+	spd[11] = 0x00;         // non-ECC
+	spd[12] = 0x80;         // refresh 15.625 us, self refresh
+	spd[13] = (cols == 8) ? 16 : 8; // chip width: the 32 MB module uses x16 chips
+	spd[15] = 0x01;         // tCCD 1 clock
+	spd[16] = 0x8f;         // burst 1, 2, 4, 8, page
+	spd[17] = banks;        // internal banks
+	spd[18] = 0x06;         // CL 2, 3
+	spd[19] = 0x01;         // CS latency 0
+	spd[20] = 0x01;         // WE latency 0
+	spd[22] = 0x0e;         // write/read burst, precharge all, auto precharge
+	spd[23] = 0xf0;         // tCK 15 ns at CL-1
+	spd[24] = 0x70;         // tAC 7 ns at CL-1
+	spd[27] = 20;           // tRP
+	spd[28] = 15;           // tRRD
+	spd[29] = 20;           // tRCD
+	spd[30] = 45;           // tRAS
+	spd[31] = (rank_bytes >> 22) & 0xff; // rank density in 4 MB units, one bit
+	spd[32] = 0x20;         // address/command setup/hold
+	spd[33] = 0x10;
+	spd[34] = 0x20;         // data setup/hold
+	spd[35] = 0x10;
+	spd[62] = 0x12;         // SPD revision 1.2
+	uint8_t sum = 0;
+	for (int i = 0; i < 63; i++)
+		sum += spd[i];
+	spd[63] = sum;
+	spd[126] = 0x64;        // 100 MHz
+	spd[127] = 0x87;        // CL2/CL3, clock 0-3
+}
+
 // Generic unbuffered PC100 SDRAM modules without a dumped SPD EEPROM: the
 // contents follow the Intel PC SDRAM SPD specification 1.2 for the
 // organisation of the module (also good for 66 MHz, CL2 at 15 ns)
@@ -123,45 +170,7 @@ protected:
 
 	virtual void device_start() override ATTR_COLD
 	{
-		std::fill(std::begin(m_spd), std::end(m_spd), 0);
-		m_spd[0] = 0x80;     // 128 bytes used
-		m_spd[1] = 0x08;     // 256 bytes EEPROM
-		m_spd[2] = 0x04;     // SDRAM
-		m_spd[3] = m_rows;   // row address bits
-		m_spd[4] = m_cols;   // column address bits
-		m_spd[5] = m_ranks;  // module rows
-		m_spd[6] = 64;       // data width
-		m_spd[8] = 0x01;     // LVTTL
-		m_spd[9] = 0xa0;     // tCK 10 ns at highest CL
-		m_spd[10] = 0x60;    // tAC 6 ns
-		m_spd[11] = 0x00;    // non-ECC
-		m_spd[12] = 0x80;    // refresh 15.625 us, self refresh
-		m_spd[13] = (m_cols == 8) ? 16 : 8; // chip width: the 32 MB module uses x16 chips
-		m_spd[15] = 0x01;    // tCCD 1 clock
-		m_spd[16] = 0x8f;    // burst 1, 2, 4, 8, page
-		m_spd[17] = m_banks; // internal banks
-		m_spd[18] = 0x06;    // CL 2, 3
-		m_spd[19] = 0x01;    // CS latency 0
-		m_spd[20] = 0x01;    // WE latency 0
-		m_spd[22] = 0x0e;    // write/read burst, precharge all, auto precharge
-		m_spd[23] = 0xf0;    // tCK 15 ns at CL-1
-		m_spd[24] = 0x70;    // tAC 7 ns at CL-1
-		m_spd[27] = 20;      // tRP
-		m_spd[28] = 15;      // tRRD
-		m_spd[29] = 20;      // tRCD
-		m_spd[30] = 45;      // tRAS
-		m_spd[31] = (m_rank_bytes >> 22) & 0xff; // rank density in 4 MB units, one bit
-		m_spd[32] = 0x20;    // address/command setup/hold
-		m_spd[33] = 0x10;
-		m_spd[34] = 0x20;    // data setup/hold
-		m_spd[35] = 0x10;
-		m_spd[62] = 0x12;    // SPD revision 1.2
-		uint8_t sum = 0;
-		for (int i = 0; i < 63; i++)
-			sum += m_spd[i];
-		m_spd[63] = sum;
-		m_spd[126] = 0x64;   // 100 MHz
-		m_spd[127] = 0x87;   // CL2/CL3, clock 0-3
+		sdram_spd_generate(m_spd, m_rows, m_cols, m_banks, m_ranks);
 
 		for (unsigned i = 0; i < m_ranks; i++)
 		{

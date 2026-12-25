@@ -26,6 +26,7 @@
 #include "machine/am9517a.h"
 #include "cpu/i386/i386.h"
 #include "machine/at.h"
+#include "machine/ram.h"
 
 class sis85c496_host_device : public pci_host_device {
 public:
@@ -45,6 +46,8 @@ public:
 
 	void set_cpu_tag(const char *tag);
 	void set_ram_size(int ram_size);
+	// take size and memory from a RAM device instead of set_ram_size
+	template <typename T> void set_ram_tag(T &&tag) { m_ram_dev.set_tag(std::forward<T>(tag)); }
 
 	void pc_pirqa_w(int state);
 	void pc_pirqb_w(int state);
@@ -115,7 +118,9 @@ private:
 	uint8_t m_pirqrc[4];
 
 	int ram_size;
+	optional_device<ram_device> m_ram_dev;
 	std::vector<uint32_t> ram;
+	uint32_t *m_ram;
 	uint32_t m_mailbox;
 	uint8_t m_bios_config, m_dram_config, m_isa_decoder;
 	uint16_t m_shadctrl;
