@@ -78,6 +78,7 @@ protected:
 	void map_dram(address_space *memory_space);
 	void map_dram_range(address_space *memory_space, offs_t start, offs_t end, offs_t ramoffs);
 	void map_shadowram(address_space *memory_space, offs_t addrstart, offs_t addrend, void *baseptr);
+	void map_fseg(address_space *memory_space);
 
 	virtual void reset_all_mappings() override;
 
@@ -140,7 +141,7 @@ private:
 	uint8_t isa_decoder_r() { return m_isa_decoder; }
 	void isa_decoder_w(uint8_t data) { m_isa_decoder = data; remap_cb(); }
 	uint16_t shadow_config_r() { return m_shadctrl; }
-	void shadow_config_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0) { COMBINE_DATA(&m_shadctrl); logerror("SiS496: %04x to shadow control\n", m_shadctrl); remap_cb(); }
+	void shadow_config_w(offs_t offset, uint16_t data, uint16_t mem_mask = ~0);
 	uint8_t smram_ctrl_r() { return m_smramctrl; }
 	void smram_ctrl_w(uint8_t data) { m_smramctrl = data; remap_cb(); }
 	uint16_t ide_vesa_config_r() { return m_ide_vesa_ctrl; }

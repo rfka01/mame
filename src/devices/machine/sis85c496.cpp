@@ -375,26 +375,7 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 	if (m_bios_config & 0x20)
 	{
 		map_bios(memory_space, 0xffff0000, 0xffffffff);
-
-		if ((m_shadctrl & 0xc0) == 0)
-		{
-			map_bios(memory_space, 0x000f0000, 0x000fffff);
-			logerror("SiS496: BIOS at Fxxxx\n");
-		}
-		else    // at least one 32K block has shadow memory
-		{
-			if (m_shadctrl & 0x80)
-			{
-				logerror("SiS496: shadow RAM at f8000\n");
-				map_shadowram(memory_space, 0x000f8000, 0x000fffff, &m_ram[0x000f8000/4]);
-			}
-
-			if (m_shadctrl & 0x40)
-			{
-				logerror("SiS496: shadow RAM at f0000\n");
-				map_shadowram(memory_space, 0x000f0000, 0x000f7fff, &m_ram[0x000f0000/4]);
-			}
-		}
+		map_fseg(memory_space);
 	}
 
 	if (m_shadctrl & 0x08)
@@ -466,6 +447,51 @@ void sis85c496_host_device::map_extra(uint64_t memory_window_start, uint64_t mem
 		}
 	}
 
+}
+
+// F0000-FFFFF: BIOS ROM or shadow RAM
+void sis85c496_host_device::map_fseg(address_space *memory_space)
+{
+	if ((m_shadctrl & 0xc0) == 0)
+	{
+		map_bios(memory_space, 0x000f0000, 0x000fffff);
+		logerror("SiS496: BIOS at Fxxxx\n");
+	}
+	else    // at least one 32K block has shadow memory
+	{
+		if (m_shadctrl & 0x80)
+		{
+			logerror("SiS496: shadow RAM at f8000\n");
+			map_shadowram(memory_space, 0x000f8000, 0x000fffff, &m_ram[0x000f8000/4]);
+		}
+		else
+			map_bios(memory_space, 0x000f8000, 0x000fffff);
+
+		if (m_shadctrl & 0x40)
+		{
+			logerror("SiS496: shadow RAM at f0000\n");
+			map_shadowram(memory_space, 0x000f0000, 0x000f7fff, &m_ram[0x000f0000/4]);
+		}
+		else
+			map_bios(memory_space, 0x000f0000, 0x000f7fff);
+	}
+}
+
+void sis85c496_host_device::shadow_config_w(offs_t offset, uint16_t data, uint16_t mem_mask)
+{
+	const uint16_t old = m_shadctrl;
+	COMBINE_DATA(&m_shadctrl);
+	if (m_shadctrl == old)
+		return;
+	logerror("SiS496: %04x to shadow control\n", m_shadctrl);
+
+	// AMI BIOSes toggle the F-segment shadow tens of thousands of times during POST,
+	// so only remap that segment when nothing else changed instead of regenerating
+	// the whole PCI memory map
+	if (((m_shadctrl ^ old) & ~0x00c0) == 0 && (m_bios_config & 0x20))
+		map_fseg(&m_maincpu->space(AS_PROGRAM));
+	else
+		remap_cb();
 }
 
 void sis85c496_host_device::map_dram_range(address_space *memory_space, offs_t start, offs_t end, offs_t ramoffs)
