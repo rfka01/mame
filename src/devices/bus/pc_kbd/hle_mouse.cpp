@@ -159,6 +159,13 @@ void hle_ps2_mouse_device::serial(s32 param)
 	// host may inhibit device communication by holding the clock low for 100µs
 	if (!clock_signal() && clock_held(100))
 	{
+		// a transmission aborted before the 11th clock is repeated later
+		if (m_state >= TX_CLOCK_LO0 && (m_bit < 10 || (m_bit == 10 && m_state == TX_CLOCK_LO0)))
+		{
+			LOGMASKED(LOG_RXTX, "tx aborted data 0x%02x\n", m_data);
+			m_tx_pos--;
+		}
+
 		m_state = IDLE;
 
 		// release clock and data lines
@@ -181,8 +188,10 @@ void hle_ps2_mouse_device::serial(s32 param)
 			if (m_tx_pos == m_tx_len)
 				m_serial->enable(false);
 			else
-				// device may transmit after clock is high for 50µs
-				if (clock_held(50))
+				// device may transmit after clock is high for 50µs, real devices leave
+				// a longer gap between bytes and some controller firmware (80C51SL)
+				// relies on it
+				if (clock_held(300))
 					m_state = TX_START;
 		}
 		break;
@@ -298,6 +307,16 @@ void hle_ps2_mouse_device::serial(s32 param)
 		break;
 
 	case TX_CLOCK_HI1:
+		if (!clock_signal() && m_bit < 10)
+		{
+			// the host holds the clock low before the 11th clock, abort and repeat the byte later
+			LOGMASKED(LOG_RXTX, "tx inhibited data 0x%02x bit %d\n", m_data, m_bit);
+			m_tx_pos--;
+			m_state = IDLE;
+			m_pc_kbdc->data_write_from_kb(1);
+			break;
+		}
+
 		switch (m_bit)
 		{
 		case 8: // parity bit

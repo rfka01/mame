@@ -2810,11 +2810,14 @@ void i386_device::leave_smm()
 	REG32(ESI) = READ32(smram_state + SMRAM_ESI);
 	REG32(EDI) = READ32(smram_state + SMRAM_EDI);
 	m_eip = READ32(smram_state + SMRAM_EIP);
-	m_eflags = READ32(smram_state + SMRAM_EFLAGS);
+	set_flags(READ32(smram_state + SMRAM_EFLAGS));
 	m_cr[3] = READ32(smram_state + SMRAM_CR3);
 	m_cr[0] = READ32(smram_state + SMRAM_CR0);
 
-	m_CPL = (m_sreg[SS].flags >> 5) & 3; // cpl == dpl of ss
+	if (V8086_MODE)
+		m_CPL = 3;
+	else
+		m_CPL = (m_sreg[SS].flags >> 5) & 3; // cpl == dpl of ss
 
 	for (int i = 0; i <= GS; i++)
 	{
