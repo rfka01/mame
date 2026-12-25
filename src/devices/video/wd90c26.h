@@ -57,6 +57,9 @@ private:
 	u8 m_pr41_vexp = 0;
 	u8 m_pr44_refresh = 0;
 	u8 m_pr22_23_scratch[2]{};
+	u8 m_seq2x[16]{};
+
+	void update_high_color();
 };
 
 DECLARE_DEVICE_TYPE(WD90C26, wd90c26_vga_device)

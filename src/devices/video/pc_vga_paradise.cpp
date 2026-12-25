@@ -94,9 +94,11 @@ uint8_t pvga1a_vga_device::mem_r(offs_t offset)
 {
 	if (svga.rgb8_en)
 	{
-		const u16 bank = BIT(m_memory_size, 3) && !BIT(offset, 15) ? m_pr0b : m_pr0a;
-		//const u32 mask = BIT(m_memory_size, 3) ? 0x7fff : 0xffff;
-		return svga_device::mem_linear_r((offset & 0x7fff) + (bank * 0x1000));
+		// PR1 bit 3 = 0: PR0A applies to the whole window, otherwise A15 selects PR0A
+		const bool dual = BIT(m_memory_size, 3);
+		const u16 bank = dual && !BIT(offset, 15) ? m_pr0b : m_pr0a;
+		const u32 mask = dual ? 0x7fff : 0xffff;
+		return svga_device::mem_linear_r((offset & mask) + (bank * 0x1000));
 	}
 	return svga_device::mem_r(offset);
 }
@@ -107,9 +109,10 @@ void pvga1a_vga_device::mem_w(offs_t offset, uint8_t data)
 	// Should also enable thru bits 5-4 of PR1 but instead SW seems to use 7-6!?
 	if (svga.rgb8_en)
 	{
-		const u16 bank = BIT(m_memory_size, 3) && !BIT(offset, 15) ? m_pr0b : m_pr0a;
-		//const u32 mask = BIT(m_memory_size, 3) ? 0x7fff : 0xffff;
-		svga_device::mem_linear_w((offset & 0x7fff) + (bank * 0x1000), data);
+		const bool dual = BIT(m_memory_size, 3);
+		const u16 bank = dual && !BIT(offset, 15) ? m_pr0b : m_pr0a;
+		const u32 mask = dual ? 0x7fff : 0xffff;
+		svga_device::mem_linear_w((offset & mask) + (bank * 0x1000), data);
 		return;
 	}
 	svga_device::mem_w(offset, data);

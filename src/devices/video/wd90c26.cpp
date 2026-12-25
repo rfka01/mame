@@ -169,6 +169,7 @@ void wd90c24a_vga_device::device_start()
 	save_item(NAME(m_pr41_vexp));
 	save_item(NAME(m_pr44_refresh));
 	save_item(NAME(m_pr22_23_scratch));
+	save_item(NAME(m_seq2x));
 }
 
 void wd90c24a_vga_device::device_reset()
@@ -186,6 +187,24 @@ void wd90c24a_vga_device::device_reset()
 	m_pr41_vexp = 0;
 	m_pr44_refresh = 0;
 	m_pr22_23_scratch[0] = m_pr22_23_scratch[1] = 0;
+	std::fill(std::begin(m_seq2x), std::end(m_seq2x), 0);
+	update_high_color();
+}
+
+/*
+ * PR58A Memory Map to I/O Register for BLT Access in Local Bus (3C5.26h)
+ *
+ * ---x ---- High color shift control (16 bits at a time)
+ * ---- xx-- TRCLR: 00 palette, 01 5-6-5, 10 6-5-5, 11 5-5-5
+ * ---- --xx Map display memory to I/O ports 23C0h-23C5h (BITBLT, not implemented)
+ *
+ * TODO: 6-5-5 is shown as 5-6-5
+ */
+void wd90c24a_vga_device::update_high_color()
+{
+	const u8 trclr = (m_seq2x[6] >> 2) & 3;
+	svga.rgb15_en = (trclr == 3);
+	svga.rgb16_en = (trclr == 1) || (trclr == 2);
 }
 
 void wd90c24a_vga_device::sequencer_map(address_map &map)
@@ -196,6 +215,18 @@ void wd90c24a_vga_device::sequencer_map(address_map &map)
 	m_ext_seq_view[1](0x08, 0x09).lrw8(
 		NAME([this] (offs_t offset) { return m_pr22_23_scratch[offset]; }),
 		NAME([this] (offs_t offset, u8 data) { m_pr22_23_scratch[offset] = data; })
+	);
+	// PR58 and up (20h-2Fh), only reachable while PR20 is unlocked (index mask)
+	map(0x20, 0x2f).lrw8(
+		NAME([this] (offs_t offset) { return m_seq2x[offset]; }),
+		NAME([this] (offs_t offset, u8 data) {
+			m_seq2x[offset] = data;
+			if (offset == 6)
+			{
+				LOG("PR58A W %02x\n", data);
+				update_high_color();
+			}
+		})
 	);
 }
 
