@@ -151,6 +151,8 @@ public:
 	atirageiidvd_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 
 protected:
+	atirageiidvd_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
+
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
@@ -172,6 +174,17 @@ private:
 	offs_t vga_aperture_addr(offs_t offset, u32 sel) const;
 };
 
+// 3D Rage Pro (Turbo) AGP 2X card for PCs, with VGA BIOS and the legacy VGA interface
+class atiragepro_agp_device : public atirageiidvd_device
+{
+public:
+	atiragepro_agp_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+
+protected:
+	virtual void device_start() override ATTR_COLD;
+	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
+};
+
 class atiragepro_device : public atirage_device
 {
 public:
@@ -186,5 +199,6 @@ DECLARE_DEVICE_TYPE(ATI_RAGEII, atirageii_device)
 DECLARE_DEVICE_TYPE(ATI_RAGEIIC, atirageiic_device)
 DECLARE_DEVICE_TYPE(ATI_RAGEIIDVD, atirageiidvd_device)
 DECLARE_DEVICE_TYPE(ATI_RAGEPRO, atiragepro_device)
+DECLARE_DEVICE_TYPE(ATI_RAGEPRO_AGP, atiragepro_agp_device)
 
 #endif

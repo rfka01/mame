@@ -19,6 +19,7 @@
 
 #include "emu.h"
 
+#include "bus/dimm/dimm.h"
 #include "bus/isa/isa_cards.h"
 #include "bus/pci/pci_slot.h"
 #include "bus/rs232/hlemouse.h"
@@ -89,9 +90,12 @@ private:
 	static void winbond_superio_config(device_t *device);
 	static void ite_superio_config(device_t *device);
 	static void national_superio_config(device_t *device);
+
+	optional_device_array<sdr_sdram_slot_device, 4> m_dimm;
 };
 
 pcipc_state::pcipc_state(const machine_config &mconfig, device_type type, const char *tag) : driver_device(mconfig, type, tag)
+	, m_dimm(*this, "dimm%u", 0U)
 {
 }
 
@@ -872,18 +876,6 @@ void pcipc_state::se440bx2(machine_config &config)
 }
 
 
-// SPD of a 64 MB unbuffered PC66/PC100 SDRAM DIMM (8 x 64 Mbit, 4 internal banks, CL2/3)
-static const u8 d981_spd_64m[256] = {
-	0x80, 0x08, 0x04, 0x0c, 0x09, 0x01, 0x40, 0x00, 0x01, 0xa0, 0x60, 0x00, 0x80, 0x08, 0x00, 0x01,
-	0x8f, 0x04, 0x06, 0x01, 0x01, 0x00, 0x0e, 0xf0, 0x70, 0x00, 0x00, 0x14, 0x0f, 0x14, 0x2d, 0x10,
-	0x20, 0x10, 0x20, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x5b,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0xad,
-};
-
 void pcipc_state::d981(machine_config &config)
 {
 	// Slot 1, 66 MHz bus
@@ -895,10 +887,15 @@ void pcipc_state::d981(machine_config &config)
 	maincpu.smiact().append("pci:07.0", FUNC(i82371eb_isa_device::smiact_w));
 
 	PCI_ROOT(config, "pci");
-	I82443LX_HOST(config, "pci:00.0", 0, "maincpu", 64*1024*1024).set_drb_decode(8*1024*1024);
+	// memory comes from the DIMM sockets
+	i82443lx_host_device &host(I82443LX_HOST(config, "pci:00.0", 0, "maincpu", 0));
+	host.set_drb_decode(8*1024*1024);
+	for (int i = 0; i < 4; i++)
+		host.set_dimm_slot(i, m_dimm[i]);
 	I82443LX_BRIDGE(config, "pci:01.0", 0);
 
 	i82371eb_isa_device &isa(I82371EB_ISA(config, "pci:07.0", "maincpu", true));
+	isa.apm_sts().set("pci:07.3:acpi", FUNC(acpi_piix4_device::apm_sts_w));
 	isa.set_bios_window(0x20000);
 	isa.bios_page_w(1);
 	isa.boot_state_hook().set(FUNC(pcipc_state::boot_state_phoenix_ver40_rev6_w));
@@ -912,8 +909,13 @@ void pcipc_state::d981(machine_config &config)
 	I82371EB_USB (config, "pci:07.2");
 	I82371EB_ACPI(config, "pci:07.3").apmc_en().set("pci:07.0", FUNC(i82371eb_isa_device::apmc_en_w));
 	ACPI_PIIX4   (config, "pci:07.3:acpi");
-	// the BIOS reads the SPD of the DIMM sockets at 54h-57h
-	SMBUS        (config, "pci:07.3:smbus", 0).set_spd_data(0x54, d981_spd_64m);
+	// the BIOS reads the SPD of the DIMM sockets at 54h-57h; the fourth socket is optional
+	smbus_device &smbus(SMBUS(config, "pci:07.3:smbus", 0));
+	for (int i = 0; i < 4; i++)
+	{
+		SDR_SDRAM_SLOT(config, m_dimm[i], i ? nullptr : "sdram_64mb");
+		smbus.set_dimm_slot(0x54 + i, m_dimm[i]);
+	}
 
 	ISA16_SLOT(config, "board4", 0, "pci:07.0:isabus", isa_internal_devices, "pc87317", true).set_option_machine_config("pc87317", national_superio_config);
 	ISA16_SLOT(config, "isa1",   0, "pci:07.0:isabus", pc_isa16_cards, nullptr, false);
@@ -933,10 +935,13 @@ void pcipc_state::d981(machine_config &config)
 	serport1.ri_handler().set("board4:pc87317", FUNC(pc87317_device::nri2_w));
 	serport1.cts_handler().set("board4:pc87317", FUNC(pc87317_device::ncts2_w));
 
-	PCI_SLOT(config, "pci:01.0:0", agp_cards, 0, 0, 1, 2, 3, "laguna3d");
-	PCI_SLOT(config, "pci:1", pci_cards, 13, 0, 1, 2, 3, nullptr);
-	PCI_SLOT(config, "pci:2", pci_cards, 14, 1, 2, 3, 0, nullptr);
-	PCI_SLOT(config, "pci:3", pci_cards, 15, 2, 3, 0, 1, nullptr);
+	PCI_SLOT(config, "pci:01.0:0", agp_cards, 0, 0, 1, 2, 3, "ragepro_agp");
+	// the BIOS configures cards at devices 0Eh, 10h, 12h and 14h; it treats 0Dh as the onboard
+	// SCSI controller of the D981-A (AIC-7880, not emulated). INTx# rotation is a guess.
+	PCI_SLOT(config, "pci:1", pci_cards, 14, 0, 1, 2, 3, nullptr);
+	PCI_SLOT(config, "pci:2", pci_cards, 16, 1, 2, 3, 0, nullptr);
+	PCI_SLOT(config, "pci:3", pci_cards, 18, 2, 3, 0, 1, nullptr);
+	PCI_SLOT(config, "pci:4", pci_cards, 20, 3, 0, 1, 2, nullptr);
 
 	x86_softlists(config);
 }

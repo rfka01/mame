@@ -25,6 +25,10 @@ class vanguard_vs46417801btgc_8l_device : public spd_dimm_device
 public:
 	vanguard_vs46417801btgc_8l_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
+	virtual unsigned rank_count() const override { return 2; }
+	virtual uint8_t *rank_base(unsigned rank) override { return rank ? m_rank1.target() : m_rank0.target(); }
+	virtual uint32_t rank_size(unsigned rank) const override { return rank ? m_rank1.bytes() : m_rank0.bytes(); }
+
 protected:
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
 
@@ -62,6 +66,10 @@ class micron_mt18lsdt1664ag_133d2_device : public spd_dimm_device
 public:
 	micron_mt18lsdt1664ag_133d2_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
+	virtual unsigned rank_count() const override { return 1; }
+	virtual uint8_t *rank_base(unsigned rank) override { return rank ? nullptr : m_rank0.target(); }
+	virtual uint32_t rank_size(unsigned rank) const override { return rank ? 0 : m_rank0.bytes(); }
+
 protected:
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
 
@@ -88,6 +96,123 @@ const tiny_rom_entry *micron_mt18lsdt1664ag_133d2_device::device_rom_region() co
 DEFINE_DEVICE_TYPE_PRIVATE(DIMM_MICRON_128MB_PC133, spd_dimm_device, micron_mt18lsdt1664ag_133d2_device, "micron_mt18lsdt1664ag_133d2", "Micron MT18LSDT1664AG-133D2 (SDR, 128 MB, PC133)")
 
 
+
+// Generic unbuffered PC100 SDRAM modules without a dumped SPD EEPROM: the
+// contents follow the Intel PC SDRAM SPD specification 1.2 for the
+// organisation of the module (also good for 66 MHz, CL2 at 15 ns)
+
+class generic_sdram_dimm_device : public device_t, public device_dimm_interface
+{
+public:
+	virtual uint8_t read_data(uint16_t offset) override { return offset < 256 ? m_spd[offset] : 0xff; }
+
+	virtual unsigned rank_count() const override { return m_ranks; }
+	virtual uint8_t *rank_base(unsigned rank) override { return rank < m_ranks ? &m_ram[rank][0] : nullptr; }
+	virtual uint32_t rank_size(unsigned rank) const override { return rank < m_ranks ? m_rank_bytes : 0; }
+
+protected:
+	// row and column address bits, internal banks and ranks
+	generic_sdram_dimm_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock,
+			unsigned rows, unsigned cols, unsigned banks, unsigned ranks) :
+		device_t(mconfig, type, tag, owner, clock),
+		device_dimm_interface(mconfig, *this),
+		m_rows(rows), m_cols(cols), m_banks(banks), m_ranks(ranks),
+		m_rank_bytes((uint32_t(1) << (rows + cols)) * banks * 8)
+	{
+	}
+
+	virtual void device_start() override ATTR_COLD
+	{
+		std::fill(std::begin(m_spd), std::end(m_spd), 0);
+		m_spd[0] = 0x80;     // 128 bytes used
+		m_spd[1] = 0x08;     // 256 bytes EEPROM
+		m_spd[2] = 0x04;     // SDRAM
+		m_spd[3] = m_rows;   // row address bits
+		m_spd[4] = m_cols;   // column address bits
+		m_spd[5] = m_ranks;  // module rows
+		m_spd[6] = 64;       // data width
+		m_spd[8] = 0x01;     // LVTTL
+		m_spd[9] = 0xa0;     // tCK 10 ns at highest CL
+		m_spd[10] = 0x60;    // tAC 6 ns
+		m_spd[11] = 0x00;    // non-ECC
+		m_spd[12] = 0x80;    // refresh 15.625 us, self refresh
+		m_spd[13] = (m_cols == 8) ? 16 : 8; // chip width: the 32 MB module uses x16 chips
+		m_spd[15] = 0x01;    // tCCD 1 clock
+		m_spd[16] = 0x8f;    // burst 1, 2, 4, 8, page
+		m_spd[17] = m_banks; // internal banks
+		m_spd[18] = 0x06;    // CL 2, 3
+		m_spd[19] = 0x01;    // CS latency 0
+		m_spd[20] = 0x01;    // WE latency 0
+		m_spd[22] = 0x0e;    // write/read burst, precharge all, auto precharge
+		m_spd[23] = 0xf0;    // tCK 15 ns at CL-1
+		m_spd[24] = 0x70;    // tAC 7 ns at CL-1
+		m_spd[27] = 20;      // tRP
+		m_spd[28] = 15;      // tRRD
+		m_spd[29] = 20;      // tRCD
+		m_spd[30] = 45;      // tRAS
+		m_spd[31] = (m_rank_bytes >> 22) & 0xff; // rank density in 4 MB units, one bit
+		m_spd[32] = 0x20;    // address/command setup/hold
+		m_spd[33] = 0x10;
+		m_spd[34] = 0x20;    // data setup/hold
+		m_spd[35] = 0x10;
+		m_spd[62] = 0x12;    // SPD revision 1.2
+		uint8_t sum = 0;
+		for (int i = 0; i < 63; i++)
+			sum += m_spd[i];
+		m_spd[63] = sum;
+		m_spd[126] = 0x64;   // 100 MHz
+		m_spd[127] = 0x87;   // CL2/CL3, clock 0-3
+
+		for (unsigned i = 0; i < m_ranks; i++)
+		{
+			m_ram[i].resize(m_rank_bytes);
+			save_item(NAME(m_ram[i]), i);
+		}
+	}
+
+private:
+	const unsigned m_rows, m_cols, m_banks, m_ranks;
+	const uint32_t m_rank_bytes;
+	uint8_t m_spd[256];
+	std::vector<uint8_t> m_ram[2];
+};
+
+template <unsigned Rows, unsigned Cols, unsigned Banks, unsigned Ranks>
+class generic_sdram_dimm_t : public generic_sdram_dimm_device
+{
+public:
+	generic_sdram_dimm_t(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock) :
+		generic_sdram_dimm_device(mconfig, type, tag, owner, clock, Rows, Cols, Banks, Ranks)
+	{
+	}
+};
+
+#define GENERIC_SDRAM(name, rows, cols, banks, ranks) \
+	class name##_device : public generic_sdram_dimm_t<rows, cols, banks, ranks> \
+	{ \
+	public: \
+		name##_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock); \
+	};
+
+GENERIC_SDRAM(sdram_16mb, 11, 9, 2, 1)
+GENERIC_SDRAM(sdram_32mb, 12, 8, 4, 1)
+GENERIC_SDRAM(sdram_64mb, 12, 9, 4, 1)
+GENERIC_SDRAM(sdram_128mb, 12, 9, 4, 2)
+
+sdram_16mb_device::sdram_16mb_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+	generic_sdram_dimm_t(mconfig, DIMM_SDRAM_16MB, tag, owner, clock) { }
+sdram_32mb_device::sdram_32mb_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+	generic_sdram_dimm_t(mconfig, DIMM_SDRAM_32MB, tag, owner, clock) { }
+sdram_64mb_device::sdram_64mb_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+	generic_sdram_dimm_t(mconfig, DIMM_SDRAM_64MB, tag, owner, clock) { }
+sdram_128mb_device::sdram_128mb_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+	generic_sdram_dimm_t(mconfig, DIMM_SDRAM_128MB, tag, owner, clock) { }
+
+DEFINE_DEVICE_TYPE_PRIVATE(DIMM_SDRAM_16MB,  device_t, sdram_16mb_device,  "dimm_sdram_16mb",  "Generic SDRAM DIMM (SDR, 16 MB, 16 Mbit, 1 rank, PC100)")
+DEFINE_DEVICE_TYPE_PRIVATE(DIMM_SDRAM_32MB,  device_t, sdram_32mb_device,  "dimm_sdram_32mb",  "Generic SDRAM DIMM (SDR, 32 MB, 64 Mbit x16, 1 rank, PC100)")
+DEFINE_DEVICE_TYPE_PRIVATE(DIMM_SDRAM_64MB,  device_t, sdram_64mb_device,  "dimm_sdram_64mb",  "Generic SDRAM DIMM (SDR, 64 MB, 64 Mbit x8, 1 rank, PC100)")
+DEFINE_DEVICE_TYPE_PRIVATE(DIMM_SDRAM_128MB, device_t, sdram_128mb_device, "dimm_sdram_128mb", "Generic SDRAM DIMM (SDR, 128 MB, 64 Mbit x8, 2 ranks, PC100)")
+
 //**************************************************************************
 //  DDR SDRAM
 //**************************************************************************
@@ -101,6 +226,10 @@ class infineon_hys64d32309gu_6_device : public spd_dimm_device
 {
 public:
 	infineon_hys64d32309gu_6_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
+
+	virtual unsigned rank_count() const override { return 1; }
+	virtual uint8_t *rank_base(unsigned rank) override { return rank ? nullptr : m_rank0.target(); }
+	virtual uint32_t rank_size(unsigned rank) const override { return rank ? 0 : m_rank0.bytes(); }
 
 protected:
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
@@ -136,6 +265,10 @@ void sdr_sdram_modules(device_slot_interface &device)
 {
 	device.option_add("vanguard_32mb_pc100", DIMM_VANGUARD_32MB_PC100);
 	device.option_add("micron_128mb_pc133", DIMM_MICRON_128MB_PC133);
+	device.option_add("sdram_16mb", DIMM_SDRAM_16MB);
+	device.option_add("sdram_32mb", DIMM_SDRAM_32MB);
+	device.option_add("sdram_64mb", DIMM_SDRAM_64MB);
+	device.option_add("sdram_128mb", DIMM_SDRAM_128MB);
 }
 
 void ddr_sdram_modules(device_slot_interface &device)

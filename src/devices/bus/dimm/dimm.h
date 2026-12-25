@@ -29,6 +29,9 @@ public:
 	void sda_w(int state);
 	void scl_w(int state);
 
+	// the installed module, or nullptr for an empty socket
+	device_dimm_interface *module() const { return get_card_device(); }
+
 protected:
 	dimm_slot_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
 	virtual ~dimm_slot_device();
@@ -77,6 +80,14 @@ public:
 	virtual void scl_w(int state) { scl_write(state); };
 
 	void set_address(uint8_t address) { i2c_hle_interface::set_address(address); }
+
+	// byte access to the SPD EEPROM, for SMBus host controllers emulated at transaction level
+	uint8_t spd_read(uint8_t offset) { return read_data(offset); }
+
+	// memory of the module, for memory controllers: one block per rank (side)
+	virtual unsigned rank_count() const { return 0; }
+	virtual uint8_t *rank_base(unsigned rank) { return nullptr; }
+	virtual uint32_t rank_size(unsigned rank) const { return 0; }
 
 protected:
 	device_dimm_interface(const machine_config &mconfig, device_t &device);

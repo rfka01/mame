@@ -35,6 +35,7 @@ i82439hx_host_device::i82439hx_host_device(const machine_config &mconfig, device
 	, cpu(*this, finder_base::DUMMY_TAG)
 	, m_ram_dev(*this, finder_base::DUMMY_TAG)
 	, m_ram(nullptr)
+	, m_dimm(*this, { finder_base::DUMMY_TAG, finder_base::DUMMY_TAG, finder_base::DUMMY_TAG, finder_base::DUMMY_TAG })
 {
 }
 
@@ -74,6 +75,7 @@ void i82439hx_host_device::device_start()
 		ram.resize(ram_size/4);
 		m_ram = ram.data();
 	}
+	m_ram_base = m_ram;
 }
 
 void i82439hx_host_device::reset_all_mappings()
@@ -118,90 +120,93 @@ void i82439hx_host_device::map_extra(uint64_t memory_window_start, uint64_t memo
 
 	auto [memory_hole_lower, memory_hole_upper] = read_memory_holes();
 
-	// memory hole at 512-640 kbytes
-	if(memory_hole_lower)
-		memory_space->install_ram      (0x00000000, 0x0007ffff, &m_ram[0x00000000/4]);
-	else
-		memory_space->install_ram      (0x00000000, 0x0009ffff, &m_ram[0x00000000/4]);
-
-	// assume that map_extra of the northbridge is called after the video card has mapped its memory here
-	if (smram & 0x08)
-	{
-		if (smiact_n == 0)
-			memory_space->install_ram(0x000a0000, 0x000bffff, &m_ram[0x000a0000 / 4]);
-		else
-			if (smram & 0x40)
-				memory_space->install_ram(0x000a0000, 0x000bffff, &m_ram[0x000a0000 / 4]);
+	if(m_drb_unit) {
+		if(!m_rows_valid)
+			collect_rows();
+		// the first row with a non-empty range starts at address 0
+		m_ram = nullptr;
+		for(int row = 0; row < 8; row++)
+			if(drb[row]) {
+				m_ram = m_row_size[row] ? m_row_ptr[row] : nullptr;
+				break;
+			}
 	}
 
-	// assume that map_extra of the northbridge is called after the one of the southbridge
-	if(pam[1] & 0x01)
-		memory_space->install_rom      (0x000c0000, 0x000c3fff, &m_ram[0x000c0000/4]);
-	if(pam[1] & 0x02)
-		memory_space->install_writeonly(0x000c0000, 0x000c3fff, &m_ram[0x000c0000/4]);
-	if(pam[1] & 0x10)
-		memory_space->install_rom      (0x000c4000, 0x000c7fff, &m_ram[0x000c4000/4]);
-	if(pam[1] & 0x20)
-		memory_space->install_writeonly(0x000c4000, 0x000c7fff, &m_ram[0x000c4000/4]);
-	if(pam[2] & 0x01)
-		memory_space->install_rom      (0x000c8000, 0x000cbfff, &m_ram[0x000c8000/4]);
-	if(pam[2] & 0x02)
-		memory_space->install_writeonly(0x000c8000, 0x000cbfff, &m_ram[0x000c8000/4]);
-	if(pam[2] & 0x10)
-		memory_space->install_rom      (0x000cc000, 0x000cffff, &m_ram[0x000cc000/4]);
-	if(pam[2] & 0x20)
-		memory_space->install_writeonly(0x000cc000, 0x000cffff, &m_ram[0x000cc000/4]);
-	if(pam[3] & 0x01)
-		memory_space->install_rom      (0x000d0000, 0x000d3fff, &m_ram[0x000d0000/4]);
-	if(pam[3] & 0x02)
-		memory_space->install_writeonly(0x000d0000, 0x000d3fff, &m_ram[0x000d0000/4]);
-	if(pam[3] & 0x10)
-		memory_space->install_rom      (0x000d4000, 0x000d7fff, &m_ram[0x000d4000/4]);
-	if(pam[3] & 0x20)
-		memory_space->install_writeonly(0x000d4000, 0x000d7fff, &m_ram[0x000d4000/4]);
-	if(pam[4] & 0x01)
-		memory_space->install_rom      (0x000d8000, 0x000dbfff, &m_ram[0x000d8000/4]);
-	if(pam[4] & 0x02)
-		memory_space->install_writeonly(0x000d8000, 0x000dbfff, &m_ram[0x000d8000/4]);
-	if(pam[4] & 0x10)
-		memory_space->install_rom      (0x000dc000, 0x000dffff, &m_ram[0x000dc000/4]);
-	if(pam[4] & 0x20)
-		memory_space->install_writeonly(0x000dc000, 0x000dffff, &m_ram[0x000dc000/4]);
-	if(pam[5] & 0x01)
-		memory_space->install_rom      (0x000e0000, 0x000e3fff, &m_ram[0x000e0000/4]);
-	if(pam[5] & 0x02)
-		memory_space->install_writeonly(0x000e0000, 0x000e3fff, &m_ram[0x000e0000/4]);
-	if(pam[5] & 0x10)
-		memory_space->install_rom      (0x000e4000, 0x000e7fff, &m_ram[0x000e4000/4]);
-	if(pam[5] & 0x20)
-		memory_space->install_writeonly(0x000e4000, 0x000e7fff, &m_ram[0x000e4000/4]);
-	if(pam[6] & 0x01)
-		memory_space->install_rom      (0x000e8000, 0x000ebfff, &m_ram[0x000e8000/4]);
-	if(pam[6] & 0x02)
-		memory_space->install_writeonly(0x000e8000, 0x000ebfff, &m_ram[0x000e8000/4]);
-	if(pam[6] & 0x10)
-		memory_space->install_rom      (0x000ec000, 0x000effff, &m_ram[0x000ec000/4]);
-	if(pam[6] & 0x20)
-		memory_space->install_writeonly(0x000ec000, 0x000effff, &m_ram[0x000ec000/4]);
-	if(pam[0] & 0x10)
-		memory_space->install_rom      (0x000f0000, 0x000fffff, &m_ram[0x000f0000/4]);
-	if(pam[0] & 0x20)
-		memory_space->install_writeonly(0x000f0000, 0x000fffff, &m_ram[0x000f0000/4]);
+	if(m_ram) {
+
+		// memory hole at 512-640 kbytes
+		if(memory_hole_lower)
+			memory_space->install_ram      (0x00000000, 0x0007ffff, &m_ram[0x00000000/4]);
+		else
+			memory_space->install_ram      (0x00000000, 0x0009ffff, &m_ram[0x00000000/4]);
+
+		// assume that map_extra of the northbridge is called after the video card has mapped its memory here
+		if (smram & 0x08)
+		{
+			if (smiact_n == 0)
+				memory_space->install_ram(0x000a0000, 0x000bffff, &m_ram[0x000a0000 / 4]);
+			else
+				if (smram & 0x40)
+					memory_space->install_ram(0x000a0000, 0x000bffff, &m_ram[0x000a0000 / 4]);
+		}
+
+		// assume that map_extra of the northbridge is called after the one of the southbridge
+		if(pam[1] & 0x01)
+			memory_space->install_rom      (0x000c0000, 0x000c3fff, &m_ram[0x000c0000/4]);
+		if(pam[1] & 0x02)
+			memory_space->install_writeonly(0x000c0000, 0x000c3fff, &m_ram[0x000c0000/4]);
+		if(pam[1] & 0x10)
+			memory_space->install_rom      (0x000c4000, 0x000c7fff, &m_ram[0x000c4000/4]);
+		if(pam[1] & 0x20)
+			memory_space->install_writeonly(0x000c4000, 0x000c7fff, &m_ram[0x000c4000/4]);
+		if(pam[2] & 0x01)
+			memory_space->install_rom      (0x000c8000, 0x000cbfff, &m_ram[0x000c8000/4]);
+		if(pam[2] & 0x02)
+			memory_space->install_writeonly(0x000c8000, 0x000cbfff, &m_ram[0x000c8000/4]);
+		if(pam[2] & 0x10)
+			memory_space->install_rom      (0x000cc000, 0x000cffff, &m_ram[0x000cc000/4]);
+		if(pam[2] & 0x20)
+			memory_space->install_writeonly(0x000cc000, 0x000cffff, &m_ram[0x000cc000/4]);
+		if(pam[3] & 0x01)
+			memory_space->install_rom      (0x000d0000, 0x000d3fff, &m_ram[0x000d0000/4]);
+		if(pam[3] & 0x02)
+			memory_space->install_writeonly(0x000d0000, 0x000d3fff, &m_ram[0x000d0000/4]);
+		if(pam[3] & 0x10)
+			memory_space->install_rom      (0x000d4000, 0x000d7fff, &m_ram[0x000d4000/4]);
+		if(pam[3] & 0x20)
+			memory_space->install_writeonly(0x000d4000, 0x000d7fff, &m_ram[0x000d4000/4]);
+		if(pam[4] & 0x01)
+			memory_space->install_rom      (0x000d8000, 0x000dbfff, &m_ram[0x000d8000/4]);
+		if(pam[4] & 0x02)
+			memory_space->install_writeonly(0x000d8000, 0x000dbfff, &m_ram[0x000d8000/4]);
+		if(pam[4] & 0x10)
+			memory_space->install_rom      (0x000dc000, 0x000dffff, &m_ram[0x000dc000/4]);
+		if(pam[4] & 0x20)
+			memory_space->install_writeonly(0x000dc000, 0x000dffff, &m_ram[0x000dc000/4]);
+		if(pam[5] & 0x01)
+			memory_space->install_rom      (0x000e0000, 0x000e3fff, &m_ram[0x000e0000/4]);
+		if(pam[5] & 0x02)
+			memory_space->install_writeonly(0x000e0000, 0x000e3fff, &m_ram[0x000e0000/4]);
+		if(pam[5] & 0x10)
+			memory_space->install_rom      (0x000e4000, 0x000e7fff, &m_ram[0x000e4000/4]);
+		if(pam[5] & 0x20)
+			memory_space->install_writeonly(0x000e4000, 0x000e7fff, &m_ram[0x000e4000/4]);
+		if(pam[6] & 0x01)
+			memory_space->install_rom      (0x000e8000, 0x000ebfff, &m_ram[0x000e8000/4]);
+		if(pam[6] & 0x02)
+			memory_space->install_writeonly(0x000e8000, 0x000ebfff, &m_ram[0x000e8000/4]);
+		if(pam[6] & 0x10)
+			memory_space->install_rom      (0x000ec000, 0x000effff, &m_ram[0x000ec000/4]);
+		if(pam[6] & 0x20)
+			memory_space->install_writeonly(0x000ec000, 0x000effff, &m_ram[0x000ec000/4]);
+		if(pam[0] & 0x10)
+			memory_space->install_rom      (0x000f0000, 0x000fffff, &m_ram[0x000f0000/4]);
+		if(pam[0] & 0x20)
+			memory_space->install_writeonly(0x000f0000, 0x000fffff, &m_ram[0x000f0000/4]);
+	}
 
 	if(m_drb_unit) {
-		// row 0 holds all the RAM; a row larger than that sees it mirrored, as the upper
-		// address lines are not connected, and the other rows are empty
-		const u64 row_end = u64(drb[0]) * m_drb_unit;
-		for(u64 base = 0; base < row_end; base += ram_size) {
-			const u64 start = std::max<u64>(base, 0x00100000);
-			const u64 end = std::min<u64>(base + ram_size, row_end);
-			if(start < end)
-				memory_space->install_ram(start, end - 1, &m_ram[(start - base) / 4]);
-		}
-		if(!row_end)
-			memory_space->unmap_readwrite(0x00000000, 0x0009ffff);
-		if(!memory_hole_upper && row_end > 0x00f00000)
-			memory_space->unmap_readwrite(0x00f00000, 0x00ffffff);
+		map_rows(memory_space, memory_hole_upper);
 		return;
 	}
 
@@ -217,6 +222,48 @@ void i82439hx_host_device::map_extra(uint64_t memory_window_start, uint64_t memo
 		memory_space->install_ram      (0x01000000, ram_top - 1, &m_ram[0x01000000/4]);
 }
 
+
+void i82439hx_host_device::collect_rows()
+{
+	m_rows_valid = true;
+	bool dimms = false;
+	for(int slot = 0; slot < 4; slot++)
+		if(m_dimm[slot]) {
+			dimms = true;
+			device_dimm_interface *const module = m_dimm[slot]->module();
+			for(int rank = 0; rank < 2; rank++) {
+				const u32 size = module ? module->rank_size(rank) : 0;
+				m_row_ptr[slot * 2 + rank] = size ? reinterpret_cast<uint32_t *>(module->rank_base(rank)) : nullptr;
+				m_row_size[slot * 2 + rank] = size;
+			}
+		}
+	if(!dimms) {
+		m_row_ptr[0] = m_ram_base;
+		m_row_size[0] = ram_size;
+	}
+}
+
+void i82439hx_host_device::map_rows(address_space *memory_space, bool memory_hole_upper)
+{
+	// a row larger than its memory sees it mirrored, as the upper address lines are not
+	// connected; memory below 1 MB was mapped from the row at address 0 above
+	u64 row_start = 0;
+	for(int row = 0; row < 8; row++) {
+		const u64 row_end = u64(drb[row]) * m_drb_unit;
+		const u64 size = m_row_size[row];
+		if(row_end > row_start && size) {
+			for(u64 base = row_start; base < row_end; base += size) {
+				const u64 start = std::max<u64>(base, 0x00100000);
+				const u64 end = std::min<u64>(base + size, row_end);
+				if(start < end)
+					memory_space->install_ram(start, end - 1, &m_row_ptr[row][(start - base) / 4]);
+			}
+		}
+		row_start = std::max(row_start, row_end);
+	}
+	if(!memory_hole_upper)
+		memory_space->unmap_readwrite(0x00f00000, 0x00ffffff);
+}
 
 void i82439hx_host_device::status_w(offs_t offset, uint16_t data, uint16_t mem_mask)
 {

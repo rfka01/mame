@@ -159,6 +159,7 @@ void i82371sb_isa_device::device_config_complete()
 i82371sb_isa_device::i82371sb_isa_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
 	: pci_device(mconfig, type, tag, owner, clock)
 	, m_smi_callback(*this)
+	, m_apm_sts_callback(*this)
 	, m_nmi_callback(*this)
 	, m_stpclk_callback(*this)
 	, m_boot_state_hook(*this)
@@ -968,6 +969,7 @@ void i82371sb_isa_device::write_apmcapms(offs_t offset, uint8_t data)
 			smireq |= (1 << 7);
 		if (m_apmc_smi_en)
 		{
+			m_apm_sts_callback(1);
 			m_apmc_smi = true;
 			m_smi_callback(1);
 		}

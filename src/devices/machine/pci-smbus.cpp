@@ -30,6 +30,8 @@ void smbus_device::map(address_map &map)
 
 smbus_device::smbus_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: pci_device(mconfig, SMBUS, tag, owner, clock)
+	, m_dimm(*this, { finder_base::DUMMY_TAG, finder_base::DUMMY_TAG, finder_base::DUMMY_TAG, finder_base::DUMMY_TAG,
+			finder_base::DUMMY_TAG, finder_base::DUMMY_TAG, finder_base::DUMMY_TAG, finder_base::DUMMY_TAG })
 {
 }
 
@@ -123,12 +125,13 @@ void smbus_device::do_transaction()
 {
 	const u8 addr = xmit_slva >> 1;
 	const bool read = BIT(xmit_slva, 0);
-	const u8 *spd = ((addr & 0x78) == 0x50) ? m_spd[addr & 7] : nullptr;
+	device_dimm_interface *const dimm = ((addr & 0x78) == 0x50 && m_dimm[addr & 7]) ? m_dimm[addr & 7]->module() : nullptr;
 
 	// INTR on success, DEV_ERR when no slave acknowledges
 	hst_sts = (hst_sts & ~0x1e) | 0x04;
-	if(!spd)
+	if(!dimm)
 		return;
+	auto spd = [dimm] (u8 offset) { return dimm->spd_read(offset); };
 
 	u8 &ptr = m_spd_ptr[addr & 7];
 	switch(BIT(hst_cnt, 2, 3)) {
@@ -136,20 +139,20 @@ void smbus_device::do_transaction()
 		break;
 	case 1: // send/receive byte
 		if(read)
-			hst_d0 = spd[ptr++];
+			hst_d0 = spd(ptr++);
 		else
 			ptr = hst_cmd;
 		break;
 	case 2: // byte data
 		ptr = hst_cmd;
 		if(read)
-			hst_d0 = spd[ptr++];
+			hst_d0 = spd(ptr++);
 		break;
 	case 3: // word data
 		ptr = hst_cmd;
 		if(read) {
-			hst_d0 = spd[ptr++];
-			hst_d1 = spd[ptr++];
+			hst_d0 = spd(ptr++);
+			hst_d1 = spd(ptr++);
 		}
 		break;
 	default:

@@ -4,6 +4,7 @@
 #define MAME_MACHINE_PCI_SMBUS_H
 
 #include "pci.h"
+#include "bus/dimm/dimm.h"
 
 class smbus_device : public pci_device {
 public:
@@ -16,10 +17,10 @@ public:
 
 	void map(address_map &map) ATTR_COLD;
 
-	// SPD EEPROM of a memory module at 7-bit slave address 50h-57h (256 bytes, owned by the caller).
-	// Once any is set, the host controller answers byte and byte data reads from these EEPROMs
-	// and reports a device error for every other slave, instead of the fixed EEPROM at A1h.
-	void set_spd_data(u8 address, const u8 *data) { m_spd[address & 7] = data; m_spd_used = true; }
+	// memory module socket whose SPD EEPROM answers at 7-bit slave address 50h-57h. Once any is
+	// set, the host controller answers byte and byte data reads from the modules and reports a
+	// device error for every other slave, instead of the fixed EEPROM at A1h.
+	template <typename T> void set_dimm_slot(u8 address, T &&tag) { m_dimm[address & 7].set_tag(std::forward<T>(tag)); m_spd_used = true; }
 
 protected:
 	virtual void device_start() override ATTR_COLD;
@@ -65,7 +66,7 @@ private:
 
 	void do_transaction();
 
-	const u8 *m_spd[8] = { };
+	optional_device_array<dimm_slot_device, 8> m_dimm;
 	bool m_spd_used = false;
 	u8 m_spd_ptr[8] = { };
 

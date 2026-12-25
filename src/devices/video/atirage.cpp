@@ -42,6 +42,7 @@ DEFINE_DEVICE_TYPE(ATI_RAGEII, atirageii_device, "rageii", "ATI Rage II PCI")
 DEFINE_DEVICE_TYPE(ATI_RAGEIIC, atirageiic_device, "rageiic", "ATI Rage IIC PCI")
 DEFINE_DEVICE_TYPE(ATI_RAGEIIDVD, atirageiidvd_device, "rageiidvd", "ATI Rage II+ DVD PCI")
 DEFINE_DEVICE_TYPE(ATI_RAGEPRO, atiragepro_device, "ragepro", "ATI Rage Pro PCI")
+DEFINE_DEVICE_TYPE(ATI_RAGEPRO_AGP, atiragepro_agp_device, "ragepro_agp", "ATI 3D Rage Pro Turbo AGP 2X")
 
 static constexpr u32 CRTC_H_TOTAL_DISP  = 0x000 >> 2;
 static constexpr u32 CRTC_V_TOTAL_DISP  = 0x008 >> 2;
@@ -216,10 +217,20 @@ atirageiic_device::atirageiic_device(const machine_config &mconfig, const char *
 }
 
 atirageiidvd_device::atirageiidvd_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: atirage_device(mconfig, ATI_RAGEIIDVD, tag, owner, clock)
+	: atirageiidvd_device(mconfig, ATI_RAGEIIDVD, tag, owner, clock)
+{
+}
+
+atirageiidvd_device::atirageiidvd_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
+	: atirage_device(mconfig, type, tag, owner, clock)
 	, m_vga_rom(*this, "vga_rom")
 	, m_config(*this, "CONFIG")
 	, m_vram_size(0x200000)
+{
+}
+
+atiragepro_agp_device::atiragepro_agp_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: atirageiidvd_device(mconfig, ATI_RAGEPRO_AGP, tag, owner, clock)
 {
 }
 
@@ -521,6 +532,28 @@ void atirageiidvd_device::map_extra(uint64_t memory_window_start, uint64_t memor
 		io_space->install_device(0x03b0, 0x03df, *this, &atirageiidvd_device::legacy_io_map);
 		io_space->install_readwrite_handler(0x01ce, 0x01cf, read8sm_delegate(*m_mach64, FUNC(mach64_device::ati_port_ext_r)), write8sm_delegate(*m_mach64, FUNC(mach64_device::ati_port_ext_w)));
 	}
+}
+
+// 3D Rage Pro Turbo AGP 2X, ATI PN 109-49800-10 (1998), 215R3DUA33, 8 MB SDRAM; IDs from
+// an lspci of that card: 1002:4742 (GB) revision 5Ch
+void atiragepro_agp_device::device_start()
+{
+	atirageiidvd_device::device_start();
+	// TODO: subsystem ID not known
+	set_ids(0x10024742, 0x5c, 0x030000, 0x10024742);
+	revision = 0x5c;
+	m_regs0[CONFIG_CHIP_ID] = 0x4742 | (u32(revision) << 24);
+}
+
+ROM_START( atiragepro_agp )
+	ROM_REGION32_LE( 0x10000, "vga_rom", ROMREGION_ERASEFF )
+	// label RGPRO AGP 49801 101
+	ROM_LOAD( "113-49801-101.bin", 0x0000, 0x8000, CRC(c6652145) SHA1(5fcaccfbeea316a7fcc06b0055f45cfefcaad53e) )
+ROM_END
+
+const tiny_rom_entry *atiragepro_agp_device::device_rom_region() const
+{
+	return ROM_NAME(atiragepro_agp);
 }
 
 void atiragepro_device::device_start()

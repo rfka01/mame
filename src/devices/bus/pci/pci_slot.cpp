@@ -42,6 +42,8 @@
 #include "ymf740c.h"
 #include "zr36057.h"
 
+#include "video/atirage.h"
+
 
 DEFINE_DEVICE_TYPE(PCI_SLOT, pci_slot_device, "pci_slot", "PCI extension motherboard port")
 
@@ -213,6 +215,8 @@ void agp_cards(device_slot_interface &device)
 	device.option_add("geforce256",     GEFORCE256);
 	device.option_add("geforce256_ddr", GEFORCE256_DDR);
 	device.option_add("quadro",         QUADRO);
+	// ATI
+	device.option_add("ragepro_agp",    ATI_RAGEPRO_AGP);
 	// Cirrus Logic
 	device.option_add("laguna3d",       GD5465_LAGUNA3D);
 	// PowerVR VideoLogic

@@ -71,6 +71,9 @@ public:
 
 	void map(address_map &map);
 
+	// APM_STS in GBLSTS, set by a write to the APM control port while APMC_EN is set
+	void apm_sts_w(int state) { if (state) m_glbsts |= 0x0020; }
+
 protected:
 	virtual void device_start() override;
 	virtual void device_reset() override;

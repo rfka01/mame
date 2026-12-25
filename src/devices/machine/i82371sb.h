@@ -46,6 +46,8 @@ public:
 	auto nmi() { return m_nmi_callback.bind(); }
 	auto stpclk() { return m_stpclk_callback.bind(); }
 	auto boot_state_hook() { return m_boot_state_hook.bind(); }
+	// pulsed on an APMC write that raises an SMI through apmc_en_w (PIIX4 APM_STS)
+	auto apm_sts() { return m_apm_sts_callback.bind(); }
 
 	template <typename T> void set_cpu_tag(T &&tag) { m_maincpu.set_tag(std::forward<T>(tag)); }
 	// optional writable BIOS chip instead of the ROM region of this device
@@ -191,6 +193,7 @@ private:
 	void update_smireq_line();
 
 	devcb_write_line m_smi_callback;
+	devcb_write_line m_apm_sts_callback;
 	devcb_write_line m_nmi_callback;
 	devcb_write_line m_stpclk_callback;
 	devcb_write8 m_boot_state_hook;
