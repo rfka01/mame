@@ -1182,9 +1182,9 @@ static void dmv_slot1(device_slot_interface &device)
 
 static void dmv_slot2_6(device_slot_interface &device)
 {
-	device.option_add("k210", DMV_K210);        // K210 Centronics
+	device.option_add("k210", DMV_K210).note("Excludes K212: both are printer interfaces");        // K210 Centronics
 	device.option_add("k211", DMV_K211);        // K211 RS-232 Communications Interface
-	device.option_add("k212", DMV_K212);        // K212 RS-232 Printer Interface
+	device.option_add("k212", DMV_K212).note("Excludes K210: both are printer interfaces");        // K212 RS-232 Printer Interface
 	device.option_add("k213", DMV_K213);        // K213 RS-232 Plotter Interface
 	device.option_add("k215", DMV_K215);        // K215 Buffered RS-232C
 	device.option_add("k233", DMV_K233);        // K233 16K Shared RAM
@@ -1204,7 +1204,7 @@ static void dmv_slot7(device_slot_interface &device)
 	device.option_add("k220", DMV_K220);        // K220 Diagnostic Module
 	device.option_add("k231", DMV_K231);        // K231 External 8088 module without interrupt controller
 	device.option_add("k234", DMV_K234);        // K234 External 68008 module
-	device.option_add("k238", DMV_K238);        // K238 External Z8001 module (homebrew, needs K235)
+	device.option_add("k238", DMV_K238).note("Needs a K235 in the internal slot");        // K238 External Z8001 module (homebrew, needs K235)
 }
 
 
@@ -1223,7 +1223,7 @@ static void dmv_slot7a(device_slot_interface &device)
 	device.option_add("k2358088", DMV_K235_8088);        // K235 Internal module with interrupt controller, 8088
 	device.option_add("k235p", DMV_K235P);               // K235+ Internal module with interrupt controller and 1MB, V20 (homebrew, VzEkC)
 	device.option_add("k235p8088", DMV_K235P_8088);      // K235+ Internal module with interrupt controller and 1MB, 8088 (homebrew, VzEkC)
-	device.option_add("k386", DMV_K386);                 // K386 386SX module with 16MB, needs the 8203 removed and no memory card (homebrew)
+	device.option_add("k386", DMV_K386).note("Needs the 8203 removed and no memory card");                 // K386 386SX module with 16MB, needs the 8203 removed and no memory card (homebrew)
 }
 
 void dmv_state::dmv(machine_config &config)

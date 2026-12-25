@@ -51,6 +51,7 @@ private:
 	std::string                                     m_current_option_list_slot_tag;
 	std::vector<std::string>                        m_current_option_list;
 	std::vector<std::string>::const_iterator        m_current_option_list_iter;
+	bool                                            m_has_notes;
 };
 
 } // namespace ui

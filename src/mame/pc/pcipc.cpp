@@ -864,7 +864,7 @@ void pcipc_state::pciagp(machine_config &config)
 	serport1.cts_handler().set("board4:w83977tf", FUNC(w83977tf_device::ncts2_w));
 
 	// FIXME: int mapping is unchecked for all slots
-	PCI_SLOT(config, "pci:01.0:0", agp_cards, 0, 0, 1, 2, 3, "riva128");
+	PCI_SLOT(config, "pci:01.0:agp", agp_cards, 0, 0, 1, 2, 3, "riva128");
 
 	PCI_SLOT(config, "pci:1", pci_cards,  9, 0, 1, 2, 3, nullptr);
 	PCI_SLOT(config, "pci:2", pci_cards, 10, 1, 2, 3, 0, nullptr);
@@ -926,7 +926,7 @@ void pcipc_state::se440bx2(machine_config &config)
 	serport1.cts_handler().set("board4:fdc37m707", FUNC(fdc37c93x_device::ncts2_w));
 
 	// FIXME: int mapping is unchecked for all slots
-	PCI_SLOT(config, "pci:01.0:0", agp_cards, 0, 0, 1, 2, 3, "laguna3d");
+	PCI_SLOT(config, "pci:01.0:agp", agp_cards, 0, 0, 1, 2, 3, "laguna3d");
 
 	// TODO: 0c is for YMF740 audio
 	PCI_SLOT(config, "pci:1", pci_cards, 13, 0, 1, 2, 3, nullptr);
@@ -975,6 +975,8 @@ void d981_state::d981(machine_config &config)
 	ISA16_SLOT(config, "board4", 0, "pci:07.0:isabus", isa_internal_devices, "pc87317", true).set_option_machine_config("pc87317", national_superio_config);
 	ISA16_SLOT(config, "isa1",   0, "pci:07.0:isabus", pc_isa16_cards, nullptr, false);
 	ISA16_SLOT(config, "isa2",   0, "pci:07.0:isabus", pc_isa16_cards, nullptr, false);
+	// ISA 3 and a PCI slot share one bracket
+	ISA16_SLOT(config, "isa3",   0, "pci:07.0:isabus", pc_isa16_cards, nullptr, false).set_note("Shares its bracket with a PCI slot: fill only one of them");
 
 	rs232_port_device &serport0(RS232_PORT(config, "serport0", isa_com, nullptr));
 	serport0.rxd_handler().set("board4:pc87317", FUNC(pc87317_device::rxd1_w));
@@ -990,7 +992,7 @@ void d981_state::d981(machine_config &config)
 	serport1.ri_handler().set("board4:pc87317", FUNC(pc87317_device::nri2_w));
 	serport1.cts_handler().set("board4:pc87317", FUNC(pc87317_device::ncts2_w));
 
-	PCI_SLOT(config, "pci:01.0:0", agp_cards, 0, 0, 1, 2, 3, "ragepro_agp");
+	PCI_SLOT(config, "pci:01.0:agp", agp_cards, 0, 0, 1, 2, 3, "ragepro_agp");
 	// the BIOS configures cards at devices 0Eh, 10h, 12h and 14h; it treats 0Dh as the onboard
 	// SCSI controller of the D981-A (AIC-7880, not emulated). INTx# rotation is a guess.
 	PCI_SLOT(config, "pci:1", pci_cards, 14, 0, 1, 2, 3, nullptr);

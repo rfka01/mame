@@ -65,8 +65,15 @@ public:
 		std::function<void (device_t *)> const &machine_config() const { return m_machine_config; }
 		input_device_default const *input_device_defaults() const { return m_input_device_defaults; }
 		u32 clock() const { return m_clock; }
+		char const *note() const { return m_note; }
 
 		slot_option &default_bios(char const *default_bios) { m_default_bios = default_bios; return *this; }
+		/// \brief Set a note for users
+		///
+		/// Sets a short text shown with the option in the slot devices
+		/// menu and by -listslots, e.g. a card this one excludes or
+		/// depends on.  The string is not copied.
+		slot_option &note(char const *text) { m_note = text; return *this; }
 		template <typename Object> slot_option &machine_config(Object &&cb) { m_machine_config = std::forward<Object>(cb); return *this; }
 		slot_option &input_device_defaults(input_device_default const *dev_inp_def) { m_input_device_defaults = dev_inp_def; return *this; }
 		slot_option &clock(u32 clock) { m_clock = clock; return *this; }
@@ -81,6 +88,7 @@ public:
 		std::function<void (device_t *)> m_machine_config;
 		input_device_default const *m_input_device_defaults;
 		u32 m_clock;
+		char const *m_note;
 	};
 
 	using slot_option_ptr = std::unique_ptr<slot_option>;
@@ -97,6 +105,14 @@ public:
 	///   mark it user-configurable.
 	/// \sa fixed
 	device_slot_interface &set_fixed(bool fixed) { m_fixed = fixed; return *this; }
+
+	/// \brief Set a note for users
+	///
+	/// Sets a short text about the slot itself, shown in the slot
+	/// devices menu and by -listslots, e.g. a slot sharing its space
+	/// with another one.  The string is not copied.
+	/// \sa note
+	device_slot_interface &set_note(char const *text) { m_note = text; return *this; }
 
 	/// \brief Set the default option
 	///
@@ -200,6 +216,7 @@ public:
 	bool has_selectable_options() const;
 
 	char const *default_option() const { return m_default_option; }
+	char const *note() const { return m_note; }
 	slot_option_map const &option_list() const { return m_options; }
 	slot_option const *option(std::string_view name) const;
 	virtual std::string get_default_card_software(get_default_card_software_hook &hook) const { return std::string(); }
@@ -218,6 +235,7 @@ private:
 	slot_option_map m_options;
 	u32 m_default_clock;
 	char const *m_default_option;
+	char const *m_note;
 	bool m_fixed;
 	device_t *m_card_device;
 

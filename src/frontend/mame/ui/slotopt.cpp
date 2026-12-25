@@ -43,7 +43,7 @@ namespace ui {
 //  menu_slot_devices constructor
 //-------------------------------------------------
 
-menu_slot_devices::menu_slot_devices(mame_ui_manager &mui, render_target &target) : menu(mui, target)
+menu_slot_devices::menu_slot_devices(mame_ui_manager &mui, render_target &target) : menu(mui, target), m_has_notes(false)
 {
 	set_heading(_("Slot Devices"));
 }
@@ -191,7 +191,12 @@ void menu_slot_devices::populate()
 			opt_name = has_selectable_options
 					? option->name()
 					: string_format(_("%s [internal]"), option->name());
+			// mark options that come with a note, shown below the menu
+			if (option->note())
+				opt_name += " *";
 		}
+		if (slot.note() || std::any_of(slot.option_list().begin(), slot.option_list().end(), [] (auto const &o) { return o.second->note(); }))
+			m_has_notes = true;
 
 		// choose item flags
 		uint32_t const item_flags = has_selectable_options
@@ -202,6 +207,10 @@ void menu_slot_devices::populate()
 	}
 	item_append(menu_item_type::SEPARATOR);
 	item_append(_("Reset System"), 0, ITEMREF_RESET);
+
+	// make room for the notes as soon as the system turns out to have any
+	if (m_has_notes)
+		set_custom_space(0.0F, 3.0F * line_height() + 3.0F * tb_border());
 }
 
 
@@ -213,8 +222,10 @@ void menu_slot_devices::recompute_metrics(uint32_t width, uint32_t height, float
 {
 	menu::recompute_metrics(width, height, aspect);
 
-	// leave space for the name of the current option at the bottom
-	set_custom_space(0.0F, line_height() + 3.0F * tb_border());
+	// leave space for the name of the current option at the bottom, and for
+	// the notes of the option and the slot when the system has any
+	const float lines = m_has_notes ? 3.0F : 1.0F;
+	set_custom_space(0.0F, lines * line_height() + 3.0F * tb_border());
 }
 
 
@@ -228,11 +239,16 @@ void menu_slot_devices::custom_render(uint32_t flags, void *selectedref, float t
 	{
 		device_slot_interface *const slot(reinterpret_cast<device_slot_interface *>(selectedref));
 		device_slot_interface::slot_option const *const option(get_current_option(*slot));
-		char const *const text[] = { option ? option->devtype().fullname() : _("[empty slot]") };
+		std::vector<std::string> text;
+		text.emplace_back(option ? option->devtype().fullname() : _("[empty slot]"));
+		if (option && option->note())
+			text.emplace_back(option->note());
+		if (slot->note())
+			text.emplace_back(slot->note());
 		draw_text_box(
-				std::begin(text), std::end(text),
+				text.begin(), text.end(),
 				origx1, origx2, origy2 + tb_border(), origy2 + bottom,
-				text_layout::text_justify::CENTER, text_layout::word_wrapping::TRUNCATE, false,
+				text_layout::text_justify::CENTER, text_layout::word_wrapping::WORD, false,
 				ui().colors().text_color(), ui().colors().background_color());
 	}
 }
