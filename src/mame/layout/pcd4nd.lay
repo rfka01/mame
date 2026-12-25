@@ -132,6 +132,10 @@ A26391-K64-Z100-2-7619, page 21, plus the POWER and BATTERY LEDs.
 	<element name="txt_battery"><text string="BATTERY"><color red="0.2" green="0.2" blue="0.2" /></text></element>
 	<view name="LCD and function display">
 		<screen index="0"><bounds x="0" y="0" width="640" height="480" /></screen>
+		<!-- hidden by default so that this view (with all screens) is the default -->
+		<collection name="External monitor" visible="no">
+			<screen index="1"><bounds x="660" y="0" width="640" height="480" /></screen>
+		</collection>
 		<element ref="bezel"><bounds x="0" y="490" width="640" height="110" /></element>
 		<element ref="lcd_bg"><bounds x="132" y="505" width="500" height="80" /></element>
 		<element ref="t_one" name="lcd_bat1"><bounds x="142" y="515" width="12" height="14" /></element>

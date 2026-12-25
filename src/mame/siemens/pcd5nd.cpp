@@ -11,7 +11,7 @@
       (emulated as the 90 MHz model)
     - Chipset: ACC Micro 2057 + ACC Micro 2016 (U9), the BIOS calls it
       "ACC2066", configuration registers at $f2/$f3; QUANTA 4J5582UH05 gate array
-    - RAM: 8 MiB on board, one slot for 8, 16 or 32 MiB modules (slot "memslot")
+    - RAM: 8 MiB on board, one slot for 8, 16 or 32 MiB modules (selected with -ram)
     - Video: Chips & Technologies F65545 on VL-Bus, 1 MiB (2x Toshiba TC514260BJL-70),
       TFT colour panel 640x480 or 800x600, DSTN 800x600, external VGA
     - Super I/O: National PC87334VLJ (FDC, 2x UART incl. IrDA, EPP parallel),
@@ -49,7 +49,9 @@
 
     PCD-4ND:
     - CPU: Intel i486SX, DX2 or DX4-75/100 (SL enhanced), emulated as DX4-75
-    - RAM: 4 MiB on board, one card with 4, 8 or 16 MiB (8, 12 or 20 MiB in total)
+    - RAM: 4 MiB on board, one card with 4, 8 or 16 MiB (8, 12 or 20 MiB in total):
+      S26391-F97-L2 / CNF-2492 (4 MiB), S26391-F97-L3 or Kingston KSE4ND/8
+      (8 MiB), S26391-F97-L1 / CNF-2494 (16 MiB)
     - Video: Western Digital WD90C24A on VL-Bus, 1 MiB, 640x480 panel:
       monochrome 64 grey levels 9.5", DSTN 256 colours 10.4" or TFT 256
       colours 9.5" (only colour and monochrome are offered here)
@@ -109,138 +111,56 @@
 
 
 /***************************************************************************
-    Memory expansion
+    Memory
 
-    8 MiB on board (bank 0), one slot for an 8, 16 or 32 MiB module.
-    The 16 MiB module carries two 8 MiB banks, the 32 MiB module one bank.
+    PCD-5ND: 8 MiB on board (bank 0), one slot for an 8, 16 or 32 MiB module;
+    the 16 MiB module carries two 8 MiB banks, the 32 MiB module one bank.
+    PCD-4ND: 4 MiB on board, cards with one 4 MiB bank (S26391-F97-L2 /
+    CNF-2492), two 4 MiB banks (S26391-F97-L3, Kingston KSE4ND/8) or one
+    16 MiB bank (S26391-F97-L1 / CNF-2494). The RAM size (-ram) selects
+    the module; on the 4ND the RAM options name the cards in the Slot
+    Devices menu.
 ***************************************************************************/
 
-class pcd5nd_memory_module_device : public device_t
+// a RAM size option of the PCD-4ND, named after the memory card
+class pcd4nd_ram_option_device : public device_t, public device_ram_interface
 {
 public:
-	u8 bank_mb(int bank) const { return m_bank_mb[bank]; }
+	virtual u32 size() const override { return m_mb << 20; }
 
 protected:
-	pcd5nd_memory_module_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, u8 bank0, u8 bank1)
+	pcd4nd_ram_option_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock, u32 mb)
 		: device_t(mconfig, type, tag, owner, clock)
-		, m_bank_mb{ bank0, bank1 }
+		, device_ram_interface(mconfig, *this)
+		, m_mb(mb)
 	{ }
 
 	virtual void device_start() override ATTR_COLD { }
 
 private:
-	const u8 m_bank_mb[2];
+	const u32 m_mb;
 };
 
-class pcd5nd_mem8_device : public pcd5nd_memory_module_device
-{
-public:
-	pcd5nd_mem8_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
-};
+#define PCD4ND_RAM_OPTION(cls, type, mb) \
+	class cls : public pcd4nd_ram_option_device \
+	{ \
+	public: \
+		cls(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0) \
+			: pcd4nd_ram_option_device(mconfig, type, tag, owner, clock, mb) { } \
+	};
 
-class pcd5nd_mem16_device : public pcd5nd_memory_module_device
-{
-public:
-	pcd5nd_mem16_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
-};
-
-class pcd5nd_mem32_device : public pcd5nd_memory_module_device
-{
-public:
-	pcd5nd_mem32_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
-};
-
-class pcd5nd_memory_slot_device : public device_t, public device_single_card_slot_interface<pcd5nd_memory_module_device>
-{
-public:
-	template <typename T>
-	pcd5nd_memory_slot_device(const machine_config &mconfig, const char *tag, device_t *owner, T &&opts, const char *dflt)
-		: pcd5nd_memory_slot_device(mconfig, tag, owner, 0)
-	{
-		option_reset();
-		opts(*this);
-		set_default_option(dflt);
-		set_fixed(false);
-	}
-
-	pcd5nd_memory_slot_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
-
-	u8 bank_mb(int bank) const { return get_card_device() ? get_card_device()->bank_mb(bank) : 0; }
-
-protected:
-	virtual void device_start() override ATTR_COLD { }
-};
-
-class pcd4nd_mem4_device : public pcd5nd_memory_module_device
-{
-public:
-	pcd4nd_mem4_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
-};
-
-class pcd4nd_mem8_device : public pcd5nd_memory_module_device
-{
-public:
-	pcd4nd_mem8_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
-};
-
-class pcd4nd_mem16_device : public pcd5nd_memory_module_device
-{
-public:
-	pcd4nd_mem16_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock = 0);
-};
-
-DEFINE_DEVICE_TYPE(PCD5ND_MEM8,  pcd5nd_mem8_device,  "pcd5nd_mem8",  "PCD-5ND 8 MB memory module")
-DEFINE_DEVICE_TYPE(PCD5ND_MEM16, pcd5nd_mem16_device, "pcd5nd_mem16", "PCD-5ND 16 MB memory module")
-DEFINE_DEVICE_TYPE(PCD5ND_MEM32, pcd5nd_mem32_device, "pcd5nd_mem32", "PCD-5ND 32 MB memory module")
-DEFINE_DEVICE_TYPE(PCD4ND_MEM4,  pcd4nd_mem4_device,  "pcd4nd_mem4",  "PCD-4ND 4 MB memory card")
-DEFINE_DEVICE_TYPE(PCD4ND_MEM8,  pcd4nd_mem8_device,  "pcd4nd_mem8",  "PCD-4ND 8 MB memory card")
-DEFINE_DEVICE_TYPE(PCD4ND_MEM16, pcd4nd_mem16_device, "pcd4nd_mem16", "PCD-4ND 16 MB memory card")
-DEFINE_DEVICE_TYPE(PCD5ND_MEMORY_SLOT, pcd5nd_memory_slot_device, "pcd5nd_memslot", "PCD-4ND/5ND memory expansion slot")
-
-pcd5nd_mem8_device::pcd5nd_mem8_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
-	: pcd5nd_memory_module_device(mconfig, PCD5ND_MEM8, tag, owner, clock, 8, 0)
-{ }
-
-pcd5nd_mem16_device::pcd5nd_mem16_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
-	: pcd5nd_memory_module_device(mconfig, PCD5ND_MEM16, tag, owner, clock, 8, 8)
-{ }
-
-pcd5nd_mem32_device::pcd5nd_mem32_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
-	: pcd5nd_memory_module_device(mconfig, PCD5ND_MEM32, tag, owner, clock, 32, 0)
-{ }
-
-// the 4ND cards: one 4 MiB bank, two 4 MiB banks, one 16 MiB bank
-// (8, 12 or 20 MiB with the on board memory, see the DRAM decoding)
-pcd4nd_mem4_device::pcd4nd_mem4_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
-	: pcd5nd_memory_module_device(mconfig, PCD4ND_MEM4, tag, owner, clock, 4, 0)
-{ }
-
-pcd4nd_mem8_device::pcd4nd_mem8_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
-	: pcd5nd_memory_module_device(mconfig, PCD4ND_MEM8, tag, owner, clock, 4, 4)
-{ }
-
-pcd4nd_mem16_device::pcd4nd_mem16_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
-	: pcd5nd_memory_module_device(mconfig, PCD4ND_MEM16, tag, owner, clock, 16, 0)
-{ }
-
-pcd5nd_memory_slot_device::pcd5nd_memory_slot_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
-	: device_t(mconfig, PCD5ND_MEMORY_SLOT, tag, owner, clock)
-	, device_single_card_slot_interface<pcd5nd_memory_module_device>(mconfig, *this)
-{ }
-
-static void pcd5nd_memory_modules(device_slot_interface &device)
-{
-	device.option_add("8m",  PCD5ND_MEM8);
-	device.option_add("16m", PCD5ND_MEM16);
-	device.option_add("32m", PCD5ND_MEM32);
-}
-
-static void pcd4nd_memory_modules(device_slot_interface &device)
-{
-	device.option_add("4m",  PCD4ND_MEM4);
-	device.option_add("8m",  PCD4ND_MEM8);
-	device.option_add("16m", PCD4ND_MEM16);
-}
+DECLARE_DEVICE_TYPE(PCD4ND_RAM4,  device_ram_interface)
+DECLARE_DEVICE_TYPE(PCD4ND_RAM8,  device_ram_interface)
+DECLARE_DEVICE_TYPE(PCD4ND_RAM12, device_ram_interface)
+DECLARE_DEVICE_TYPE(PCD4ND_RAM20, device_ram_interface)
+PCD4ND_RAM_OPTION(pcd4nd_ram4_device,  PCD4ND_RAM4,  4)
+PCD4ND_RAM_OPTION(pcd4nd_ram8_device,  PCD4ND_RAM8,  8)
+PCD4ND_RAM_OPTION(pcd4nd_ram12_device, PCD4ND_RAM12, 12)
+PCD4ND_RAM_OPTION(pcd4nd_ram20_device, PCD4ND_RAM20, 20)
+DEFINE_DEVICE_TYPE_PRIVATE(PCD4ND_RAM4,  device_ram_interface, pcd4nd_ram4_device,  "pcd4nd_ram4",  "4 MB on board, no memory card")
+DEFINE_DEVICE_TYPE_PRIVATE(PCD4ND_RAM8,  device_ram_interface, pcd4nd_ram8_device,  "pcd4nd_ram8",  "S26391-F97-L2 / CNF-2492 - 4MB Memory card")
+DEFINE_DEVICE_TYPE_PRIVATE(PCD4ND_RAM12, device_ram_interface, pcd4nd_ram12_device, "pcd4nd_ram12", "S26391-F97-L3 / Kingston KSE4ND/8 - 8MB Memory card")
+DEFINE_DEVICE_TYPE_PRIVATE(PCD4ND_RAM20, device_ram_interface, pcd4nd_ram20_device, "pcd4nd_ram20", "S26391-F97-L1 / CNF-2494 - 16MB Memory card")
 
 
 namespace {
@@ -252,7 +172,6 @@ protected:
 		: driver_device(mconfig, type, tag)
 		, m_maincpu(*this, "maincpu")
 		, m_mb(*this, "mb")
-		, m_memslot(*this, "memslot")
 		, m_ram(*this, RAM_TAG)
 		, m_kbc(*this, "kbc")
 		, m_kbd(*this, "kbd")
@@ -285,11 +204,9 @@ protected:
 
 	required_device<i386_device> m_maincpu;
 	required_device<at_mb_device> m_mb;
-	required_device<pcd5nd_memory_slot_device> m_memslot;
 	required_device<ram_device> m_ram;
 
 	// DRAM: bank 0 on board, banks 1-3 on the module
-	std::unique_ptr<u8[]> m_dram_alloc;
 	u8 *m_dram = nullptr;
 	offs_t m_dram_size = 0;
 	offs_t m_bank_size[4]{};
@@ -1242,19 +1159,14 @@ void pcd_nd_state::machine_start()
 {
 	address_space &space = m_maincpu->space(AS_PROGRAM);
 
-	// bank 0 is the on board memory, the module adds banks 1 (and 2);
-	// a RAM size other than the on board memory selects the module itself
-	u8 bank1 = m_memslot->bank_mb(0);
-	u8 bank2 = m_memslot->bank_mb(1);
+	// bank 0 is the on board memory, the module selected by the RAM size
+	// adds banks 1 (and 2)
+	u8 bank1 = 0, bank2 = 0;
 	const u32 ram_mb = m_ram->size() >> 20;
-	if (ram_mb != m_onboard_mb)
+	for (int i = 0; i < m_ram_option_count; i++)
 	{
-		for (int i = 0; i < m_ram_option_count; i++)
+		if (m_ram_options[i].total == ram_mb)
 		{
-			if (m_ram_options[i].total != ram_mb)
-				continue;
-			if ((bank1 || bank2) && ((bank1 != m_ram_options[i].bank1) || (bank2 != m_ram_options[i].bank2)))
-				logerror("RAM size %u MiB overrides the memory slot\n", ram_mb);
 			bank1 = m_ram_options[i].bank1;
 			bank2 = m_ram_options[i].bank2;
 		}
@@ -1270,17 +1182,10 @@ void pcd_nd_state::machine_start()
 		m_bank_offset[bank] = m_dram_size;
 		m_dram_size += m_bank_size[bank];
 	}
-	// the RAM device holds the memory unless only the slot selected a module
-	if (m_ram->size() == m_dram_size)
-	{
-		m_dram = m_ram->pointer();
-	}
-	else
-	{
-		m_dram_alloc = std::make_unique<u8[]>(m_dram_size);
-		m_dram = m_dram_alloc.get();
-		save_pointer(NAME(m_dram_alloc), m_dram_size);
-	}
+	// the RAM device holds the memory, its size is the sum of the banks
+	if (m_ram->size() != m_dram_size)
+		throw emu_fatalerror("pcd_nd_state: unsupported RAM size %u\n", m_ram->size());
+	m_dram = m_ram->pointer();
 	std::fill_n(m_dram, m_dram_size, 0);
 	u8 *const ram = m_dram;
 
@@ -1485,7 +1390,6 @@ void pcd5nd_state::pcd5nd(machine_config &config)
 	m_vga->set_vram_size(0x100000);
 
 	// 8 MiB on board plus the module: 8, 16, 24 or 40 MiB in total
-	PCD5ND_MEMORY_SLOT(config, m_memslot, pcd5nd_memory_modules, nullptr);
 	static const ram_option ram_5nd[] = { { 16, 8, 0 }, { 24, 8, 8 }, { 40, 32, 0 } };
 	m_ram_options = ram_5nd;
 	m_ram_option_count = std::size(ram_5nd);
@@ -1528,11 +1432,14 @@ void pcd4nd_state::pcd4nd(machine_config &config)
 	config.set_default_layout(layout_pcd4nd);
 
 	// 4 MiB on board plus the card: 4, 8, 12 or 20 MiB in total
-	PCD5ND_MEMORY_SLOT(config, m_memslot, pcd4nd_memory_modules, nullptr);
 	static const ram_option ram_4nd[] = { { 8, 4, 0 }, { 12, 4, 4 }, { 20, 16, 0 } };
 	m_ram_options = ram_4nd;
 	m_ram_option_count = std::size(ram_4nd);
 	RAM(config, m_ram).set_default_size("4M").set_extra_options("8M,12M,20M");
+	m_ram->option_replace("4m",  PCD4ND_RAM4);
+	m_ram->option_replace("8m",  PCD4ND_RAM8);
+	m_ram->option_replace("12m", PCD4ND_RAM12);
+	m_ram->option_replace("20m", PCD4ND_RAM20);
 }
 
 
