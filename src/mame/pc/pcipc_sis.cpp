@@ -46,8 +46,28 @@ public:
 
 	void sis496(machine_config &config) ATTR_COLD;
 
+	void sis496_isa3_pci3(machine_config &config) ATTR_COLD;
+	void sis496_isa4_pci3(machine_config &config) ATTR_COLD;
+	void sis496_isa4_pci4(machine_config &config) ATTR_COLD;
+	void abpm4(machine_config &config) ATTR_COLD;
+	void abpv4(machine_config &config) ATTR_COLD;
+	void a486sp3(machine_config &config) ATTR_COLD;
+	void aa486s(machine_config &config) ATTR_COLD;
+	void ch486spm(machine_config &config) ATTR_COLD;
+	void ch4spi(machine_config &config) ATTR_COLD;
+	void ms4144(machine_config &config) ATTR_COLD;
+
 protected:
 	required_device<i486dx4_device> m_maincpu;
+
+	struct pci_slot_info
+	{
+		u8 device;  // IDSEL = AD(11 + device)
+		u8 inta;    // 85C496 PIRQ# line (link register C0h + n) the slot's INTA# is wired to
+	};
+
+	void isa_slots(machine_config &config, int count) ATTR_COLD;
+	void pci_slots(machine_config &config, std::initializer_list<pci_slot_info> slots) ATTR_COLD;
 
 private:
 	void main_io(address_map &map) ATTR_COLD;
@@ -142,9 +162,6 @@ void sis496_state::sis496(machine_config &config)
 
 	// FIXME: determine ISA bus clock
 	ISA16_SLOT(config, "board4", 0, "pci:05.0:isabus", isa_internal_devices, "w83787f", true).set_option_machine_config("w83787f", winbond_superio_config);
-	ISA16_SLOT(config, "isa1",   0, "pci:05.0:isabus",  pc_isa16_cards, "wd90c30_lr", false);
-	ISA16_SLOT(config, "isa2",   0, "pci:05.0:isabus",  pc_isa16_cards, "wss", false);
-	ISA16_SLOT(config, "isa3",   0, "pci:05.0:isabus",  pc_isa16_cards, nullptr, false);
 
 	rs232_port_device &serport0(RS232_PORT(config, "serport0", isa_com, "logitech_mouse"));
 	serport0.rxd_handler().set("board4:w83787f", FUNC(w83787f_device::rxd1_w));
@@ -160,7 +177,6 @@ void sis496_state::sis496(machine_config &config)
 	serport1.ri_handler().set("board4:w83787f", FUNC(w83787f_device::nri2_w));
 	serport1.cts_handler().set("board4:w83787f", FUNC(w83787f_device::ncts2_w));
 
-	// TODO: 9-10-11-12 for PCI_SLOT (according to BIOS)
 
 	SOFTWARE_LIST(config, "pc_disk_list").set_original("ibm5150");
 	SOFTWARE_LIST(config, "at_disk_list").set_original("ibm5170");
@@ -171,10 +187,109 @@ void sis496_state::sis496(machine_config &config)
 	SOFTWARE_LIST(config, "photocd_list").set_compatible("photo_cd");
 }
 
+void sis496_state::isa_slots(machine_config &config, int count)
+{
+	static char const *const tags[] = { "isa1", "isa2", "isa3", "isa4", "isa5" };
+	static char const *const defaults[] = { "wd90c30_lr", "wss", nullptr, nullptr, nullptr };
+
+	for (int i = 0; i < count; i++)
+		ISA16_SLOT(config, tags[i], 0, "pci:05.0:isabus", pc_isa16_cards, defaults[i], false);
+}
+
+/*
+ * The 85C496 has four PCI interrupt inputs PIRQ[3:0]#, steered to ISA IRQs by the link
+ * registers C0h-C3h. Device numbers and INTA# wiring were found by letting each board's
+ * BIOS assign IRQs to cards at every possible IDSEL; INTB#-INTD# rotate from INTA#.
+ */
+void sis496_state::pci_slots(machine_config &config, std::initializer_list<pci_slot_info> slots)
+{
+	static char const *const tags[] = { "pci:1", "pci:2", "pci:3", "pci:4" };
+
+	int i = 0;
+	for (pci_slot_info const &slot : slots)
+	{
+		PCI_SLOT(config, tags[i++], pci_cards, slot.device,
+				slot.inta, (slot.inta + 1) & 3, (slot.inta + 2) & 3, (slot.inta + 3) & 3, nullptr);
+	}
+}
+
+// most boards: slots at IDSEL AD22/AD24/AD26/AD28, INTA# of slot n on PIRQn#
+void sis496_state::sis496_isa3_pci3(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 3);
+	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 } });
+}
+
+void sis496_state::sis496_isa4_pci3(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 4);
+	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 } });
+}
+
+void sis496_state::sis496_isa4_pci4(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 4);
+	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 }, { 17, 3 } });
+}
+
+void sis496_state::abpm4(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 3);
+	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 }, { 17, 3 } });
+}
+
+void sis496_state::abpv4(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 3);
+	pci_slots(config, { { 11, 0 }, { 13, 1 } });
+}
+
+void sis496_state::a486sp3(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 4); // TODO: VL-Bus slot
+	pci_slots(config, { { 10, 2 }, { 11, 1 }, { 12, 0 } });
+}
+
+void sis496_state::aa486s(machine_config &config)
+{
+	sis496(config);
+	// TODO: slots are on a proprietary riser card, slot counts unknown; onboard S3 Trio64
+	isa_slots(config, 3);
+	pci_slots(config, { { 10, 2 }, { 11, 1 }, { 12, 0 } });
+}
+
+void sis496_state::ch486spm(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 4);
+	pci_slots(config, { { 11, 2 }, { 13, 3 }, { 15, 0 } });
+}
+
+void sis496_state::ch4spi(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 5);
+	pci_slots(config, { { 11, 2 }, { 13, 3 }, { 15, 0 } }); // same wiring as the 486SPM
+}
+
+void sis496_state::ms4144(machine_config &config)
+{
+	sis496(config);
+	isa_slots(config, 4);
+	pci_slots(config, { { 3, 0 }, { 13, 1 }, { 15, 2 } });
+}
+
 // NOTE: this is an experiment, an actual Voodoo 1 hookup would require a Socket 7 class PC
 void sis496_voodoo1_state::sis496_voodoo1(machine_config &config)
 {
 	sis496_state::sis496(config);
+	isa_slots(config, 3);
 
 	VOODOO_1_PCI(config, m_voodoo, m_maincpu, m_screen);
 	m_voodoo->set_fbmem(2);
@@ -264,18 +379,29 @@ ROM_START( abpv4 )
 ROM_END
 
 // Aopen AP43 - CPU: Socket 3 - Chipset: SiS 85C496, 85C497, SMC FDC37C665GT - RAM: SIMM72x4, Cache: 9x32pin, used: 9xUM61256FK-15
-// BIOS: 32pin - Keyboard-BIOS: AMIKEY-2 - on board: IDEx2, Floppy, par, 2xser
+// BIOS: 32pin - Keyboard-BIOS: AMIKEY-2 - on board: IDEx2, Floppy, par, 2xser - ISA16: 4, PCI: 3
+// AP4, AP41 and AP43 share the same BIOS. Notes from theretroweb.com:
+// - FSB misprint: manual and PCB list 40MHz as JP25: 1-2 / JP26: 2-3, but that is actually 50MHz;
+//   the correct 40MHz setting is JP25: 2-3 / JP26: 1-2
+// - 1024KB cache is supported (not mentioned in the manual): 8x 128Kx8 DIPs + 1x 64Kx8 TAG,
+//   JP1: 2-3 & 4-5, JP2: 2-3, JP3: 2-3, JP4: 2-3, JP5: 2-3
 ROM_START( aoap43 )
 	ROM_REGION32_LE(0x20000, "pci:05.0", 0)
-	// 0:
-	ROM_SYSTEM_BIOS(0, "original", "original")
+	// 0: AP4 R1.50 August.31.1995 - dumped from a board, ESCD block at 0x10000 filled in, otherwise identical to 2
+	ROM_SYSTEM_BIOS(0, "original", "AP4 R1.50 (from board)")
 	ROMX_LOAD( "aopen_ap43_original.bin", 0x00000, 0x20000, CRC(65075fe4) SHA1(9b150e0b37b4ff3cbfcd8bd2286e1e575c34de02), ROM_BIOS(0))
-	// 1:
-	ROM_SYSTEM_BIOS(1, "updated", "updated")
+	// 1: AP4 R1.61.S Feb.27.1996 - AP4161SS.ROM
+	ROM_SYSTEM_BIOS(1, "updated", "AP4 R1.61.S")
 	ROMX_LOAD( "aopen_ap43_updated.rom", 0x00000, 0x20000, CRC(68a5595e) SHA1(94551037e9d0b3fb644726b7ba66e676aa58b81a), ROM_BIOS(1))
+	// 2: AP4 R1.50 August.31.1995 - AP4XR150.ROM
+	ROM_SYSTEM_BIOS(2, "r150", "AP4 R1.50")
+	ROMX_LOAD( "ap4xr150.rom", 0x00000, 0x20000, CRC(8db00958) SHA1(e7dbe33ed760dee5597cca8bfa13a1409b630dd7), ROM_BIOS(2))
+	// 3: AP4 R1.61 Feb.9.1996 - AP4161SA.ROM
+	ROM_SYSTEM_BIOS(3, "161sa", "AP4 R1.61")
+	ROMX_LOAD( "ap4161sa.rom", 0x00000, 0x20000, CRC(757ec2cb) SHA1(752c33a0812de3629a3e9021aa45bac4c71935f3), ROM_BIOS(3))
 ROM_END
 
-// ASUS PCI/I-A486S (4xSIMM72, Cache: 128/256/512KB, 1 EISA) - BIOS: 32pin
+// ASUS PCI/I-A486S (4xSIMM72, Cache: 128/256/512KB, expansion slots on a proprietary riser card) - BIOS: 32pin
 // SiS 85C496/85C497 chipset; SMC 37C665 I/O; AMIKEY-2, S3 Trio 64 on board VGA, the manual also mentions Trio 32
 ROM_START( aa486s )
 	ROM_REGION32_LE(0x20000, "pci:05.0", 0)
@@ -342,7 +468,7 @@ ROM_END
 
 // Chaintech 4SPI - Chipset: SiS 85C496 85C497 - BIOS Version: Award v4.50G E0671975 - Keyboard BIOS: Lance Green LT38C41
 // CPU: Socket 3 - RAM: 4xSIMM72, Cache: 9x32pin DIP (used: 4xW24512AK-15, 1xEM51256-15PL) - On board: 2xIDE
-// ISA6: 5, PCI: 3
+// ISA16: 5, PCI: 3
 ROM_START( ch4spi ) // BIOS String: 02/16/95-SiS-496-497/A/B-2A4IBC31-B2 / 02/17/1995 / stack crawl
 	ROM_REGION32_LE(0x20000, "pci:05.0", 0)
 	ROM_LOAD( "4spibckp.bin", 0x00000, 0x20000, CRC(29b15737) SHA1(e9cb5402eb25a100a15d5ccc520cfa76c7be99a6))
@@ -504,34 +630,34 @@ ROM_END
 
 COMP( 199?, sis85c496, 0, 0, sis496_voodoo1, 0, sis496_voodoo1_state, empty_init, "Hack Inc.", "486 motherboards using the SiS 85C496/85C497 chipset + 3dfx Voodoo 1", MACHINE_NOT_WORKING ) // 4sim002 crashes while enabling cache?
 
-COMP( 1995, atc1425a,  0, 0, sis496, 0, sis496_state, empty_init, "A-Trend", "ATC-1425A (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // -bios 2 punts to Award BootBlock, -bios 0 and 1 crashes
-COMP( 1996, atc1425b,  0, 0, sis496, 0, sis496_state, empty_init, "A-Trend", "ATC-1425B (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // punts to Award BootBlock
+COMP( 1995, atc1425a,  0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "A-Trend", "ATC-1425A (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // -bios 2 punts to Award BootBlock, -bios 0 and 1 crashes
+COMP( 1996, atc1425b,  0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "A-Trend", "ATC-1425B (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // punts to Award BootBlock
 
-COMP( 1995, abpi4,     0, 0, sis496, 0, sis496_state, empty_init, "ABit", "AB-PI4 / AB-PI4T (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
-COMP( 1995, abpm4,     0, 0, sis496, 0, sis496_state, empty_init, "ABit", "AB-PM4 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
-COMP( 1995, abpv4,     0, 0, sis496, 0, sis496_state, empty_init, "ABit", "AB-PV4 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
+COMP( 1995, abpi4,     0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "ABit", "AB-PI4 / AB-PI4T (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
+COMP( 1995, abpm4,     0, 0, abpm4, 0, sis496_state, empty_init, "ABit", "AB-PM4 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
+COMP( 1995, abpv4,     0, 0, abpv4, 0, sis496_state, empty_init, "ABit", "AB-PV4 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
 
-COMP( 199?, aoap43,    0, 0, sis496, 0, sis496_state, empty_init, "AOpen", "AP43 (SiS 85C496/85C497 chipset)",  MACHINE_NOT_WORKING ) // crashes while enabling cache?
+COMP( 199?, aoap43,    0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "AOpen", "AP43 (SiS 85C496/85C497 chipset)",  MACHINE_NOT_WORKING ) // crashes while enabling cache?
 
-COMP( 1996, as496,     0, 0, sis496, 0, sis496_state, empty_init, "Arstoria", "AS496 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )
+COMP( 1996, as496,     0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "Arstoria", "AS496 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )
 
-COMP( 1994, a486sp3,   0, 0, sis496, 0, sis496_state, empty_init, "Asus", "PVI-486SP3 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
-COMP( 1995, aa486s,    0, 0, sis496, 0, sis496_state, empty_init, "Asus", "PCI/I-A486S (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // -bios 0 crashes on boot, -bios 1 hardlocks MAME
+COMP( 1994, a486sp3,   0, 0, a486sp3, 0, sis496_state, empty_init, "Asus", "PVI-486SP3 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
+COMP( 1995, aa486s,    0, 0, aa486s, 0, sis496_state, empty_init, "Asus", "PCI/I-A486S (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // -bios 0 crashes on boot, -bios 1 hardlocks MAME
 
-COMP( 199?, ch486spm,  0, 0, sis496, 0, sis496_state, empty_init, "Chaintech", "486SPM (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )  // both versions used to show Award BootBlock, now show a black screen
-COMP( 199?, ch4spi,    0, 0, sis496, 0, sis496_state, empty_init, "Chaintech", "4SPI (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )    // used to come up, now black screen
+COMP( 199?, ch486spm,  0, 0, ch486spm, 0, sis496_state, empty_init, "Chaintech", "486SPM (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )  // both versions used to show Award BootBlock, now show a black screen
+COMP( 199?, ch4spi,    0, 0, ch4spi, 0, sis496_state, empty_init, "Chaintech", "4SPI (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )    // used to come up, now black screen
 
-COMP( 1995, ft486f55,  0, 0, sis496, 0, sis496_state, empty_init, "Freetech", "486FT55 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )  // used to show Award BootBlow, now black screen
+COMP( 1995, ft486f55,  0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "Freetech", "486FT55 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )  // used to show Award BootBlow, now black screen
 
-COMP( 199?, jakms41,   0, 0, sis496, 0, sis496_state, empty_init, "Jamicon", "KM-S4-1 (SiS 85C496/85C497 chipset, ver 1.1)", MACHINE_NOT_WORKING )
-COMP( 199?, jwj446a,   0, 0, sis496, 0, sis496_state, empty_init, "Jetway",  "J-446A (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )    // BIOS 0 shows BootBlock, but hangs on beep, BIOS 1 hangs, used to show BootBlock
+COMP( 199?, jakms41,   0, 0, sis496_isa3_pci3, 0, sis496_state, empty_init, "Jamicon", "KM-S4-1 (SiS 85C496/85C497 chipset, ver 1.1)", MACHINE_NOT_WORKING )
+COMP( 199?, jwj446a,   0, 0, sis496_isa3_pci3, 0, sis496_state, empty_init, "Jetway",  "J-446A (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )    // BIOS 0 shows BootBlock, but hangs on beep, BIOS 1 hangs, used to show BootBlock
 
-COMP( 199?, ls486e,    0, 0, sis496, 0, sis496_state, empty_init, "Lucky Star",   "LS-486E (SiS 85C496/85C497 chipset, rev:C)", MACHINE_NOT_WORKING ) // All versions POST, except LH5 (BootBlock)
+COMP( 199?, ls486e,    0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "Lucky Star",   "LS-486E (SiS 85C496/85C497 chipset, rev:C)", MACHINE_NOT_WORKING ) // All versions POST, except LH5 (BootBlock)
 
-COMP( 199?, ms4144,    0, 0, sis496, 0, sis496_state, empty_init, "MSI",         "MS-4144 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // WF53 and WF54 used to show Award BootBlock, now hang
+COMP( 199?, ms4144,    0, 0, ms4144, 0, sis496_state, empty_init, "MSI",         "MS-4144 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // WF53 and WF54 used to show Award BootBlock, now hang
 
-COMP( 199?, so30h,     0, 0, sis496, 0, sis496_state, empty_init, "SOYO", "30H (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // used to show Award BootBlock, now hangs
-COMP( 199?, so4saw2,   0, 0, sis496, 0, sis496_state, empty_init, "SOYO", "SY-4SAW2 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // BIOS 0-3 show a black screen (2-3 used to display BootBlock), #4 exits MAME with "Called modrm_to_EA with modrm value ED!"
+COMP( 199?, so30h,     0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "SOYO", "30H (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // used to show Award BootBlock, now hangs
+COMP( 199?, so4saw2,   0, 0, sis496_isa4_pci4, 0, sis496_state, empty_init, "SOYO", "SY-4SAW2 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // BIOS 0-3 show a black screen (2-3 used to display BootBlock), #4 exits MAME with "Called modrm_to_EA with modrm value ED!"
 
-COMP( 199?, zito4dps,  0, 0, sis496, 0, sis496_state, empty_init, "ZIDA", "Tomato board 4DPS (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // BIOS 0,2,5,7,8 POST, BIOS 1,3,4,6 show a black screen
+COMP( 199?, zito4dps,  0, 0, sis496_isa3_pci3, 0, sis496_state, empty_init, "ZIDA", "Tomato board 4DPS (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // BIOS 0,2,5,7,8 POST, BIOS 1,3,4,6 show a black screen
 

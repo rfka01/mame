@@ -277,7 +277,7 @@ void sis85c496_host_device::device_reset()
 	m_ide_vesa_ctrl = 0;
 	m_pci_keyb_ctrl = 0;
 
-	memset(m_pirqrc, 0x80, sizeof(m_pirqrc));
+	memset(m_pirqrc, 0x00, sizeof(m_pirqrc));
 }
 
 void sis85c496_host_device::device_config_complete()
@@ -752,9 +752,10 @@ void sis85c496_host_device::pirqrc_w(offs_t offset, uint8_t data)
 
 int sis85c496_host_device::pin_mapper(int pin)
 {
-	if(pin < 0 || pin >= 4 || (m_pirqrc[pin] & 0x80))
+	// C0h-C3h: bit 7 = link enable, bits 3-0 = IRQ
+	if(pin < 0 || pin >= 4 || !BIT(m_pirqrc[pin], 7))
 		return -1;
-	return m_pirqrc[pin];
+	return m_pirqrc[pin] & 0x0f;
 }
 
 void sis85c496_host_device::irq_handler(int line, int state)
