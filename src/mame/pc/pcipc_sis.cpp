@@ -26,6 +26,7 @@
 #include "cpu/i386/i386.h"
 #include "machine/pci.h"
 #include "machine/ram.h"
+#include "machine/fdc37c665ir.h"
 #include "machine/sis85c496.h"
 #include "machine/w83787f.h"
 #include "sound/cdda.h"
@@ -55,6 +56,7 @@ public:
 	void aa486s(machine_config &config) ATTR_COLD;
 	void ch486spm(machine_config &config) ATTR_COLD;
 	void ch4spi(machine_config &config) ATTR_COLD;
+	void aoap43(machine_config &config) ATTR_COLD;
 	void ms4144(machine_config &config) ATTR_COLD;
 
 protected:
@@ -66,12 +68,17 @@ protected:
 		u8 inta;    // 85C496 PIRQ# line (link register C0h + n) the slot's INTA# is wired to
 	};
 
+	template <typename T> void superio_serports(machine_config &config, const char *tag) ATTR_COLD;
+	void superio_winbond(machine_config &config) ATTR_COLD;
+	void superio_smc(machine_config &config) ATTR_COLD;
 	void isa_slots(machine_config &config, int count) ATTR_COLD;
 	void pci_slots(machine_config &config, std::initializer_list<pci_slot_info> slots) ATTR_COLD;
 
 private:
 	void main_io(address_map &map) ATTR_COLD;
 	void main_map(address_map &map) ATTR_COLD;
+
+	static void smc_superio_config(device_t *device);
 
 	static void winbond_superio_config(device_t *device);
 };
@@ -118,6 +125,7 @@ static void isa_com(device_slot_interface &device)
 
 static void isa_internal_devices(device_slot_interface &device)
 {
+	device.option_add("fdc37c665", FDC37C665IR);
 	device.option_add("w83787f", W83787F);
 }
 
@@ -136,6 +144,52 @@ void sis496_state::winbond_superio_config(device_t *device)
 	fdc.ndtr2().set(":serport1", FUNC(rs232_port_device::write_dtr));
 	fdc.nrts2().set(":serport1", FUNC(rs232_port_device::write_rts));
 }
+// TODO: the AP43 has a FDC37C665GT, which reports revision 01h/02h in CRE instead of the IR's 82h
+void sis496_state::smc_superio_config(device_t *device)
+{
+	fdc37c665ir_device &fdc = *downcast<fdc37c665ir_device *>(device);
+	fdc.fintr().set(":pci:05.0", FUNC(sis85c496_host_device::pc_irq6_w));
+	fdc.pintr1().set(":pci:05.0", FUNC(sis85c496_host_device::pc_irq7_w));
+	fdc.irq3().set(":pci:05.0", FUNC(sis85c496_host_device::pc_irq3_w));
+	fdc.irq4().set(":pci:05.0", FUNC(sis85c496_host_device::pc_irq4_w));
+	fdc.txd1().set(":serport0", FUNC(rs232_port_device::write_txd));
+	fdc.ndtr1().set(":serport0", FUNC(rs232_port_device::write_dtr));
+	fdc.nrts1().set(":serport0", FUNC(rs232_port_device::write_rts));
+	fdc.txd2().set(":serport1", FUNC(rs232_port_device::write_txd));
+	fdc.ndtr2().set(":serport1", FUNC(rs232_port_device::write_dtr));
+	fdc.nrts2().set(":serport1", FUNC(rs232_port_device::write_rts));
+}
+
+template <typename T>
+void sis496_state::superio_serports(machine_config &config, const char *tag)
+{
+	rs232_port_device &serport0(RS232_PORT(config, "serport0", isa_com, "logitech_mouse"));
+	serport0.rxd_handler().set(tag, FUNC(T::rxd1_w));
+	serport0.dcd_handler().set(tag, FUNC(T::ndcd1_w));
+	serport0.dsr_handler().set(tag, FUNC(T::ndsr1_w));
+	serport0.ri_handler().set(tag, FUNC(T::nri1_w));
+	serport0.cts_handler().set(tag, FUNC(T::ncts1_w));
+
+	rs232_port_device &serport1(RS232_PORT(config, "serport1", isa_com, nullptr));
+	serport1.rxd_handler().set(tag, FUNC(T::rxd2_w));
+	serport1.dcd_handler().set(tag, FUNC(T::ndcd2_w));
+	serport1.dsr_handler().set(tag, FUNC(T::ndsr2_w));
+	serport1.ri_handler().set(tag, FUNC(T::nri2_w));
+	serport1.cts_handler().set(tag, FUNC(T::ncts2_w));
+}
+
+void sis496_state::superio_winbond(machine_config &config)
+{
+	ISA16_SLOT(config, "board4", 0, "pci:05.0:isabus", isa_internal_devices, "w83787f", true).set_option_machine_config("w83787f", winbond_superio_config);
+	superio_serports<w83787f_device>(config, "board4:w83787f");
+}
+
+void sis496_state::superio_smc(machine_config &config)
+{
+	ISA16_SLOT(config, "board4", 0, "pci:05.0:isabus", isa_internal_devices, "fdc37c665", true).set_option_machine_config("fdc37c665", smc_superio_config);
+	superio_serports<fdc37c665ir_device>(config, "board4:fdc37c665");
+}
+
 
 // TODO: this needs to be routed as user option, and chained to sound card for audio mixing
 static void cdrom_config(device_t *device)
@@ -161,21 +215,7 @@ void sis496_state::sis496(machine_config &config)
 	host.subdevice<abstract_ata_interface_device>("ide2")->slot(0).set_option_machine_config("cdrom", cdrom_config);
 
 	// FIXME: determine ISA bus clock
-	ISA16_SLOT(config, "board4", 0, "pci:05.0:isabus", isa_internal_devices, "w83787f", true).set_option_machine_config("w83787f", winbond_superio_config);
 
-	rs232_port_device &serport0(RS232_PORT(config, "serport0", isa_com, "logitech_mouse"));
-	serport0.rxd_handler().set("board4:w83787f", FUNC(w83787f_device::rxd1_w));
-	serport0.dcd_handler().set("board4:w83787f", FUNC(w83787f_device::ndcd1_w));
-	serport0.dsr_handler().set("board4:w83787f", FUNC(w83787f_device::ndsr1_w));
-	serport0.ri_handler().set("board4:w83787f", FUNC(w83787f_device::nri1_w));
-	serport0.cts_handler().set("board4:w83787f", FUNC(w83787f_device::ncts1_w));
-
-	rs232_port_device &serport1(RS232_PORT(config, "serport1", isa_com, nullptr));
-	serport1.rxd_handler().set("board4:w83787f", FUNC(w83787f_device::rxd2_w));
-	serport1.dcd_handler().set("board4:w83787f", FUNC(w83787f_device::ndcd2_w));
-	serport1.dsr_handler().set("board4:w83787f", FUNC(w83787f_device::ndsr2_w));
-	serport1.ri_handler().set("board4:w83787f", FUNC(w83787f_device::nri2_w));
-	serport1.cts_handler().set("board4:w83787f", FUNC(w83787f_device::ncts2_w));
 
 
 	SOFTWARE_LIST(config, "pc_disk_list").set_original("ibm5150");
@@ -217,6 +257,7 @@ void sis496_state::pci_slots(machine_config &config, std::initializer_list<pci_s
 void sis496_state::sis496_isa3_pci3(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 3);
 	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 } });
 }
@@ -224,6 +265,7 @@ void sis496_state::sis496_isa3_pci3(machine_config &config)
 void sis496_state::sis496_isa4_pci3(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 4);
 	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 } });
 }
@@ -231,6 +273,7 @@ void sis496_state::sis496_isa4_pci3(machine_config &config)
 void sis496_state::sis496_isa4_pci4(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 4);
 	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 }, { 17, 3 } });
 }
@@ -238,6 +281,7 @@ void sis496_state::sis496_isa4_pci4(machine_config &config)
 void sis496_state::abpm4(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 3);
 	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 }, { 17, 3 } });
 }
@@ -245,6 +289,7 @@ void sis496_state::abpm4(machine_config &config)
 void sis496_state::abpv4(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 3);
 	pci_slots(config, { { 11, 0 }, { 13, 1 } });
 }
@@ -252,6 +297,7 @@ void sis496_state::abpv4(machine_config &config)
 void sis496_state::a486sp3(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 4); // TODO: VL-Bus slot
 	pci_slots(config, { { 10, 2 }, { 11, 1 }, { 12, 0 } });
 }
@@ -267,6 +313,7 @@ void sis496_state::aa486s(machine_config &config)
 void sis496_state::ch486spm(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 4);
 	pci_slots(config, { { 11, 2 }, { 13, 3 }, { 15, 0 } });
 }
@@ -274,13 +321,23 @@ void sis496_state::ch486spm(machine_config &config)
 void sis496_state::ch4spi(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 5);
 	pci_slots(config, { { 11, 2 }, { 13, 3 }, { 15, 0 } }); // same wiring as the 486SPM
+}
+
+void sis496_state::aoap43(machine_config &config)
+{
+	sis496(config);
+	superio_smc(config);
+	isa_slots(config, 4);
+	pci_slots(config, { { 11, 0 }, { 13, 1 }, { 15, 2 } });
 }
 
 void sis496_state::ms4144(machine_config &config)
 {
 	sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 4);
 	pci_slots(config, { { 3, 0 }, { 13, 1 }, { 15, 2 } });
 }
@@ -289,6 +346,7 @@ void sis496_state::ms4144(machine_config &config)
 void sis496_voodoo1_state::sis496_voodoo1(machine_config &config)
 {
 	sis496_state::sis496(config);
+	superio_winbond(config);
 	isa_slots(config, 3);
 
 	VOODOO_1_PCI(config, m_voodoo, m_maincpu, m_screen);
@@ -637,7 +695,7 @@ COMP( 1995, abpi4,     0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "ABi
 COMP( 1995, abpm4,     0, 0, abpm4, 0, sis496_state, empty_init, "ABit", "AB-PM4 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
 COMP( 1995, abpv4,     0, 0, abpv4, 0, sis496_state, empty_init, "ABit", "AB-PV4 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING ) // hangs during irq check
 
-COMP( 199?, aoap43,    0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "AOpen", "AP43 (SiS 85C496/85C497 chipset)",  MACHINE_NOT_WORKING ) // crashes while enabling cache?
+COMP( 199?, aoap43,    0, 0, aoap43, 0, sis496_state, empty_init, "AOpen", "AP43 (SiS 85C496/85C497 chipset)",  MACHINE_NOT_WORKING ) // crashes while enabling cache?
 
 COMP( 1996, as496,     0, 0, sis496_isa4_pci3, 0, sis496_state, empty_init, "Arstoria", "AS496 (SiS 85C496/85C497 chipset)", MACHINE_NOT_WORKING )
 
