@@ -330,7 +330,7 @@ extern int i386_parity_table[256];
 #define XMM(n)              m_sse_reg[(n)]
 
 #define FLAG_DIRTY          0x100 // VTLB flag
-#define CYCLES_NUM(x)       (m_cycles -= (x))
+#define CYCLES_NUM(x)       (m_core->cycles -= (x))
 
 #define FAULT(fault,error)  {m_ext = 1; i386_trap_with_error(fault,0,0,error); return;}
 #define FAULT_EXP(fault,error) {m_ext = 1; FAULT_THROW(fault, (error)); return;}
@@ -352,9 +352,9 @@ struct MODRM_TABLE {
 
 extern MODRM_TABLE i386_MODRM_table[256];
 
-#define REG8(x)         (m_reg.b[x])
-#define REG16(x)        (m_reg.w[x])
-#define REG32(x)        (m_reg.d[x])
+#define REG8(x)         (m_core->reg.b[x])
+#define REG16(x)        (m_core->reg.w[x])
+#define REG32(x)        (m_core->reg.d[x])
 
 #define LOAD_REG8(x)    (REG8(i386_MODRM_table[x].reg.b))
 #define LOAD_REG16(x)   (REG16(i386_MODRM_table[x].reg.w))

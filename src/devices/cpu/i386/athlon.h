@@ -18,6 +18,7 @@ public:
 	athlonxp_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
 protected:
+	virtual bool drc_supported() const override { return false; }  // the caches are emulated
 	virtual void opcode_cpuid() override;
 	virtual uint64_t opcode_rdmsr(bool &valid_msr) override;
 	virtual void opcode_wrmsr(uint64_t data, bool &valid_msr) override;

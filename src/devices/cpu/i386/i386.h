@@ -7,8 +7,12 @@
 
 #include "i386dasm.h"
 #include "divtlb.h"
+#include "cpu/drcuml.h"
 #include "softfloat3/source/include/softfloat.h"
 #include <algorithm>
+#include <memory>
+#include <unordered_map>
+#include <vector>
 
 #define INPUT_LINE_A20      1
 #define INPUT_LINE_SMI      2
@@ -26,6 +30,7 @@ class i386_device : public cpu_device, public device_vtlb_interface, public i386
 public:
 	// construction/destruction
 	i386_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
+	virtual ~i386_device();
 
 	// configuration helpers
 	auto smiact() { return m_smiact.bind(); }
@@ -82,6 +87,9 @@ protected:
 	virtual void cache_writeback() {}
 	virtual void cache_invalidate() {}
 	virtual void cache_clean() {}
+
+	// the recompiler covers the CPUs up to the Pentium II
+	virtual bool drc_supported() const { return true; }
 
 	// routine to access memory
 	virtual u8 mem_pr8(offs_t address) { return macache32.read_byte(address); }
@@ -273,7 +281,30 @@ protected:
 	};
 	static const X86_OPCODE s_x86_opcode_table[];
 
-	I386_GPR m_reg;
+	// the part of the state that generated code works on directly; with the recompiler it is in the near area of its cache
+	struct core_state {
+		I386_GPR reg;
+		int cycles;
+
+		// recompiler only
+		uint32_t mode;      // hash mode (DRC_MODE_*)
+		uint32_t pc;        // linear address of the instruction to go on with after leaving generated code
+		uint32_t stop;      // reasons to leave generated code (STOP_*)
+		uint32_t arg0;      // parameters and result of the C functions
+		uint32_t arg1;
+		uint32_t arg2;
+		uint32_t result;
+
+		// the last operation that changed the flags, evaluated when somebody needs them
+		uint32_t flag_op;
+		uint32_t flag_dst;
+		uint32_t flag_src;
+		uint32_t flag_carry;
+		uint32_t flag_result;
+	};
+	core_state *m_core;
+	std::unique_ptr<core_state> m_interpreter_core;
+
 	I386_SREG m_sreg[6];
 	uint32_t m_eip;
 	uint32_t m_pc;
@@ -335,7 +366,6 @@ protected:
 	int m_segment_prefix;
 	int m_segment_override;
 
-	int m_cycles;
 	int m_base_cycles;
 	uint8_t m_opcode;
 
@@ -539,6 +569,7 @@ protected:
 	void build_cycle_table();
 	void report_invalid_opcode();
 	void report_invalid_modrm(const char* opcode, uint8_t modrm);
+	void execute_one();
 	void i386_decode_opcode();
 	void i386_decode_two_byte();
 	void i386_decode_three_byte38();
@@ -1576,6 +1607,177 @@ protected:
 	void zero_state();
 	void i386_set_a20_line(int state);
 
+
+	// recompiler (i386drc.cpp)
+	class opcode_desc;
+	class frontend;
+	struct compiler_state;
+
+	struct drc_tlb_entry {
+		uint32_t page;      // linear address of the page, or DRC_TLB_INVALID
+		uint32_t value;     // data: what to add to the linear address; code: drc_host_page::id
+	};
+
+	struct drc_host_page {
+		uint8_t *read;      // host memory, nullptr if accesses have to go through the address space
+		uint8_t *write;
+		uint32_t id;        // number of the host memory at read, to compare it in generated code
+	};
+
+	// hash modes
+	enum : uint32_t {
+		DRC_MODE_CS32 = 0x01,       // 32-bit code segment
+		DRC_MODE_SS32 = 0x02,       // 32-bit stack segment
+		DRC_MODE_PROTECTED = 0x04,  // CR0.PE
+		DRC_MODE_V86 = 0x08,        // virtual 8086 mode
+		DRC_MODE_USER = 0x10,       // CPL 3
+		DRC_MODE_FLAT = 0x20,       // CS, DS, ES and SS cover the whole address space
+		DRC_MODES = 0x40
+	};
+
+	enum : uint32_t {
+		STOP_FAULT = 0x01,          // the access was not done, the interpreter has to execute the instruction
+		STOP_EXIT = 0x02            // leave generated code after the instruction
+	};
+
+	static constexpr uint32_t DRC_TLB_SIZE = 512;           // data TLB entries per table, a power of two
+	static constexpr uint32_t DRC_CODE_TLB_SIZE = 256;      // the same for code
+	static constexpr uint32_t DRC_RECENT_PAGES = 256;       // a power of two
+	static constexpr uint32_t DRC_TLB_INVALID = 1;          // not a page address
+
+	void vtlb_flush_dynamic() { device_vtlb_interface::vtlb_flush_dynamic(); if (m_isdrc) drc_tlb_flush(); }
+	void vtlb_flush_address(offs_t address) { device_vtlb_interface::vtlb_flush_address(address); if (m_isdrc) drc_tlb_flush(); }
+
+	void drc_initialize() ATTR_COLD;
+	void drc_start() ATTR_COLD;
+	void drc_reset() ATTR_COLD;
+	void execute_run_drc();
+	void drc_remapped();
+	void drc_tlb_flush();
+	void drc_tlb_flush_writes();
+	void drc_tlb_fill(offs_t address, bool iswrite);
+	bool drc_segments_flat() const;
+	uint32_t drc_mode() const;
+	bool drc_special() const;
+	bool drc_check_translation();
+	bool drc_queue_stale();
+	const drc_host_page &drc_get_host_page(offs_t physical);
+	static uint64_t drc_variant_key(uint32_t mode, offs_t pc, uint32_t id) { return (uint64_t(id) << 38) | (uint64_t(mode) << 32) | pc; }
+	drc_tlb_entry &drc_code_tlb(offs_t pc, bool user) { return m_drc_code_tlb[(user ? DRC_CODE_TLB_SIZE : 0) + ((pc >> 12) & (DRC_CODE_TLB_SIZE - 1))]; }
+	bool drc_map_code(offs_t pc, const uint8_t *&code);
+	bool drc_find_variant(uint32_t mode, offs_t pc);
+	void drc_fill_queue(offs_t pc);
+	void drc_mark_code(offs_t physical, uint32_t id, uint32_t length);
+	void drc_note_write(offs_t physical) { if (m_isdrc && m_drc_code_map[physical >> 12]) drc_code_written(physical); }
+	void drc_code_written(offs_t physical);
+	bool drc_is_code(offs_t physical, uint32_t length) const;
+	uint32_t drc_cycles(int x) const { return ((m_cr[0] & CR0_PE) ? m_cycle_table_pm : m_cycle_table_rm)[x]; }
+	void drc_sync_flags();
+	void drc_leave(offs_t pc);
+
+	// called by generated code
+	template <typename T> void drc_read();
+	template <typename T> void drc_write();
+	template <typename T> void drc_read_segment();
+	template <typename T> void drc_write_segment();
+	static void cfunc_read8(void *param) { reinterpret_cast<i386_device *>(param)->drc_read<uint8_t>(); }
+	static void cfunc_read16(void *param) { reinterpret_cast<i386_device *>(param)->drc_read<uint16_t>(); }
+	static void cfunc_read32(void *param) { reinterpret_cast<i386_device *>(param)->drc_read<uint32_t>(); }
+	static void cfunc_write8(void *param) { reinterpret_cast<i386_device *>(param)->drc_write<uint8_t>(); }
+	static void cfunc_write16(void *param) { reinterpret_cast<i386_device *>(param)->drc_write<uint16_t>(); }
+	static void cfunc_write32(void *param) { reinterpret_cast<i386_device *>(param)->drc_write<uint32_t>(); }
+	static void cfunc_read_segment8(void *param) { reinterpret_cast<i386_device *>(param)->drc_read_segment<uint8_t>(); }
+	static void cfunc_read_segment16(void *param) { reinterpret_cast<i386_device *>(param)->drc_read_segment<uint16_t>(); }
+	static void cfunc_read_segment32(void *param) { reinterpret_cast<i386_device *>(param)->drc_read_segment<uint32_t>(); }
+	static void cfunc_write_segment8(void *param) { reinterpret_cast<i386_device *>(param)->drc_write_segment<uint8_t>(); }
+	static void cfunc_write_segment16(void *param) { reinterpret_cast<i386_device *>(param)->drc_write_segment<uint16_t>(); }
+	static void cfunc_write_segment32(void *param) { reinterpret_cast<i386_device *>(param)->drc_write_segment<uint32_t>(); }
+	static void cfunc_sync_flags(void *param) { reinterpret_cast<i386_device *>(param)->drc_sync_flags(); }
+	static void cfunc_interpret(void *param) { reinterpret_cast<i386_device *>(param)->drc_interpret(false, false); }
+	static void cfunc_interpret_system(void *param) { reinterpret_cast<i386_device *>(param)->drc_interpret(true, false); }
+	static void cfunc_interpret_io(void *param) { reinterpret_cast<i386_device *>(param)->drc_interpret(false, true); }
+	static void cfunc_log_pc(void *param) { reinterpret_cast<i386_device *>(param)->m_pc = reinterpret_cast<i386_device *>(param)->m_core->pc + 1; }
+	static void cfunc_debug(void *param) { reinterpret_cast<i386_device *>(param)->drc_leave(reinterpret_cast<i386_device *>(param)->m_core->pc); }
+	void drc_interpret(bool system, bool io);
+
+	// code generation
+	void code_flush_cache();
+	bool code_compile_block(uint32_t mode, offs_t pc);
+	void static_generate_entry_point(drcuml_block &block);
+	void static_generate_exits(drcuml_block &block);
+	void static_generate_memory_accessor(drcuml_block &block, uint32_t &label, int size, bool iswrite, bool user);
+	void static_generate_segment_accessor(drcuml_block &block, int size, bool iswrite);
+	void generate_checksum_block(drcuml_block &block, compiler_state &compiler, const opcode_desc *seqhead, const opcode_desc *seqlast);
+	void generate_sequence_instruction(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc);
+	void generate_interpret(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc);
+	void generate_update_cycles(drcuml_block &block, compiler_state &compiler, uml::parameter pc);
+	void generate_jump(drcuml_block &block, compiler_state &compiler, offs_t target);
+	void generate_jump_dynamic(drcuml_block &block, compiler_state &compiler, uml::parameter target);
+	void generate_check_wrap(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc);
+	void generate_eip(drcuml_block &block, compiler_state &compiler, uml::parameter dst, offs_t pc);
+	uml::parameter drc_reg(int reg) { return uml::mem(&m_core->reg.d[reg]); }
+	void generate_load_reg(drcuml_block &block, uml::parameter dst, int size, int reg);
+	void generate_store_reg(drcuml_block &block, int size, int reg, uml::parameter src);
+	void generate_ea(drcuml_block &block, const opcode_desc *desc);
+	void generate_translate(drcuml_block &block, compiler_state &compiler, int size, int segment, bool iswrite);
+	void generate_read(drcuml_block &block, compiler_state &compiler, int size);
+	void generate_write(drcuml_block &block, compiler_state &compiler, int size);
+	void generate_load_rm(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, uml::parameter dst, int size);
+	void generate_push(drcuml_block &block, compiler_state &compiler, int size, uml::parameter value);
+	void generate_stack_top(drcuml_block &block, compiler_state &compiler, int size);
+	void generate_stack_adjust(drcuml_block &block, compiler_state &compiler, int amount);
+	void generate_flags(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, uint32_t kind, int size, uml::parameter dst, uml::parameter src, uml::parameter result);
+	void generate_sync_flags(drcuml_block &block, compiler_state &compiler);
+	void generate_keep_carry(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc);
+	void generate_carry(drcuml_block &block, compiler_state &compiler, uml::parameter dst);
+	uml::condition_t generate_condition(drcuml_block &block, compiler_state &compiler, uint8_t cc);
+	void generate_alu_op(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, uint8_t op, int size, uml::parameter src);
+	bool generate_alu(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, uint8_t op, int size, uml::parameter src);
+	bool generate_alu_reg(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, uint8_t op, int size, int reg, uml::parameter src);
+	void generate_incdec(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, bool dec, int size, int reg);
+	void generate_unary(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, int size);
+	void generate_shift(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, int size);
+	void generate_imul(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc, bool immediate);
+	void generate_opcode(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc);
+	void generate_opcode_0f(drcuml_block &block, compiler_state &compiler, const opcode_desc *desc);
+	void log_add_disasm_comment(drcuml_block &block, const opcode_desc *desc);
+
+	bool m_isdrc;                                   // executing through the recompiler
+	std::unique_ptr<drcuml_state> m_drcuml;         // its cache holds m_core
+	std::unique_ptr<frontend> m_drcfe;
+	bool m_drc_cache_dirty;
+	bool m_drc_native;                              // generated code is running, so m_eip and m_pc are out of date
+	bool m_drc_nmi;                                 // NMI that came while it was
+	bool m_drc_queue;                               // the interpreter has to finish the prefetch queue first
+	drc_tlb_entry *m_drc_tlb;                       // four tables: read, read user, write, write user
+	drc_tlb_entry *m_drc_code_tlb;                  // two tables: supervisor, user
+	uint8_t *m_drc_base;                            // host address the data TLB works with
+	uint32_t m_drc_translation[4];                  // CR0, CR3, CR4 and A20 mask the TLBs are for
+	std::unordered_map<offs_t, drc_host_page> m_drc_host_pages;
+	struct { offs_t page; drc_host_page host; } m_drc_recent_pages[DRC_RECENT_PAGES];   // the ones used last, by low bits of the page
+	std::unique_ptr<uint64_t []> m_drc_code_map;    // a bit for every 64 bytes of physical memory that have been compiled
+	std::vector<uint32_t> m_drc_code_pages;         // pages with a bit set
+	std::unordered_map<uint8_t *, uint32_t> m_drc_host_ids;
+	std::vector<uint64_t> m_drc_host_code;          // by host memory number, like m_drc_code_map
+	std::unordered_map<uint64_t, drcuml_state::hash_codeptr> m_drc_variants;    // code by mode, PC and host memory
+	std::unordered_map<offs_t, uint32_t> m_drc_verify_misses;
+	uint32_t m_drc_queue_size;                      // depth of the prefetch queue
+	const uint8_t *m_drc_code;                      // page being compiled
+	offs_t m_drc_code_physical;
+	uint32_t m_drc_code_id;
+
+	// subroutines
+	uml::code_handle *m_entry;
+	uml::code_handle *m_nocode;
+	uml::code_handle *m_verify_failed;
+	uml::code_handle *m_code_remapped;
+	uml::code_handle *m_out_of_cycles;
+	uml::code_handle *m_leave;                      // after an instruction
+	uml::code_handle *m_interpret;                  // instead of an instruction
+	uml::code_handle *m_read[2][3];                 // [user][size]
+	uml::code_handle *m_write[2][3];
+	uml::code_handle *m_read_segment[3];
+	uml::code_handle *m_write_segment[3];
 };
 
 
@@ -1734,6 +1936,7 @@ public:
 	pentium3_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
 protected:
+	virtual bool drc_supported() const override { return false; }
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
@@ -1748,6 +1951,7 @@ public:
 	pentium4_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
 protected:
+	virtual bool drc_supported() const override { return false; }
 	virtual uint64_t opcode_rdmsr(bool &valid_msr) override;
 	virtual void opcode_wrmsr(uint64_t data, bool &valid_msr) override;
 	virtual void device_start() override ATTR_COLD;

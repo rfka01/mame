@@ -405,7 +405,7 @@ void i386_device::i386_trap(int irq, int irq_gate)
 
 	debugger_exception_hook(irq);
 
-	m_cycles -= 4; // TODO: subtract correct number of cycles
+	m_core->cycles -= 4; // TODO: subtract correct number of cycles
 
 	if( !(PROTECTED_MODE) )
 	{

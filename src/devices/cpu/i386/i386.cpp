@@ -20,6 +20,7 @@
 
 #include "emu.h"
 #include "i386.h"
+#include "i386fe.h"
 #include "i386priv.h"
 #include "x87priv.h"
 #include "cycles.h"
@@ -77,6 +78,30 @@ i386_device::i386_device(const machine_config &mconfig, device_type type, const 
 	, m_smiact(*this)
 	, m_ferr_handler(*this)
 	, m_x87_present(false)
+	, m_isdrc(false)
+	, m_drc_cache_dirty(true)
+	, m_drc_native(false)
+	, m_drc_nmi(false)
+	, m_drc_queue(false)
+	, m_drc_tlb(nullptr)
+	, m_drc_code_tlb(nullptr)
+	, m_drc_base(nullptr)
+	, m_drc_translation{ }
+	, m_drc_queue_size(0)
+	, m_drc_code(nullptr)
+	, m_drc_code_physical(0)
+	, m_drc_code_id(0)
+	, m_entry(nullptr)
+	, m_nocode(nullptr)
+	, m_verify_failed(nullptr)
+	, m_code_remapped(nullptr)
+	, m_out_of_cycles(nullptr)
+	, m_leave(nullptr)
+	, m_interpret(nullptr)
+	, m_read{ }
+	, m_write{ }
+	, m_read_segment{ }
+	, m_write_segment{ }
 {
 	// 32 unified
 	set_vtlb_dynamic_entries(32);
@@ -174,6 +199,11 @@ pentium4_device::pentium4_device(const machine_config &mconfig, const char *tag,
 	// 128 dtlb, 64 itlb
 	set_vtlb_dynamic_entries(196);
 }
+
+i386_device::~i386_device()
+{
+}
+
 
 device_memory_interface::space_config_vector i386_device::memory_space_config() const
 {
@@ -737,6 +767,7 @@ void i386_device::WRITE8PL(uint32_t ea, uint8_t privilege, uint8_t value)
 		PF_THROW(error);
 
 	address &= m_a20_mask;
+	drc_note_write(address);
 	m_program->write_byte(address, value);
 }
 
@@ -753,6 +784,7 @@ void i386_device::WRITE16PL(uint32_t ea, uint8_t privilege, uint16_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_word(address, value);
 		break;
 
@@ -761,6 +793,7 @@ void i386_device::WRITE16PL(uint32_t ea, uint8_t privilege, uint16_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_dword(address - 1, value << 8, 0x00ffff00);
 		break;
 
@@ -783,6 +816,7 @@ void i386_device::WRITE32PL(uint32_t ea, uint8_t privilege, uint32_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_dword(address, value);
 		break;
 
@@ -791,6 +825,7 @@ void i386_device::WRITE32PL(uint32_t ea, uint8_t privilege, uint32_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_dword(address - 1, (value << 8) & 0xffffff00, 0xffffff00);
 		WRITE8PL(ea + 3, privilege, (value >> 24) & 0xff);
 		break;
@@ -808,6 +843,7 @@ void i386_device::WRITE32PL(uint32_t ea, uint8_t privilege, uint32_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_dword(address, value >> 8, 0x00ffffff);
 		break;
 	}
@@ -830,6 +866,7 @@ void i386_device::WRITE64PL(uint32_t ea, uint8_t privilege, uint64_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_dword(address - 1, value << 8, 0xffffff00);
 		WRITE32PL(ea + 3, privilege, (value >> 24) & 0xffffffff);
 		WRITE8PL(ea + 7, privilege, (value >> 56) & 0xff );
@@ -850,6 +887,7 @@ void i386_device::WRITE64PL(uint32_t ea, uint8_t privilege, uint64_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_dword(address, (value >> 40) & 0x00ffffff, 0x00ffffff);
 		break;
 	}
@@ -866,6 +904,7 @@ void i386sx_device::WRITE16PL(uint32_t ea, uint8_t privilege, uint16_t value)
 			PF_THROW(error);
 
 		address &= m_a20_mask;
+		drc_note_write(address);
 		m_program->write_word(address, value);
 	}
 	else
@@ -1223,11 +1262,11 @@ void i386_device::CYCLES(int x)
 {
 	if (PROTECTED_MODE)
 	{
-		m_cycles -= m_cycle_table_pm[x];
+		m_core->cycles -= m_cycle_table_pm[x];
 	}
 	else
 	{
-		m_cycles -= m_cycle_table_rm[x];
+		m_core->cycles -= m_cycle_table_rm[x];
 	}
 }
 
@@ -1237,22 +1276,22 @@ void i386_device::CYCLES_RM(int modrm, int r, int m)
 	{
 		if (PROTECTED_MODE)
 		{
-			m_cycles -= m_cycle_table_pm[r];
+			m_core->cycles -= m_cycle_table_pm[r];
 		}
 		else
 		{
-			m_cycles -= m_cycle_table_rm[r];
+			m_core->cycles -= m_cycle_table_rm[r];
 		}
 	}
 	else
 	{
 		if (PROTECTED_MODE)
 		{
-			m_cycles -= m_cycle_table_pm[m];
+			m_core->cycles -= m_cycle_table_pm[m];
 		}
 		else
 		{
-			m_cycles -= m_cycle_table_rm[m];
+			m_core->cycles -= m_cycle_table_rm[m];
 		}
 	}
 }
@@ -1643,7 +1682,7 @@ void i386_device::i386_check_irq_line()
 	/* Check if the interrupts are enabled */
 	if ( (m_irq_state) && m_IF )
 	{
-		m_cycles -= 2;
+		m_core->cycles -= 2;
 		i386_trap(standard_irq_callback(0, m_pc), 1);
 	}
 }
@@ -2021,6 +2060,8 @@ void i386_device::i386_postload()
 	for (i = 0; i < 6; i++)
 		i386_load_segment_descriptor(i);
 	CHANGE_PC(m_eip);
+	if (m_isdrc)
+		drc_reset();
 }
 
 void i386_device::i386_common_init()
@@ -2031,6 +2072,19 @@ void i386_device::i386_common_init()
 	static const int regs32[8] = {EAX,ECX,EDX,EBX,ESP,EBP,ESI,EDI};
 
 	assert((sizeof(XMM_REG)/sizeof(double)) == 2);
+
+	// the recompiler needs the register file in its cache
+	m_isdrc = allow_drc() && drc_supported();
+	if (m_isdrc)
+	{
+		drc_initialize();
+	}
+	else
+	{
+		m_interpreter_core = std::make_unique<core_state>();
+		m_core = m_interpreter_core.get();
+	}
+	*m_core = core_state();
 
 	build_cycle_table();
 
@@ -2068,7 +2122,7 @@ void i386_device::i386_common_init()
 
 	zero_state();
 
-	save_item(NAME(m_reg.d));
+	save_item(NAME(m_core->reg.d));
 	save_item(STRUCT_MEMBER(m_sreg, selector));
 	save_item(STRUCT_MEMBER(m_sreg, base));
 	save_item(STRUCT_MEMBER(m_sreg, limit));
@@ -2154,8 +2208,11 @@ void i386_device::i386_common_init()
 
 	m_ferr_handler(0);
 
-	set_icountptr(m_cycles);
-	m_notifier = m_program->add_change_notifier([this] (read_or_write mode) { dri_changed(); });
+	set_icountptr(m_core->cycles);
+	m_notifier = m_program->add_change_notifier([this] (read_or_write mode) { dri_changed(); if (m_isdrc) drc_remapped(); });
+
+	if (m_isdrc)
+		drc_start();
 }
 
 void i386_device::device_start()
@@ -2202,14 +2259,14 @@ void i386_device::register_state_i386()
 	state_add( I386_BP,         "~BP", REG16(BP)).formatstr("%04X");
 	state_add( I386_SP,         "~SP", REG16(SP)).formatstr("%04X");
 	state_add( I386_IP,         "~IP", m_debugger_temp).mask(0xffff).callimport().callexport().formatstr("%04X");
-	state_add( I386_EAX,        "EAX", m_reg.d[EAX]).formatstr("%08X");
-	state_add( I386_EBX,        "EBX", m_reg.d[EBX]).formatstr("%08X");
-	state_add( I386_ECX,        "ECX", m_reg.d[ECX]).formatstr("%08X");
-	state_add( I386_EDX,        "EDX", m_reg.d[EDX]).formatstr("%08X");
-	state_add( I386_EBP,        "EBP", m_reg.d[EBP]).formatstr("%08X");
-	state_add( I386_ESP,        "ESP", m_reg.d[ESP]).formatstr("%08X");
-	state_add( I386_ESI,        "ESI", m_reg.d[ESI]).formatstr("%08X");
-	state_add( I386_EDI,        "EDI", m_reg.d[EDI]).formatstr("%08X");
+	state_add( I386_EAX,        "EAX", m_core->reg.d[EAX]).formatstr("%08X");
+	state_add( I386_EBX,        "EBX", m_core->reg.d[EBX]).formatstr("%08X");
+	state_add( I386_ECX,        "ECX", m_core->reg.d[ECX]).formatstr("%08X");
+	state_add( I386_EDX,        "EDX", m_core->reg.d[EDX]).formatstr("%08X");
+	state_add( I386_EBP,        "EBP", m_core->reg.d[EBP]).formatstr("%08X");
+	state_add( I386_ESP,        "ESP", m_core->reg.d[ESP]).formatstr("%08X");
+	state_add( I386_ESI,        "ESI", m_core->reg.d[ESI]).formatstr("%08X");
+	state_add( I386_EDI,        "EDI", m_core->reg.d[EDI]).formatstr("%08X");
 	state_add( I386_EFLAGS,     "EFLAGS", m_eflags).formatstr("%08X");
 	state_add( I386_CS,         "CS", m_sreg[CS].selector).callimport().formatstr("%04X");
 	state_add( I386_CS_BASE,    "CSBASE", m_sreg[CS].base).formatstr("%08X");
@@ -2534,7 +2591,7 @@ void i386_device::build_opcode_table(uint32_t features)
 
 void i386_device::zero_state()
 {
-	memset( &m_reg, 0, sizeof(m_reg) );
+	memset( &m_core->reg, 0, sizeof(m_core->reg) );
 	memset( m_sreg, 0, sizeof(m_sreg) );
 	m_eip = 0;
 	m_pc = 0;
@@ -2578,7 +2635,7 @@ void i386_device::zero_state()
 	m_address_prefix = 0;
 	m_segment_prefix = 0;
 	m_segment_override = 0;
-	m_cycles = 0;
+	m_core->cycles = 0;
 	m_base_cycles = 0;
 	m_opcode = 0;
 	m_irq_state = 0;
@@ -2615,6 +2672,8 @@ void i386_device::zero_state()
 	memset(m_opcode_addrs, 0, sizeof(m_opcode_addrs));
 	m_opcode_addrs_index = 0;
 	m_dri_changed_active = false;
+	if (m_isdrc)
+		drc_reset();
 }
 
 void i386_device::device_reset()
@@ -2858,7 +2917,18 @@ void i386_device::execute_set_input(int irqline, int state)
 			return;
 		}
 		if ( state )
-			i386_trap(2, 1);
+		{
+			if (m_drc_native)
+			{
+				// generated code has to come to the end of the instruction first
+				m_drc_nmi = true;
+				m_core->stop |= STOP_EXIT;
+			}
+			else
+			{
+				i386_trap(2, 1);
+			}
+		}
 	}
 	else
 	{
@@ -2926,7 +2996,7 @@ void i386_device::i386_set_a20_line(int state)
 
 void i386_device::execute_run()
 {
-	int cycles = m_cycles;
+	int cycles = m_core->cycles;
 	m_base_cycles = cycles;
 
 	// recompute the linear PC, but keep the prefetch queue across timeslices
@@ -2941,98 +3011,109 @@ void i386_device::execute_run()
 	if (m_halted)
 	{
 		debugger_wait_hook();
-		m_cycles = 0;
+		m_core->cycles = 0;
 		return;
 	}
 
-	while( m_cycles > 0 )
+	if (m_isdrc)
+	{
+		execute_run_drc();
+		return;
+	}
+
+	while( m_core->cycles > 0 )
 	{
 		i386_check_irq_line();
+		execute_one();
+	}
+}
 
-		// The LE and GE bits of DR7 aren't currently implemented because they could potentially require cycle-accurate emulation.
-		if((m_dr[7] & 0xff) != 0) // If all of the breakpoints are disabled, skip checking for instruction breakpoint hitting entirely.
-		for(int i = 0; i < 4; i++)
+/* Executes one instruction, with the breakpoints, traps and faults that belong to it */
+void i386_device::execute_one()
+{
+	// The LE and GE bits of DR7 aren't currently implemented because they could potentially require cycle-accurate emulation.
+	if((m_dr[7] & 0xff) != 0) // If all of the breakpoints are disabled, skip checking for instruction breakpoint hitting entirely.
+	for(int i = 0; i < 4; i++)
+	{
+		bool dri_enabled = (m_dr[7] & (1 << ((i << 1) + 1))) || (m_dr[7] & (1 << (i << 1))); // Check both local AND global enable bits for this breakpoint.
+		if(dri_enabled && !m_RF)
 		{
-			bool dri_enabled = (m_dr[7] & (1 << ((i << 1) + 1))) || (m_dr[7] & (1 << (i << 1))); // Check both local AND global enable bits for this breakpoint.
-			if(dri_enabled && !m_RF)
+			int breakpoint_type = (m_dr[7] >> (i << 2)) & 3;
+			int breakpoint_length = (m_dr[7] >> ((i << 2) + 2)) & 3;
+			if(breakpoint_type == 0)
 			{
-				int breakpoint_type = (m_dr[7] >> (i << 2)) & 3;
-				int breakpoint_length = (m_dr[7] >> ((i << 2) + 2)) & 3;
-				if(breakpoint_type == 0)
+				uint32_t phys_addr = 0;
+				uint32_t error;
+				if(m_cr[0] & CR0_PG)
 				{
-					uint32_t phys_addr = 0;
-					uint32_t error;
-					if(m_cr[0] & CR0_PG)
-					{
-						offs_t addr = m_dr[i];
-						phys_addr = translate_address(m_CPL, TR_FETCH, &addr, &error);
-						m_dr[i] = uint32_t(addr);
-					}
-					else
-					{
-						phys_addr = m_dr[i];
-					}
-					if(breakpoint_length != 0) // Not one byte in length? logerror it, I have no idea how this works on real processors.
-					{
-						LOGMASKED(LOG_INVALID_OPCODE, "i386: Breakpoint length not 1 byte on an instruction breakpoint\n");
-					}
-					if(m_pc == phys_addr)
-					{
-						// The processor never automatically clears bits in DR6. It only sets them.
-						m_dr[6] |= 1 << i;
-						i386_trap(1,0);
-						break;
-					}
+					offs_t addr = m_dr[i];
+					phys_addr = translate_address(m_CPL, TR_FETCH, &addr, &error);
+					m_dr[i] = uint32_t(addr);
+				}
+				else
+				{
+					phys_addr = m_dr[i];
+				}
+				if(breakpoint_length != 0) // Not one byte in length? logerror it, I have no idea how this works on real processors.
+				{
+					LOGMASKED(LOG_INVALID_OPCODE, "i386: Breakpoint length not 1 byte on an instruction breakpoint\n");
+				}
+				if(m_pc == phys_addr)
+				{
+					// The processor never automatically clears bits in DR6. It only sets them.
+					m_dr[6] |= 1 << i;
+					i386_trap(1,0);
+					break;
 				}
 			}
 		}
-
-		m_operand_size = m_sreg[CS].d;
-		m_xmm_operand_size = 0;
-		m_address_size = m_sreg[CS].d;
-		m_operand_prefix = 0;
-		m_address_prefix = 0;
-
-		m_ext = 1;
-		int old_tf = m_TF;
-
-		m_segment_prefix = 0;
-		m_prev_eip = m_eip;
-
-		debugger_instruction_hook(m_pc);
-
-		if(m_delayed_interrupt_enable != 0)
-		{
-			m_IF = 1;
-			m_delayed_interrupt_enable = 0;
-		}
-#ifdef DEBUG_MISSING_OPCODE
-		m_opcode_bytes_length = 0;
-		m_opcode_pc = m_pc;
-		m_opcode_addrs[m_opcode_addrs_index] = m_opcode_pc;
-		m_opcode_addrs_index = (m_opcode_addrs_index + 1) & 15;
-#endif
-		try
-		{
-			i386_decode_opcode();
-			if(m_TF && old_tf)
-			{
-				m_prev_eip = m_eip;
-				m_ext = 1;
-				m_dr[6] |= (1 << 14); //Set BS bit of DR6.
-				i386_trap(1,0);
-			}
-			if(m_lock && (m_opcode != 0xf0))
-				m_lock = false;
-		}
-		catch(uint64_t e)
-		{
-			m_ext = 1;
-			i386_trap_with_error(e&0xffffffff,0,0,e>>32);
-		}
-		if(m_RF && m_auto_clear_RF) m_RF = 0;
-		if(!m_auto_clear_RF) m_auto_clear_RF = true;
 	}
+
+	m_operand_size = m_sreg[CS].d;
+	m_xmm_operand_size = 0;
+	m_address_size = m_sreg[CS].d;
+	m_operand_prefix = 0;
+	m_address_prefix = 0;
+
+	m_ext = 1;
+	int old_tf = m_TF;
+
+	m_segment_prefix = 0;
+	m_prev_eip = m_eip;
+
+	debugger_instruction_hook(m_pc);
+
+	if(m_delayed_interrupt_enable != 0)
+	{
+		m_IF = 1;
+		m_delayed_interrupt_enable = 0;
+	}
+#ifdef DEBUG_MISSING_OPCODE
+	m_opcode_bytes_length = 0;
+	m_opcode_pc = m_pc;
+	m_opcode_addrs[m_opcode_addrs_index] = m_opcode_pc;
+	m_opcode_addrs_index = (m_opcode_addrs_index + 1) & 15;
+#endif
+	try
+	{
+		i386_decode_opcode();
+		if(m_TF && old_tf)
+		{
+			m_prev_eip = m_eip;
+			m_ext = 1;
+			m_dr[6] |= (1 << 14); //Set BS bit of DR6.
+			i386_trap(1,0);
+		}
+		if(m_lock && (m_opcode != 0xf0))
+			m_lock = false;
+	}
+	catch(uint64_t e)
+	{
+		m_ext = 1;
+		i386_trap_with_error(e&0xffffffff,0,0,e>>32);
+	}
+	if(m_RF && m_auto_clear_RF) m_RF = 0;
+	if(!m_auto_clear_RF) m_auto_clear_RF = true;
 }
 
 /*************************************************************************/

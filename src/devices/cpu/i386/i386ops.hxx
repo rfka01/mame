@@ -1241,11 +1241,13 @@ void i386_device::i386_repeat(int invert_flag)
 
 		case 0xc2: // sigh
 		case 0xc3:
+			m_eip--;
 			m_pc--;
 			return;
 
 		default:
 			logerror("i386: Invalid REP/opcode %02X combination at %08x\n",opcode, m_pc - 2);
+			m_eip--;
 			m_pc--;
 			return;
 	}
@@ -1288,7 +1290,7 @@ void i386_device::i386_repeat(int invert_flag)
 			CHANGE_PC(m_eip);
 			return;
 		}
-		if (count && (m_cycles <= 0))
+		if (count && (m_core->cycles <= 0))
 			goto outofcycles;
 	}
 	while( count && (!flag || (invert_flag ? !*flag : *flag)) );
@@ -2403,8 +2405,8 @@ void i386_device::i386_hlt()               // Opcode 0xf4
 		FAULT(FAULT_GP,0);
 	m_halted = 1;
 	CYCLES(CYCLES_HLT);
-	if (m_cycles > 0)
-		m_cycles = 0;
+	if (m_core->cycles > 0)
+		m_core->cycles = 0;
 }
 
 void i386_device::i386_decimal_adjust(int direction)
