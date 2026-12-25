@@ -26,7 +26,8 @@ device_slot_interface::slot_option::slot_option(std::string_view name, device_ty
 	m_default_bios(nullptr),
 	m_machine_config(nullptr),
 	m_input_device_defaults(nullptr),
-	m_clock(0)
+	m_clock(0),
+	m_note(nullptr)
 {
 }
 
@@ -47,6 +48,7 @@ device_slot_interface::device_slot_interface(machine_config const &mconfig, devi
 	device_interface(device, "slot"),
 	m_default_clock(DERIVED_CLOCK(1, 1)),
 	m_default_option(nullptr),
+	m_note(nullptr),
 	m_fixed(false),
 	m_card_device(nullptr)
 {

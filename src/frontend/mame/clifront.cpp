@@ -888,11 +888,15 @@ void cli_frontend::listslots(const std::vector<std::string> &args)
 					osd_printf_info("%-16s %s\n", opt->name(), opt->devtype().fullname());
 				else
 					osd_printf_info("%-34s%-16s %s\n", "", opt->name(), opt->devtype().fullname());
+				if (opt->note())
+					osd_printf_info("%-51s(%s)\n", "", opt->note());
 
 				first_option = false;
 			}
 			if (first_option)
 				osd_printf_info("%-16s %s\n", "[none]","No options available");
+			if (slot.note())
+				osd_printf_info("%-34sNote: %s\n", "", slot.note());
 			// end the line
 			osd_printf_info("\n");
 			first = false;
