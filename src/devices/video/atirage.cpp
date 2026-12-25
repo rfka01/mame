@@ -181,7 +181,7 @@ void atirage_device::device_add_mconfig(machine_config &config)
 
 	ATIMACH64(config, m_mach64);
 	m_mach64->set_screen("screen");
-	m_mach64->set_vram_size(0x600000);
+	m_mach64->set_vram_size(m_fb_size);
 }
 
 atirage_device::atirage_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
@@ -232,6 +232,8 @@ atirageiidvd_device::atirageiidvd_device(const machine_config &mconfig, device_t
 atiragepro_agp_device::atiragepro_agp_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: atirageiidvd_device(mconfig, ATI_RAGEPRO_AGP, tag, owner, clock)
 {
+	// up to 8 MB SGRAM/SDRAM
+	m_fb_size = 0x800000;
 }
 
 atiragepro_device::atiragepro_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
@@ -246,7 +248,8 @@ void atirage_device::io_map(address_map& map)
 
 void atirage_device::mem_map(address_map& map)
 {
-	map(0x00000000, 0x005fffff).rw(m_mach64, FUNC(mach64_device::framebuffer_r), FUNC(mach64_device::framebuffer_w));
+	// with 8 MB the register blocks at the top of the 8 MB aperture hide the last 2 KB
+	map(0x00000000, std::min<u32>(m_fb_size, 0x7ff800) - 1).rw(m_mach64, FUNC(mach64_device::framebuffer_r), FUNC(mach64_device::framebuffer_w));
 	map(0x007ff800, 0x007ffbff).rw(FUNC(atirage_device::regs_1_read), FUNC(atirage_device::regs_1_write));
 	map(0x007ffc00, 0x007fffff).rw(FUNC(atirage_device::regs_0_read), FUNC(atirage_device::regs_0_write));
 	map(0x00800000, 0x00dfffff).rw(m_mach64, FUNC(mach64_device::framebuffer_r), FUNC(mach64_device::framebuffer_w));
@@ -451,7 +454,8 @@ void atirageiidvd_device::device_reset()
 {
 	atirage_device::device_reset();
 	// installed SGRAM; the VGA BIOS sizes it through the paged VGA aperture
-	m_vram_size = (m_config->read() & 0x02) ? 0x400000 : 0x200000;
+	const u32 cfg = m_config->read();
+	m_vram_size = (cfg & 0x04) ? 0x800000 : (cfg & 0x02) ? 0x400000 : 0x200000;
 	// TODO: verify actual x86 BAR defaults
 	// p5txla starts up with (unmapped) writes at I/O $6100, eventually relocating BAR1 to $6300.
 	// 2mbsgr VGA BIOS (at least, PC=c1c2d) does an inefficient CONFIG_CHIP_ID scan of the I/O
@@ -543,6 +547,19 @@ void atiragepro_agp_device::device_start()
 	set_ids(0x10024742, 0x5c, 0x030000, 0x10024742);
 	revision = 0x5c;
 	m_regs0[CONFIG_CHIP_ID] = 0x4742 | (u32(revision) << 24);
+}
+
+static INPUT_PORTS_START( atiragepro_agp )
+	PORT_START("CONFIG")
+	PORT_CONFNAME( 0x07, 0x04, "Video RAM" )
+	PORT_CONFSETTING(    0x01, "2 MB" )
+	PORT_CONFSETTING(    0x02, "4 MB" )
+	PORT_CONFSETTING(    0x04, "8 MB" )
+INPUT_PORTS_END
+
+ioport_constructor atiragepro_agp_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME( atiragepro_agp );
 }
 
 ROM_START( atiragepro_agp )
@@ -759,6 +776,7 @@ u32 atirage_device::regs_0_read(offs_t offset, u32 mem_mask)
 
 void atirage_device::regs_0_write(offs_t offset, u32 data, u32 mem_mask)
 {
+
 	// 80s/90s Apple loved to write to read-only things, often as a way to trigger a
 	// logic analyzer / in-circuit emulator.
 	if (offset == CONFIG_CHIP_ID)

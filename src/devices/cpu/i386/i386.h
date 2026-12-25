@@ -351,7 +351,9 @@ protected:
 	uint32_t m_cpu_version;
 	uint32_t m_brand_id;
 	uint32_t m_feature_flags;
-	uint64_t m_tsc;
+	uint64_t m_tsc;             // TSC minus the executed cycles, see tsc_r()
+	uint64_t tsc_r() const { return total_cycles() + m_tsc; }
+	void tsc_w(uint64_t data) { m_tsc = data - total_cycles(); }
 	uint64_t m_perfctr[2];
 
 	// FPU

@@ -39,6 +39,7 @@ protected:
 	virtual void config_map(address_map &map) override ATTR_COLD;
 
 	bool m_big_endian_fb = true;    // 15/32 bpp pixel byte order in VRAM (Mac)
+	u32 m_fb_size = 0x600000;       // frame buffer behind the linear aperture
 	required_device<mach64_device> m_mach64;
 	required_device<screen_device> m_screen;
 
@@ -183,6 +184,7 @@ public:
 protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 };
 
 class atiragepro_device : public atirage_device

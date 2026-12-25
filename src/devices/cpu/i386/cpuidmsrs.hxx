@@ -20,7 +20,7 @@ uint64_t pentium_device::opcode_rdmsr(bool &valid_msr)
 	case 0x10:
 		valid_msr = true;
 		popmessage("RDMSR: Reading TSC");
-		return m_tsc;
+		return tsc_r();
 		// Event Counters (TODO)
 	case 0x11:  // CESR
 		valid_msr = true;
@@ -63,7 +63,7 @@ void pentium_device::opcode_wrmsr(uint64_t data, bool &valid_msr)
 		break;
 		// Time Stamp Counter
 	case 0x10:
-		m_tsc = data;
+		tsc_w(data);
 		popmessage("WRMSR: Writing to TSC");
 		valid_msr = true;
 		break;
@@ -112,7 +112,7 @@ uint64_t pentium_pro_device::opcode_rdmsr(bool &valid_msr)
 	case 0x10:
 		valid_msr = true;
 		popmessage("RDMSR: Reading TSC");
-		return m_tsc;
+		return tsc_r();
 		// Performance Counters (TODO)
 	case 0xc1:  // PerfCtr0
 		valid_msr = true;
@@ -136,7 +136,7 @@ void pentium_pro_device::opcode_wrmsr(uint64_t data, bool &valid_msr)
 	{
 		// Time Stamp Counter
 	case 0x10:
-		m_tsc = data;
+		tsc_w(data);
 		popmessage("WRMSR: Writing to TSC");
 		valid_msr = true;
 		break;
