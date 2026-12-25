@@ -12,7 +12,8 @@ WD90C24A/A2 flat panel support (as used in the Siemens Nixdorf PCD-4ND):
 - PR39 bit 5 selects the colour STN interface; a monochrome panel shows
   I = 0.3R + 0.59G + 0.11B in 64 grey levels
 The picture is placed on a fixed 640x480 panel; 9 dot text is drawn with
-8 dots when it would not fit.
+8 dots when it would not fit. PR19 bit 5 enables the CRT outputs, shown on
+the main screen with the CRTC timings; 3C2h bit 4 is the monitor detection.
 
 TODO:
 - WD90C20/'C20A, WD90C22;
@@ -258,28 +259,45 @@ void wd90c24a_vga_device::crtc_map(address_map &map)
 	);
 }
 
-void wd90c24a_vga_device::recompute_params()
+void wd90c24a_vga_device::io_3cx_map(address_map &map)
 {
-	wd90c26_vga_device::recompute_params();
-
-	if (!vga.crtc.horz_disp_end || !vga.crtc.vert_disp_end || !vga.crtc.horz_total || !vga.crtc.vert_total)
-		return;
-
-	// The panel always gets its native resolution, the CRTC picture is placed on it
-	// in screen_update. Keep the frame period of the CRT timings for the vblank timer.
-	const int htotal = std::max(screen().width(), PANEL_WIDTH + 16);
-	const int vtotal = std::max(screen().height(), PANEL_HEIGHT + 2);
-	const attotime period = screen().frame_period();
-
-	screen().configure(htotal, vtotal, rectangle(0, PANEL_WIDTH - 1, 0, PANEL_HEIGHT - 1), period);
-	m_vblank_timer->adjust(vga.crtc.sync_en ? screen().time_until_pos(vga.crtc.vert_blank_start) : attotime::never, 0);
+	wd90c26_vga_device::io_3cx_map(map);
+	map(0x02, 0x02).r(FUNC(wd90c24a_vga_device::monitor_status_r));
 }
 
+/*
+ * Input Status 0 bit 4 = internal RAMDAC monitor detection: set when all three
+ * DAC outputs are below a reference of about half scale with a monitor attached
+ * (75 Ohm termination halves the output voltage). Approximated with palette
+ * entry 0, the BIOS clears the PEL mask for the test so that every pixel uses it.
+ */
+u8 wd90c24a_vga_device::monitor_status_r(offs_t offset)
+{
+	u8 res = 0x60 | (vga.crtc.irq_latch << 7);
+	const u8 *const rgb = &vga.dac.color[0];
+	const int limit = m_crt_connected ? 32 : 16;
+	if ((rgb[0] & 0x3f) < limit && (rgb[1] & 0x3f) < limit && (rgb[2] & 0x3f) < limit)
+		res |= 0x10;
+	return res;
+}
+
+// CRT outputs, PR19 bit 5
 uint32_t wd90c24a_vga_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
+{
+	if (!m_crt_connected || !BIT(m_fp_control[0], 5))
+	{
+		bitmap.fill(rgb_t::black(), cliprect);
+		return 0;
+	}
+	return wd90c26_vga_device::screen_update(screen, bitmap, cliprect);
+}
+
+// flat panel, PR19 bit 4
+uint32_t wd90c24a_vga_device::lcd_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
 	bitmap.fill(rgb_t::black(), cliprect);
 
-	const bool screen_on = vga.crtc.sync_en && !BIT(vga.sequencer.data[1], 5);
+	const bool screen_on = vga.crtc.sync_en && !BIT(vga.sequencer.data[1], 5) && BIT(m_fp_control[0], 4);
 	if (!screen_on || !vga.crtc.horz_disp_end || !vga.crtc.vert_disp_end)
 		return 0;
 

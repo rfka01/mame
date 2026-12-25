@@ -87,6 +87,7 @@
 #include "machine/at.h"
 #include "machine/ds128x.h"
 #include "machine/pc87334.h"
+#include "machine/ram.h"
 #include "video/pc_vga_chips.h"
 #include "video/wd90c26.h"
 
@@ -94,6 +95,7 @@
 
 #include "utf8.h"
 
+#include "pcd4nd.lh"
 #include "pcd5nd.lh"
 
 #define LOG_ACC     (1U << 1)
@@ -251,6 +253,7 @@ protected:
 		, m_maincpu(*this, "maincpu")
 		, m_mb(*this, "mb")
 		, m_memslot(*this, "memslot")
+		, m_ram(*this, RAM_TAG)
 		, m_kbc(*this, "kbc")
 		, m_kbd(*this, "kbd")
 		, m_aux(*this, "aux")
@@ -283,14 +286,20 @@ protected:
 	required_device<i386_device> m_maincpu;
 	required_device<at_mb_device> m_mb;
 	required_device<pcd5nd_memory_slot_device> m_memslot;
+	required_device<ram_device> m_ram;
 
 	// DRAM: bank 0 on board, banks 1-3 on the module
-	std::unique_ptr<u8[]> m_dram;
+	std::unique_ptr<u8[]> m_dram_alloc;
+	u8 *m_dram = nullptr;
 	offs_t m_dram_size = 0;
 	offs_t m_bank_size[4]{};
 	offs_t m_bank_offset[4]{};
 	u8 m_dram_config = 0xff;
 	u8 m_onboard_mb = 8;
+	// RAM size (-ram) to module banks: total MiB, bank 1, bank 2
+	struct ram_option { u8 total, bank1, bank2; };
+	const ram_option *m_ram_options = nullptr;
+	int m_ram_option_count = 0;
 	// DRAM configuration (registers 12 and 00) to MiB, from the BIOS table
 	const u8 (*m_config_mb)[2] = nullptr;
 	size_t m_config_count = 0;
@@ -425,6 +434,7 @@ public:
 	pcd4nd_state(const machine_config &mconfig, device_type type, const char *tag)
 		: pcd_nd_state(mconfig, type, tag)
 		, m_vga(*this, "vga")
+		, m_monitor(*this, "MONITOR")
 	{ }
 
 	void pcd4nd(machine_config &config) ATTR_COLD;
@@ -434,6 +444,7 @@ protected:
 
 private:
 	required_device<wd90c24a_vga_device> m_vga;
+	required_ioport m_monitor;
 
 	void main_map_4nd(address_map &map) ATTR_COLD;
 	void main_io_4nd(address_map &map) ATTR_COLD;
@@ -566,7 +577,7 @@ void pcd_nd_state::update_smram_window()
 	{
 		const offs_t old = m_smram_window;
 		if (old + 0xffff < m_dram_size)
-			space.install_ram(old, old + 0xffff, m_dram.get() + old);
+			space.install_ram(old, old + 0xffff, m_dram + old);
 		else
 			space.unmap_readwrite(old, old + 0xffff);
 	}
@@ -622,7 +633,7 @@ void pcd_nd_state::update_dram()
 			{
 				const offs_t first = std::max<offs_t>(start, 0x00100000);
 				if (first < start + size)
-					space.install_ram(first, start + size - 1, m_dram.get() + m_bank_offset[bank] + (first - start));
+					space.install_ram(first, start + size - 1, m_dram + m_bank_offset[bank] + (first - start));
 			}
 		}
 		LOGACC("DRAM probe configuration\n");
@@ -631,7 +642,7 @@ void pcd_nd_state::update_dram()
 
 	const offs_t top = std::min(smram_top(), m_dram_size);
 	if (top > 0x00100000)
-		space.install_ram(0x00100000, top - 1, m_dram.get() + 0x00100000);
+		space.install_ram(0x00100000, top - 1, m_dram + 0x00100000);
 	LOGACC("DRAM configuration %02x, %u KiB\n", config, top >> 10);
 }
 
@@ -1219,16 +1230,38 @@ static INPUT_PORTS_START( pcd4nd )
 	PORT_CONFNAME( 0x30, 0x10, "LCD panel" )
 	PORT_CONFSETTING(    0x10, "Colour 640x480" )
 	PORT_CONFSETTING(    0x30, "Monochrome 640x480" )
+
+	// a monitor at the CRT connector (Setup "Display Device": LCD, CRT, LCD & CRT)
+	PORT_START("MONITOR")
+	PORT_CONFNAME( 0x01, 0x00, "External monitor" )
+	PORT_CONFSETTING(    0x00, "Not connected" )
+	PORT_CONFSETTING(    0x01, "Connected" )
 INPUT_PORTS_END
 
 void pcd_nd_state::machine_start()
 {
 	address_space &space = m_maincpu->space(AS_PROGRAM);
 
-	// bank 0 is the on board memory, the module adds banks 1 (and 2)
+	// bank 0 is the on board memory, the module adds banks 1 (and 2);
+	// a RAM size other than the on board memory selects the module itself
+	u8 bank1 = m_memslot->bank_mb(0);
+	u8 bank2 = m_memslot->bank_mb(1);
+	const u32 ram_mb = m_ram->size() >> 20;
+	if (ram_mb != m_onboard_mb)
+	{
+		for (int i = 0; i < m_ram_option_count; i++)
+		{
+			if (m_ram_options[i].total != ram_mb)
+				continue;
+			if ((bank1 || bank2) && ((bank1 != m_ram_options[i].bank1) || (bank2 != m_ram_options[i].bank2)))
+				logerror("RAM size %u MiB overrides the memory slot\n", ram_mb);
+			bank1 = m_ram_options[i].bank1;
+			bank2 = m_ram_options[i].bank2;
+		}
+	}
 	m_bank_size[0] = offs_t(m_onboard_mb) << 20;
-	m_bank_size[1] = offs_t(m_memslot->bank_mb(0)) << 20;
-	m_bank_size[2] = offs_t(m_memslot->bank_mb(1)) << 20;
+	m_bank_size[1] = offs_t(bank1) << 20;
+	m_bank_size[2] = offs_t(bank2) << 20;
 	m_bank_size[3] = 0;
 	m_acc_1c_card8 = (m_probe_banks < 3) && m_bank_size[2];
 	m_dram_size = 0;
@@ -1237,9 +1270,19 @@ void pcd_nd_state::machine_start()
 		m_bank_offset[bank] = m_dram_size;
 		m_dram_size += m_bank_size[bank];
 	}
-	m_dram = std::make_unique<u8[]>(m_dram_size);
-	std::fill_n(m_dram.get(), m_dram_size, 0);
-	u8 *const ram = m_dram.get();
+	// the RAM device holds the memory unless only the slot selected a module
+	if (m_ram->size() == m_dram_size)
+	{
+		m_dram = m_ram->pointer();
+	}
+	else
+	{
+		m_dram_alloc = std::make_unique<u8[]>(m_dram_size);
+		m_dram = m_dram_alloc.get();
+		save_pointer(NAME(m_dram_alloc), m_dram_size);
+	}
+	std::fill_n(m_dram, m_dram_size, 0);
+	u8 *const ram = m_dram;
 
 	m_smram = std::make_unique<u8[]>(0x10000);
 	std::fill_n(m_smram.get(), 0x10000, 0);
@@ -1257,7 +1300,6 @@ void pcd_nd_state::machine_start()
 	m_shadow[2].install_rom(0x000e0000, 0x000fffff, ram + 0xe0000);
 	m_shadow[3].install_ram(0x000e0000, 0x000fffff, ram + 0xe0000);
 
-	save_pointer(NAME(m_dram), m_dram_size);
 	save_item(NAME(m_dram_config));
 	save_item(NAME(m_acc_index));
 	save_item(NAME(m_acc_regs));
@@ -1348,6 +1390,7 @@ void pcd4nd_state::machine_reset()
 {
 	pcd_nd_state::machine_reset();
 	m_vga->set_mono_panel(m_panel->read() == 0x30);
+	m_vga->set_crt_connected(BIT(m_monitor->read(), 0));
 }
 
 static void pcd5nd_isa_onboard(device_slot_interface &device)
@@ -1443,6 +1486,10 @@ void pcd5nd_state::pcd5nd(machine_config &config)
 
 	// 8 MiB on board plus the module: 8, 16, 24 or 40 MiB in total
 	PCD5ND_MEMORY_SLOT(config, m_memslot, pcd5nd_memory_modules, nullptr);
+	static const ram_option ram_5nd[] = { { 16, 8, 0 }, { 24, 8, 8 }, { 40, 32, 0 } };
+	m_ram_options = ram_5nd;
+	m_ram_option_count = std::size(ram_5nd);
+	RAM(config, m_ram).set_default_size("8M").set_extra_options("16M,24M,40M");
 }
 
 void pcd4nd_state::pcd4nd(machine_config &config)
@@ -1465,17 +1512,27 @@ void pcd4nd_state::pcd4nd(machine_config &config)
 	m_kbc->port_in_cb<1>().set(FUNC(pcd4nd_state::kbc_p1_r));
 	m_kbc->port_out_cb<3>().set(FUNC(pcd4nd_state::kbc_p3_w));
 
-	// VL-Bus video, 640x480 panel
+	// VL-Bus video, 640x480 panel and the CRT connector
 	screen_device &screen(SCREEN(config, "screen").set_lcd());
 	screen.set_raw(25.175_MHz_XTAL, 800, 0, 640, 525, 0, 480);
-	screen.set_screen_update(m_vga, FUNC(wd90c24a_vga_device::screen_update));
+	screen.set_screen_update(m_vga, FUNC(wd90c24a_vga_device::lcd_update));
+
+	screen_device &crt(SCREEN(config, "crt"));
+	crt.set_raw(25.175_MHz_XTAL, 800, 0, 640, 525, 0, 480);
+	crt.set_screen_update(m_vga, FUNC(wd90c24a_vga_device::screen_update));
 
 	WD90C24A(config, m_vga, 0);
-	m_vga->set_screen("screen");
+	m_vga->set_screen("crt");
 	m_vga->set_vram_size(0x100000);
+
+	config.set_default_layout(layout_pcd4nd);
 
 	// 4 MiB on board plus the card: 4, 8, 12 or 20 MiB in total
 	PCD5ND_MEMORY_SLOT(config, m_memslot, pcd4nd_memory_modules, nullptr);
+	static const ram_option ram_4nd[] = { { 8, 4, 0 }, { 12, 4, 4 }, { 20, 16, 0 } };
+	m_ram_options = ram_4nd;
+	m_ram_option_count = std::size(ram_4nd);
+	RAM(config, m_ram).set_default_size("4M").set_extra_options("8M,12M,20M");
 }
 
 
