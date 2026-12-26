@@ -143,6 +143,8 @@ private:
 	u8 m_cent_data = 0xff;
 	bool m_cent_strobe = true;
 	bool m_cent_byte = false;
+	bool m_cent_busy = false;   // BUSY flip-flop: set by _DSTB, cleared when the acknowledge ends
+	bool m_cent_ack = false;    // P06, acknowledge pulse
 };
 
 

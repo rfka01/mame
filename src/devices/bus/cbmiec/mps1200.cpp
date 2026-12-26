@@ -771,6 +771,8 @@ void mps1250_device::device_start()
 	save_item(NAME(m_cent_data));
 	save_item(NAME(m_cent_strobe));
 	save_item(NAME(m_cent_byte));
+	save_item(NAME(m_cent_busy));
+	save_item(NAME(m_cent_ack));
 }
 
 
@@ -781,6 +783,8 @@ void mps1250_device::device_start()
 void mps1250_device::device_reset()
 {
 	m_cent_byte = false;
+	m_cent_busy = false;
+	m_cent_ack = false;
 	m_cent_strobe = true;
 
 	mps1200_device::device_reset();
@@ -790,6 +794,8 @@ void mps1250_device::device_reset()
 		output_perror(0);
 		output_select(1);
 		output_fault(1);
+		output_busy(0);
+		output_ack(1);
 	}
 }
 
@@ -809,8 +815,16 @@ void mps1250_device::input_strobe(int state)
 
 	if (!state)
 	{
+		// the strobe sets the byte flip-flop, which drives BUSY in hardware:
+		// "At input of the strobe signal, BUSY signal becomes HIGH" (service
+		// manual supplement, D-1; BUSY rises while _DSTB is still low, D-5)
 		LOGIEC("parallel byte %02X\n", m_cent_data);
 		m_cent_byte = true;
+		if (has_centronics() && !m_cent_busy)
+		{
+			m_cent_busy = true;
+			output_busy(1);
+		}
 	}
 
 	update_int1();
@@ -867,14 +881,28 @@ void mps1250_device::p0_w(u8 data)
 		return;
 	}
 
-	if (has_centronics())
-	{
-		output_busy(BIT(data, 3));
-		output_ack(BIT(data, 6));
-	}
-
+	// P03 clears the byte flip-flop that the firmware polls on P43
 	if (BIT(data, 3))
 		m_cent_byte = false;
+
+	// P06 is the acknowledge, inverted by the 7416 (IC2) to the low-going
+	// _ACK pulse (about 3.5 to 5 us), when the CPU has finished with the byte
+	// (manual D-1, D-4, D-5). The firmware also pulses P03 when the strobe
+	// ends, long before it has taken the byte, so P03 does not end BUSY. That
+	// BUSY follows the acknowledge is taken from the timing chart; the gates
+	// behind it are not traced. It falls when the pulse ends: during the
+	// pulse the firmware still handles the last byte and loses a new one.
+	if (has_centronics())
+	{
+		bool const ack = BIT(data, 6);
+		output_ack(ack ? 0 : 1);
+		if (!ack && m_cent_ack && m_cent_busy)
+		{
+			m_cent_busy = false;
+			output_busy(0);
+		}
+		m_cent_ack = ack;
+	}
 
 	m_mech->head_en_w(BIT(data, 4));
 }
