@@ -109,6 +109,8 @@ private:
 	void        ctrl_callback(int uartind, int type, uint8_t data);
 
 	void        pio_ack_in(int state);
+	void        pio_cent_ack(int state);
+	void        pio_cent_busy(int state);
 
 	TIMER_CALLBACK_MEMBER(pio_ack_in_done);
 
@@ -150,6 +152,7 @@ private:
 	bool    m_pio_direction_in;     // a.k.a. PIOOC pio in output mode if 0
 	bool    m_pio_handshakeout;
 	int     m_pio_ack_in;
+	int     m_pio_cable;    // 0: HANDSHAKEIN from BUSY, 1: from /ACK
 	bool    m_pio_spareout;
 	bool    m_pio_sparein;
 	bool    m_flag0;                // spare

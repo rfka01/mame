@@ -116,8 +116,8 @@
        7   D2            ---  D5
        8   D1            ---  D6
        9   D0 MSB        ---  D7
-       10  HANDSHAKEIN  <---  /ACK
-       11  GND       -|  n.c. BUSY     connected to chassis GND
+       10  HANDSHAKEIN  <---  BUSY (or /ACK, configurable)
+       11  GND       -|       chassis GND
        12  +5V / 10 Ohm  n.c. PE
        13  SPAREIN       n.c. SEL
        14  SPAREOUT      n.c. /AUTOFD
@@ -185,6 +185,7 @@ ti_rs232_pio_device::ti_rs232_pio_device(const machine_config &mconfig, const ch
 	m_pio_direction_in(false),
 	m_pio_handshakeout(false),
 	m_pio_ack_in(0),
+	m_pio_cable(0),
 	m_pio_spareout(false),
 	m_pio_sparein(false),
 	m_flag0(false),
@@ -325,6 +326,34 @@ void ti_rs232_pio_device::pio_ack_in(int state)
 	}
 }
 
+// The cable decides which printer line drives HANDSHAKEIN. The DSR waits
+// for HANDSHAKEIN low, writes the byte, pulls HANDSHAKEOUT (/STROBE) low,
+// waits for HANDSHAKEIN high and releases the strobe. That is the BUSY
+// handshake: BUSY is low while the printer is ready and goes high when it
+// takes the byte. /ACK idles high and only pulses low, so with an /ACK cable
+// the DSR only gets through on the falling edges of /ACK; printers that keep
+// /ACK high while idle (like the LaserJets) hang the DSR before the first
+// byte. TI-99 users wire HANDSHAKEIN to BUSY for this reason.
+//
+// Sources: the DSR output routine at >4808 (TB 2 / SBZ 2 / TB 2 / SBO 2);
+// HANDSHAKEIN reads the line level, 1 = high (Vorticon, "Parallel port
+// interfacing using Extended BASIC", AtariAge); the receiver pulls it low
+// when ready and high when it has the byte (Nouspikel, TI-99/4A Tech Pages,
+// RS232 card); an /ACK cable did not work and a BUSY cable did, the CorComp
+// manual gives pin 10 as "Printer's BUSY line" (AtariAge, "printer hookup");
+// the CF7A+ PIO connector has Busy on pin 11 and no /ACK.
+void ti_rs232_pio_device::pio_cent_ack(int state)
+{
+	if (m_pio_cable == 1)
+		pio_ack_in(state);
+}
+
+void ti_rs232_pio_device::pio_cent_busy(int state)
+{
+	if (m_pio_cable == 0)
+		pio_ack_in(state);
+}
+
 TIMER_CALLBACK_MEMBER(ti_rs232_pio_device::pio_ack_in_done)
 {
 	m_pio_ack_in = 0;
@@ -445,13 +474,15 @@ void file_printer_device::device_reset()
 TIMER_CALLBACK_MEMBER(file_printer_device::ack_timer_tick)
 {
 	output_ack(0);
+	output_busy(false);
 }
 
 void file_printer_device::input_strobe(int state)
 {
 	if (m_strobe == 1 && state == 0)
 	{
-		// Acknowledge
+		// Acknowledge (on either cable: a BUSY pulse and an ACK pulse)
+		output_busy(true);
 		output_ack(1);
 		m_ack_timer->adjust(attotime::from_usec(5));
 		// Write to the file
@@ -1117,6 +1148,7 @@ void ti_rs232_pio_device::device_reset()
 	m_selected = false;
 
 	m_cru_base = (ioport("CRURS232")->read()==0)? 0x1300 : 0x1500;
+	m_pio_cable = ioport("PIOCABLE")->read();
 
 	m_time_hold[0] = m_time_hold[1] = 0.0;
 
@@ -1141,6 +1173,11 @@ INPUT_PORTS_START( ti_rs232 )
 		PORT_CONFSETTING(    0x00, "6-20" )
 		PORT_CONFSETTING(    0x01, "8-20" )
 		PORT_CONFSETTING(    0x02, "5-20" )
+
+	PORT_START( "PIOCABLE" )
+	PORT_CONFNAME( 0x01, 0x00, "PIO printer cable: HANDSHAKEIN from" )
+		PORT_CONFSETTING(    0x00, "BUSY" )
+		PORT_CONFSETTING(    0x01, "/ACK" )
 INPUT_PORTS_END
 
 void print_devices(device_slot_interface &device)
@@ -1167,7 +1204,8 @@ void ti_rs232_pio_device::device_add_mconfig(machine_config &config)
 	m_serdev1->connect(m_uart1);
 
 	CENTRONICS(config, m_pio_conn, print_devices, nullptr);
-	m_pio_conn->ack_handler().set(FUNC(ti_rs232_pio_device::pio_ack_in));
+	m_pio_conn->ack_handler().set(FUNC(ti_rs232_pio_device::pio_cent_ack));
+	m_pio_conn->busy_handler().set(FUNC(ti_rs232_pio_device::pio_cent_busy));
 
 	OUTPUT_LATCH(config, m_pio_out);
 	m_pio_conn->set_output_latch(*m_pio_out);
