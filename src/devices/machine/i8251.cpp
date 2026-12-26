@@ -443,6 +443,17 @@ void i8251_device::start_tx()
 void i8251_device::transmit_clock()
 {
 	m_txc_count++;
+
+	// The next character moves to the transmit register, and TxRDY rises, 14 clocks after the
+	// center of the last bit (8251A data sheet, tTxRDY; the 14 clocks are ignored here).
+	if (!m_sync_byte_count && (m_br_factor > 1) && (m_txc_count == (m_br_factor / 2)) &&
+			is_tx_enabled() && is_transmit_register_empty() && !(m_status & I8251_STATUS_TX_READY))
+	{
+		start_tx();
+		update_tx_ready();
+		update_tx_empty();
+	}
+
 	if (m_txc_count != m_br_factor)
 		return;
 
@@ -628,6 +639,16 @@ void i8251_device::command_w(uint8_t data)
 		// sheet only shows a bare 0x40.
 		m_flags = I8251_NEXT_MODE;
 		data = 0x40;
+
+		// A character written while the transmitter was disabled is discarded.
+		// The self-test of the DEC Rainbow leaves one behind and would receive
+		// it through the port loopback.
+		if (!(m_status & I8251_STATUS_TX_READY))
+		{
+			m_status |= I8251_STATUS_TX_READY;
+			m_delayed_txrdy = false;
+			m_txrdy_delay_timer->adjust(attotime::never);
+		}
 	}
 
 	// command
