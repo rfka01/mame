@@ -38,11 +38,10 @@ SCREEN 1 vs. SCREEN 2 IN EMULATION
    The type of monochrome monitor (VR-210 A, B or C) is selectable via another DIP (coarsly simulates a phosphor color).
 
 BUGS
-- GDC diagnostic disk fails on 2 of 13 tests (tests 4 and 6).
+- GDC diagnostic disk fails on 1 of 13 tests (test 4).
 
 Details
-a. (7220) : one Hblank pulse too few between two Vsync pulses (subtest #6)
-b. (7220) : incorrect fifo stati are handed out (GDC reports FIFO_EMPTY instead of _FULL when quick test #4 floods the queue)
+(7220) : incorrect fifo stati are handed out (GDC reports FIFO_EMPTY instead of _FULL when quick test #4 floods the queue)
 
 UNIMPLEMENTED:
 - Rainbow 100 A palette quirks (2 bit palette... applies to certain modes only)

@@ -351,9 +351,11 @@ inline void upd7220_device::update_vsync_timer(int state)
 	// page 6-68, route vsync so that top is start of back porch, end is at sync time
 	// (at bottom of MAME vpos() mechanism)
 	// - pc9801:lemmings and pc9801:spindiz2 cares
-	int next_y = state ? 0 : ((m_vbp + m_al + m_vfp) * vert_mult);
+	// VSYNC changes together with the leading edge of BLANK (design manual, page 131)
+	const int horiz_mult = ((m_mode & UPD7220_MODE_DISPLAY_MASK) == UPD7220_MODE_DISPLAY_GRAPHICS) ? 16 : m_char_dots;
+	int next_y = state ? ((m_vs + m_vbp + m_al + m_vfp) * vert_mult - 1) : ((m_vbp + m_al + m_vfp) * vert_mult - 1);
 
-	attotime duration = screen().time_until_pos(next_y, 0);
+	attotime duration = screen().time_until_pos(next_y, m_aw * horiz_mult);
 
 	m_vsync_timer->adjust(duration, !state);
 }
@@ -369,7 +371,7 @@ inline void upd7220_device::update_hsync_timer(int state)
 	int y = screen().vpos();
 
 	int next_x = state ? (m_hs * horiz_mult) : 0;
-	int next_y = state ? y : ((y + 1) % (m_vs + m_vbp + m_al + m_vfp - 1));
+	int next_y = state ? y : ((y + 1) % (m_vs + m_vbp + m_al + m_vfp));
 
 	attotime duration = screen().time_until_pos(next_y, next_x);
 
@@ -383,14 +385,15 @@ inline void upd7220_device::update_hsync_timer(int state)
 
 inline void upd7220_device::update_blank_timer(int state)
 {
+	const int horiz_mult = ((m_mode & UPD7220_MODE_DISPLAY_MASK) == UPD7220_MODE_DISPLAY_GRAPHICS) ? 16 : m_char_dots;
+	const int vert_mult = ((m_mode & UPD7220_MODE_INTERLACE_MASK) == UPD7220_MODE_INTERLACE_ON) ? 2 : 1;
 	int y = screen().vpos();
 
-	int next_x = state ? (m_hs + m_hbp) : (m_hs + m_hbp + (m_aw << 3));
-	int next_y = state ? ((y + 1) % (m_vs + m_vbp + m_al + m_vfp - 1)) : y;
+	// position 0 is the start of the active words; HFP, HS and HBP are blanked
+	int next_x = state ? 0 : (m_aw * horiz_mult);
+	int next_y = state ? ((y + 1) % ((m_vs + m_vbp + m_al + m_vfp) * vert_mult)) : y;
 
-	attotime duration = screen().time_until_pos(next_y, next_x);
-
-	m_hsync_timer->adjust(duration, !state);
+	m_blank_timer->adjust(screen().time_until_pos(next_y, next_x), !state);
 }
 
 
@@ -800,15 +803,6 @@ void upd7220_device::device_reset()
 
 TIMER_CALLBACK_MEMBER(upd7220_device::hsync_update)
 {
-	if (param)
-	{
-		m_sr |= UPD7220_SR_HBLANK_ACTIVE;
-	}
-	else
-	{
-		m_sr &= ~UPD7220_SR_HBLANK_ACTIVE;
-	}
-
 	m_write_hsync(param);
 
 	update_hsync_timer(param);
