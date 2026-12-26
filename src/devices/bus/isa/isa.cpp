@@ -8,6 +8,7 @@
 
 #include "emu.h"
 #include "isa.h"
+#include "isapnp.h"
 
 
 //**************************************************************************
@@ -132,6 +133,10 @@ isa8_device::isa8_device(const machine_config &mconfig, device_type type, const 
 	std::fill(std::begin(m_dma_eop), std::end(m_dma_eop), false);
 }
 
+isa8_device::~isa8_device()
+{
+}
+
 device_memory_interface::space_config_vector isa8_device::memory_space_config() const
 {
 	return space_config_vector {
@@ -241,6 +246,21 @@ void isa8_device::device_start()
 
 void isa8_device::device_reset()
 {
+	if (m_pnp)
+		m_pnp->remap();
+}
+
+void isa8_device::device_post_load()
+{
+	if (m_pnp)
+		m_pnp->post_load();
+}
+
+void isa8_device::add_pnp_card(device_isapnp_card_interface &card)
+{
+	if (!m_pnp)
+		m_pnp = std::make_unique<isapnp_host>(*this, *m_iospace);
+	m_pnp->add_card(card);
 }
 
 
@@ -603,6 +623,38 @@ void isa16_device::drq0_w(int state) { m_out_drq0_cb(state); }
 void isa16_device::drq5_w(int state) { m_out_drq5_cb(state); }
 void isa16_device::drq6_w(int state) { m_out_drq6_cb(state); }
 void isa16_device::drq7_w(int state) { m_out_drq7_cb(state); }
+
+void isa16_device::irq_w(int line, int state)
+{
+	switch (line)
+	{
+	case 2: case 9: irq2_w(state); break;
+	case 3:  irq3_w(state); break;
+	case 4:  irq4_w(state); break;
+	case 5:  irq5_w(state); break;
+	case 6:  irq6_w(state); break;
+	case 7:  irq7_w(state); break;
+	case 10: irq10_w(state); break;
+	case 11: irq11_w(state); break;
+	case 12: irq12_w(state); break;
+	case 14: irq14_w(state); break;
+	case 15: irq15_w(state); break;
+	}
+}
+
+void isa16_device::drq_w(int line, int state)
+{
+	switch (line)
+	{
+	case 0: drq0_w(state); break;
+	case 1: drq1_w(state); break;
+	case 2: drq2_w(state); break;
+	case 3: drq3_w(state); break;
+	case 5: drq5_w(state); break;
+	case 6: drq6_w(state); break;
+	case 7: drq7_w(state); break;
+	}
+}
 
 uint16_t isa16_device::dack16_r(int line)
 {

@@ -98,6 +98,7 @@
 #include "ne1000.h"
 #include "ne2000.h"
 #include "np600.h"
+#include "rtl8019as.h"
 #include "ubpnic.h"
 
 // communication ports
@@ -198,6 +199,7 @@ void pc_isa16_cards(device_slot_interface &device)
 	device.option_add("ide", ISA16_IDE);
 	device.option_add("pti227w", ISA16_PTI227W);
 	device.option_add("ne2000", NE2000);
+	device.option_add("rtl8019as", ISA16_RTL8019AS);
 	device.option_add("aha1542a", AHA1542A);
 	device.option_add("aha1542b", AHA1542B);
 	device.option_add("aha1542c", AHA1542C);
@@ -232,6 +234,7 @@ void pc_isa16_cards(device_slot_interface &device)
 	device.option_add("mach64", ISA16_SVGA_MACH64);
 	device.option_add("fga_4he", ISA16_FGA4HE);
 	device.option_add("sb16_lle", ISA16_SB16);
+	device.option_add("sb16_pnp", ISA16_SB16_PNP);
 	device.option_add("mcd", ISA16_MCD);
 	device.option_add("sad8852", ISA16_SAD8852);
 	device.option_add("np600a3", NP600A3);

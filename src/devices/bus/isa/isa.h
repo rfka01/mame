@@ -68,6 +68,7 @@
 #pragma once
 
 #include <forward_list>
+#include <memory>
 
 
 //**************************************************************************
@@ -75,6 +76,8 @@
 //**************************************************************************
 
 class isa8_device;
+class isapnp_host;
+class device_isapnp_card_interface;
 
 class isa8_slot_device : public device_t, public device_slot_interface
 {
@@ -119,6 +122,7 @@ public:
 
 	// construction/destruction
 	isa8_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+	virtual ~isa8_device();
 
 	// inline configuration
 	template <typename T> void set_memspace(T &&tag, int spacenum) { m_memspace.set_tag(std::forward<T>(tag), spacenum); }
@@ -197,6 +201,9 @@ public:
 
 	virtual void set_dma_channel(uint8_t channel, device_isa8_card_interface *dev, bool do_eop);
 
+	// Plug and Play cards register here at start time
+	void add_pnp_card(device_isapnp_card_interface &card);
+
 	void add_slot(const char *tag);
 	void add_slot(device_slot_interface *slot);
 	virtual void remap(int space_id, offs_t start, offs_t end);
@@ -213,6 +220,7 @@ protected:
 	virtual void device_resolve_objects() override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
+	virtual void device_post_load() override ATTR_COLD;
 
 	// address spaces
 	required_address_space m_memspace, m_iospace;
@@ -232,6 +240,7 @@ protected:
 	device_isa8_card_interface *m_dma_device[8];
 	bool                        m_dma_eop[8];
 	std::forward_list<device_slot_interface *> m_slot_list;
+	std::unique_ptr<isapnp_host> m_pnp;
 
 private:
 	devcb_write_line m_write_iochrdy;
@@ -330,6 +339,10 @@ public:
 	void drq5_w(int state);
 	void drq6_w(int state);
 	void drq7_w(int state);
+
+	// for cards with software selectable lines, a line that isn't on the bus is ignored
+	void irq_w(int line, int state);
+	void drq_w(int line, int state);
 
 	uint16_t dack16_r(int line);
 	void dack16_w(int line, uint16_t data);

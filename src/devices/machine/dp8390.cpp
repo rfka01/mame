@@ -22,7 +22,90 @@ dp8390d_device::dp8390d_device(const machine_config &mconfig, const char *tag, d
 
 rtl8019a_device::rtl8019a_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: dp8390_device(mconfig, RTL8019A, tag, owner, clock, TYPE::RTL8019A, 10.0f)
+	, m_eeprom_cs_cb(*this)
+	, m_eeprom_sk_cb(*this)
+	, m_eeprom_di_cb(*this)
+	, m_eeprom_do_cb(*this, 1)
+	, m_autoload_cb(*this)
+	, m_config_cb(*this)
 {
+}
+
+void rtl8019a_device::device_start() {
+	dp8390_device::device_start();
+
+	save_item(NAME(m_8019regs.cr9346));
+	save_item(NAME(m_8019regs.bpage));
+	save_item(NAME(m_8019regs.config0));
+	save_item(NAME(m_8019regs.config1));
+	save_item(NAME(m_8019regs.config2));
+	save_item(NAME(m_8019regs.config3));
+	save_item(NAME(m_8019regs.config4));
+	save_item(NAME(m_8019regs.csnsav));
+	save_item(NAME(m_8019regs.intr));
+}
+
+void rtl8019a_device::device_reset() {
+	// only RESET DRV gets here, the software reset leaves the configuration alone
+	memset(&m_8019regs, 0, sizeof(m_8019regs));
+	m_8019regs.config1 = 0x80;
+	m_8019regs.config3 = 0x01;
+
+	dp8390_device::device_reset();
+}
+
+uint8_t rtl8019a_device::rtl_9346cr_r() {
+	uint8_t data = m_8019regs.cr9346 & 0xce;
+	if((data & 0xc0) == 0x80) data |= m_eeprom_do_cb() & 1;
+	return data;
+}
+
+void rtl8019a_device::rtl_page3_w(offs_t offset, uint8_t data) {
+	bool const config_we = (m_8019regs.cr9346 & 0xc0) == 0xc0;
+
+	switch(offset) {
+	case 0x01: // 9346CR
+		if((data & 0xc0) == 0x40) {
+			// auto-load, returns to normal mode when finished (about 2 ms on hardware)
+			m_8019regs.cr9346 = 0;
+			dp8390_device::device_reset();
+			m_autoload_cb(1);
+			break;
+		}
+		if(((data & 0xc0) == 0x80) || ((m_8019regs.cr9346 & 0xc0) == 0x80)) {
+			// the EEPROM is deselected when leaving the programming mode
+			bool const program = (data & 0xc0) == 0x80;
+			m_eeprom_di_cb(program && BIT(data, 1));
+			m_eeprom_cs_cb(program && BIT(data, 3));
+			m_eeprom_sk_cb(program && BIT(data, 2));
+		}
+		m_8019regs.cr9346 = data & 0xce;
+		break;
+	case 0x02: // BPAGE
+		m_8019regs.bpage = data;
+		break;
+	case 0x04: // CONFIG1: IRQEN
+		if(config_we) {
+			m_8019regs.config1 = (m_8019regs.config1 & 0x7f) | (data & 0x80);
+			m_config_cb(1);
+		}
+		break;
+	case 0x05: // CONFIG2: PL1-0, BSELB
+		if(config_we) {
+			m_8019regs.config2 = (m_8019regs.config2 & 0x1f) | (data & 0xe0);
+			m_config_cb(1);
+		}
+		break;
+	case 0x06: // CONFIG3: SLEEP, PWRDN
+		if(config_we) {
+			m_8019regs.config3 = (m_8019regs.config3 & 0xf9) | (data & 0x06);
+			m_config_cb(1);
+		}
+		break;
+	default:
+		logerror("rtl8019: invalid write page 3 reg %02X data %02X\n", offset, data);
+		break;
+	}
 }
 
 dp8390_device::dp8390_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock, TYPE variant, u32 bandwidth)
@@ -57,9 +140,6 @@ void dp8390_device::device_reset() {
 	m_regs.cr =  0x21;
 	m_regs.isr = 0x80;
 	m_regs.dcr = 0x04;
-	memset(&m_8019regs, 0, sizeof(m_8019regs));
-	m_8019regs.config1 = 0x80;
-	m_8019regs.config3 = 0x01;
 	m_irq_cb(CLEAR_LINE);
 
 	m_reset = 1;
@@ -240,7 +320,7 @@ void dp8390_device::recv_cb(uint8_t *buf, int len) {
 }
 
 void dp8390_device::dp8390_reset(int state) {
-	if(!state) device_reset();
+	if(!state) dp8390_device::device_reset();
 }
 
 uint16_t dp8390_device::remote_read() {
@@ -377,7 +457,7 @@ uint8_t dp8390_device::cs_read(offs_t offset) {
 					break;
 
 				case 0xc1:
-					data = m_8019regs.cr9346;
+					data = rtl_9346cr_r();
 					break;
 				case 0xc2:
 					data = m_8019regs.bpage;
@@ -534,7 +614,10 @@ void dp8390_device::cs_write(offs_t offset, uint8_t data) {
 	default:
 		if(m_variant == TYPE::RTL8019A) {
 			switch((offset & 0x0f)|(m_regs.cr & 0xc0)) {
-				// XXX: rest of the regs
+				case 0xc1: case 0xc2: case 0xc3: case 0xc4: case 0xc5: case 0xc6: case 0xc7:
+				case 0xc8: case 0xc9: case 0xca: case 0xcb: case 0xcc: case 0xcd: case 0xce: case 0xcf:
+					rtl_page3_w(offset & 0x0f, data);
+					break;
 				default:
 					logerror("rtl8019: invalid write page %01X reg %02X data %04X\n", (m_regs.cr & 0xc0) >> 6, offset & 0x0f, data);
 					return;

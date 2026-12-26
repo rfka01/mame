@@ -3347,6 +3347,8 @@ if BUSES["ISA"] then
 	files {
 		MAME_DIR .. "src/devices/bus/isa/isa.cpp",
 		MAME_DIR .. "src/devices/bus/isa/isa.h",
+		MAME_DIR .. "src/devices/bus/isa/isapnp.cpp",
+		MAME_DIR .. "src/devices/bus/isa/isapnp.h",
 		MAME_DIR .. "src/devices/bus/isa/isa_cards.cpp",
 		MAME_DIR .. "src/devices/bus/isa/isa_cards.h",
 		MAME_DIR .. "src/devices/bus/isa/3c503.cpp",
@@ -3456,6 +3458,8 @@ if BUSES["ISA"] then
 		MAME_DIR .. "src/devices/bus/isa/ne1000.h",
 		MAME_DIR .. "src/devices/bus/isa/ne2000.cpp",
 		MAME_DIR .. "src/devices/bus/isa/ne2000.h",
+		MAME_DIR .. "src/devices/bus/isa/rtl8019as.cpp",
+		MAME_DIR .. "src/devices/bus/isa/rtl8019as.h",
 		MAME_DIR .. "src/devices/bus/isa/np600.cpp",
 		MAME_DIR .. "src/devices/bus/isa/np600.h",
 		MAME_DIR .. "src/devices/bus/isa/num9rev.cpp",

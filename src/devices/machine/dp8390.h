@@ -38,6 +38,10 @@ protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
+	// RTL8019A registers in page 3
+	virtual uint8_t rtl_9346cr_r() { return m_8019regs.cr9346; }
+	virtual void rtl_page3_w(offs_t offset, uint8_t data) { }
+
 	TYPE const m_variant;
 
 private:
@@ -94,6 +98,7 @@ private:
 		uint16_t ac;
 	} m_regs;
 
+protected:
 	struct {
 		uint8_t cr9346;
 		uint8_t bpage;
@@ -110,7 +115,43 @@ private:
 class rtl8019a_device : public dp8390_device
 {
 public:
-	rtl8019a_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
+	rtl8019a_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+
+	// 9346 serial EEPROM
+	auto eeprom_cs_callback() { return m_eeprom_cs_cb.bind(); }
+	auto eeprom_sk_callback() { return m_eeprom_sk_cb.bind(); }
+	auto eeprom_di_callback() { return m_eeprom_di_cb.bind(); }
+	auto eeprom_do_callback() { return m_eeprom_do_cb.bind(); }
+	// software requests loading the configuration from the EEPROM
+	auto autoload_callback() { return m_autoload_cb.bind(); }
+	// software has changed CONFIG1-3
+	auto config_callback() { return m_config_cb.bind(); }
+
+	uint8_t config0() const { return m_8019regs.config0; }
+	uint8_t config1() const { return m_8019regs.config1; }
+	uint8_t config2() const { return m_8019regs.config2; }
+	uint8_t config3() const { return m_8019regs.config3; }
+	void set_config0(uint8_t data) { m_8019regs.config0 = data; }
+	void set_config1(uint8_t data) { m_8019regs.config1 = data; }
+	void set_config2(uint8_t data) { m_8019regs.config2 = data; }
+	void set_config3(uint8_t data) { m_8019regs.config3 = data; }
+	void set_config4(uint8_t data) { m_8019regs.config4 = data; }
+	void set_csnsav(uint8_t data) { m_8019regs.csnsav = data; }
+
+protected:
+	virtual void device_start() override ATTR_COLD;
+	virtual void device_reset() override ATTR_COLD;
+
+	virtual uint8_t rtl_9346cr_r() override;
+	virtual void rtl_page3_w(offs_t offset, uint8_t data) override;
+
+private:
+	devcb_write_line m_eeprom_cs_cb;
+	devcb_write_line m_eeprom_sk_cb;
+	devcb_write_line m_eeprom_di_cb;
+	devcb_read_line  m_eeprom_do_cb;
+	devcb_write_line m_autoload_cb;
+	devcb_write_line m_config_cb;
 };
 
 class dp8390d_device : public dp8390_device
