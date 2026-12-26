@@ -285,6 +285,7 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 #include "machine/z80sio.h"
 #include "bus/rainbow100/graphics.h"
 #include "bus/rs232/rs232.h"
+#include "machine/clock.h"
 #include "machine/com8116.h"
 #include "bus/rs232/hlemouse.h"
 
@@ -322,26 +323,8 @@ namespace {
 //  Model B can have an RTC mapped at 0xF4000 instead - ClikClok V1.0 / CLIKF4.COM
 
 // ----------------------------------------------------------------------------------------------
-// * MHFU disabled by writing a _sensible_ value to port 0x10C (instead of port 0x0c)
-// Note: documentation incorrectly claims that zero must be written to 0x10C.
-
-// * MHFU re-enabled by writing to 0x0c.
-// DEC says that MHFU is also re-enabled 'automatically after STI' (when under BIOS control?)
-
-// Schematics show "VERT FREQ INT" (= DC012 output, pin 2) and MHFU ENBL L are evaluated,
-//  as well as the power good signal from the PSU (AC_OK). MS_TO_POWER_GOOD is a guess:
+// Power good signal from the PSU (AC_OK), a guess:
 #define MS_TO_POWER_GOOD 350
-// Reset duration of 108 ms from documentation -
-#define RESET_DURATION_MS 108
-
-// Driver uses an IRQ callback from the 8088 -and a counter- to determine if the CPU is alive.
-// Counter is reset by writing to 0x10c, or by acknowledging (!) a VBL IRQ within 108 ms.
-#define MHFU_IS_ENABLED 1
-#define MHFU_COUNT -1
-#define MHFU_VALUE -2
-#define MHFU_RESET_and_ENABLE   -100
-#define MHFU_RESET_and_DISABLE  -200
-#define MHFU_RESET              -250
 
 // ----------------------------------------------------------------------------------------------
 #define LK201_TAG   "lk201"
@@ -366,7 +349,6 @@ public:
 		m_mono_type(*this, "MONO_MONITOR_TYPE"),
 		m_inp10(*this, "J17"),
 		m_inp11(*this, "CLIKCLOK"),
-		m_inp12(*this, "WATCHDOG"),
 		m_monitor_config(*this, "MONITOR_CONFIGURATION"),
 
 		m_crtc(*this, "vt100_video"),
@@ -382,7 +364,9 @@ public:
 
 		m_mpsc(*this, "mpsc"),
 		m_dbrg(*this, "dbrg"),
+		m_diag_clock(*this, "diag_clock"),
 		m_comm_port(*this, "comm"),
+		m_printer_port(*this, "printer"),
 
 		m_kbd8251(*this, "kbdser"),
 		m_lk201(*this, LK201_TAG),
@@ -407,6 +391,15 @@ protected:
 	virtual void machine_reset() override ATTR_COLD;
 
 	TIMER_CALLBACK_MEMBER(command_tick);
+	TIMER_CALLBACK_MEMBER(watchdog_tick);
+	void update_watchdog();
+	void dc012_w(offs_t offset, uint8_t data);
+	TIMER_CALLBACK_MEMBER(head_load_tick);
+	void hld_w(int state);
+	void update_head_load();
+	bool drive_ready() const;
+	void update_drive_ready();
+	void update_motors();
 	TIMER_CALLBACK_MEMBER(switch_off_tick);
 
 	void rainbow8088_base_map(address_map &map) ATTR_COLD;
@@ -424,6 +417,7 @@ protected:
 	void comm_control_w(uint8_t data);
 
 	uint8_t share_z80_r(offs_t offset);
+	uint8_t share_z80_m1_r(offs_t offset);
 	void share_z80_w(offs_t offset, uint8_t data);
 
 	// 'RD51' MFM CONTROLLER (WD1010) *************************************
@@ -474,6 +468,17 @@ protected:
 	void comm_bitrate_w(uint8_t data);
 	void printer_bitrate_w(uint8_t data);
 	void bitrate_counter_w(uint8_t data);
+	void diag_clock_w(int state);
+	void update_diag_loopback();
+	void update_test();
+	void prt_rts_w(int state);
+
+	void comm_txd_w(int state);
+	void comm_rcv_w(int state);
+	void prt_txd_w(int state);
+	void prt_rcv_w(int state);
+	void kbd_rcv_w(int state);
+	void update_rxd();
 	void dbrg_fr_w(int state);
 	void dbrg_ft_w(int state);
 
@@ -489,6 +494,7 @@ protected:
 
 	void rainbowz80_io(address_map &map) ATTR_COLD;
 	void rainbowz80_mem(address_map &map) ATTR_COLD;
+	void rainbowz80_opcodes(address_map &map) ATTR_COLD;
 	enum
 	{   // LOWEST PRIORITY
 		// Mnemonic - - - - - -  TYPE  ADDRESS - Source
@@ -513,7 +519,6 @@ protected:
 	required_ioport m_mono_type;
 	required_ioport m_inp10;
 	required_ioport m_inp11;
-	required_ioport m_inp12;
 	required_ioport m_monitor_config;
 	required_device<rainbow_video_device> m_crtc;
 	required_device<cpu_device> m_i8088;
@@ -528,7 +533,9 @@ protected:
 
 	required_device<upd7201_device> m_mpsc;
 	required_device<com8116_003_device> m_dbrg;
+	required_device<clock_device> m_diag_clock;
 	required_device<rs232_port_device> m_comm_port;
+	required_device<rs232_port_device> m_printer_port;
 
 	required_device<i8251_device> m_kbd8251;
 	required_device<lk201_device> m_lk201;
@@ -547,6 +554,12 @@ protected:
 
 	void update_mpsc_irq();
 	int m_mpsc_irq;
+	int m_prt_rts;
+
+	// inputs of the port loopback multiplexers
+	uint8_t m_comm_txd = 1, m_comm_rcv = 1;
+	uint8_t m_prt_txd = 1, m_prt_rcv = 1;
+	uint8_t m_kbd_txd = 1, m_kbd_rcv = 1;
 	void update_8088_irqs();
 
 	void update_bundle_irq(); // RD51 or COMM.OPTION!
@@ -600,7 +613,14 @@ protected:
 
 	bool m_power_good;
 	emu_timer   *cmd_timer;
+	emu_timer   *m_watchdog_timer;
+	bool m_watchdog_enabled;
+	bool m_watchdog_running;
+	bool m_vert_int;
 	emu_timer   *switch_off_timer;
+	emu_timer   *m_head_load_timer;
+	bool m_head_load;
+	bool m_hld;
 
 	const int vectors[9] = { 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, 0x20, 0x02 };
 
@@ -676,11 +696,26 @@ static void rainbow_floppies(device_slot_interface &device)
 void rainbow_base_state::machine_start()
 {
 	m_power_good = false; // Simulate AC_OK signal from power supply.
+	m_watchdog_timer = timer_alloc(FUNC(rainbow_base_state::watchdog_tick), this);
+	m_watchdog_enabled = m_watchdog_running = m_vert_int = false;
+	save_item(NAME(m_watchdog_enabled));
+	save_item(NAME(m_watchdog_running));
+	save_item(NAME(m_vert_int));
+
 	cmd_timer = timer_alloc(FUNC(rainbow_base_state::command_tick), this);
 	cmd_timer->adjust(attotime::from_msec(MS_TO_POWER_GOOD));
 
 	switch_off_timer = timer_alloc(FUNC(rainbow_base_state::switch_off_tick), this);
 	switch_off_timer->adjust(attotime::from_msec(10));
+
+	m_head_load_timer = timer_alloc(FUNC(rainbow_base_state::head_load_tick), this);
+	m_floppy = nullptr;
+	m_present_drive = INVALID_DRIVE;
+	m_z80_diskcontrol = 0;
+	m_head_load = false;
+	m_hld = false;
+	save_item(NAME(m_head_load));
+	save_item(NAME(m_hld));
 
 	m_screen_blank = false;
 
@@ -688,6 +723,14 @@ void rainbow_base_state::machine_start()
 	printer_port->write_dtr(0);
 	printer_port->write_rts(0);
 
+	m_prt_rts = 1;
+	save_item(NAME(m_prt_rts));
+	save_item(NAME(m_comm_txd));
+	save_item(NAME(m_comm_rcv));
+	save_item(NAME(m_prt_txd));
+	save_item(NAME(m_prt_rcv));
+	save_item(NAME(m_kbd_txd));
+	save_item(NAME(m_kbd_rcv));
 	save_item(NAME(m_z80_private));
 	save_item(NAME(m_z80_mailbox));
 	save_item(NAME(m_8088_mailbox));
@@ -762,11 +805,12 @@ void rainbow_base_state::rainbow8088_base_io(address_map &map)
 	map(0x06, 0x06).w(FUNC(rainbow_base_state::comm_bitrate_w));
 
 	map(0x0a, 0x0a).rw(FUNC(rainbow_base_state::diagnostic_r), FUNC(rainbow_base_state::diagnostic_w));
-	map(0x0c, 0x0c).select(0x100).w(m_crtc, FUNC(rainbow_video_device::dc012_w));
+	map(0x0c, 0x0c).select(0x100).w(FUNC(rainbow_base_state::dc012_w));
 
 	map(0x0e, 0x0e).w(FUNC(rainbow_base_state::printer_bitrate_w));
 
 	map(0x10, 0x11).rw(m_kbd8251, FUNC(i8251_device::read), FUNC(i8251_device::write));
+	map(0x40, 0x43).rw(m_mpsc, FUNC(upd7201_device::cd_ba_r), FUNC(upd7201_device::cd_ba_w));
 
 	// ===========================================================
 	// There are 4 select lines for Option Select 1 to 4
@@ -838,7 +882,6 @@ void rainbow_base_state::rainbow8088_base_io(address_map &map)
 	// ===========================================================
 	// 0x70 -> 0x7f ***** Option Select 4
 	// ===========================================================
-	// 0x10c -> (MHFU disable register handled by 0x0c + select())
 }
 
 void rainbow_modela_state::rainbow8088_io(address_map &map)
@@ -857,6 +900,11 @@ void rainbow_base_state::rainbowz80_mem(address_map &map)
 {
 	map.unmap_value_high();
 	map(0x0000, 0xffff).rw(FUNC(rainbow_base_state::share_z80_r), FUNC(rainbow_base_state::share_z80_w));
+}
+
+void rainbow_base_state::rainbowz80_opcodes(address_map &map)
+{
+	map(0x0000, 0xffff).r(FUNC(rainbow_base_state::share_z80_m1_r));
 }
 
 void rainbow_base_state::rainbowz80_io(address_map &map)
@@ -933,11 +981,6 @@ static INPUT_PORTS_START(rainbow100b_in)
 	PORT_DIPSETTING(0x00, DEF_STR(Off))
 	PORT_DIPSETTING(0x02, DEF_STR(On))
 
-	PORT_START("WATCHDOG")
-	PORT_DIPNAME(0x01, 0x00, "WATCHDOG ENABLED (MHFU)") PORT_TOGGLE
-	PORT_DIPSETTING(0x00, DEF_STR(Off))
-	PORT_DIPSETTING(0x01, DEF_STR(On))
-
 	PORT_START("MONITOR_CONFIGURATION") // GDC
 	PORT_DIPNAME(0x0F, 0x04, "MONITOR CONFIGURATION")
 	PORT_DIPSETTING(0x04, "AUTODETECT")
@@ -952,7 +995,8 @@ void rainbow_base_state::machine_reset()
 	// FIXME: BIOS reports error 19 when CTRL-SETUP is pressed (Z80 or flags aren't fully reset then?)
 	popmessage("Reset");
 
-	m_crtc->MHFU(MHFU_RESET_and_DISABLE);
+	m_watchdog_enabled = false;
+	update_watchdog();
 
 	//  *********** HARD DISK CONTROLLERS...
 	address_space &io = m_i8088->space(AS_IO);
@@ -1013,6 +1057,7 @@ void rainbow_base_state::machine_reset()
 	// *********** SERIAL COMM. (7201)
 	m_mpsc->reset();
 	m_mpsc_irq = 0;
+	update_diag_loopback();
 	m_printer_bitrate = 0;
 
 	// *********** KEYBOARD + IRQ
@@ -1022,6 +1067,10 @@ void rainbow_base_state::machine_reset()
 
 	m_irq_high = 0;
 	m_irq_mask = 0;
+
+	// The video timing already runs while the power supply holds the reset, so a vertical interrupt
+	// is pending at the start.  The firmware measures the time until the MHFU detection fires.
+	video_interrupt(ASSERT_LINE);
 
 	// RESET RED LEDs
 	m_leds[0] = 1;
@@ -1050,16 +1099,46 @@ void rainbow_modelb_state::machine_reset()
 // Simulate AC_OK signal (power good) and RESET after ~ 108 ms.
 TIMER_CALLBACK_MEMBER(rainbow_base_state::command_tick)
 {
-	if (m_power_good == false)
+	m_power_good = true;
+	logerror("**** POWER GOOD ****\n");
+}
+
+// MHFU ("massive hardware failure") detection: two 74LS393 (E74, E83) count the RAM refresh cycles
+// while a vertical interrupt is pending.  After 8192 of them (109 ms) the 8088, and nothing else,
+// is held in reset for as long again.  The firmware tests this at power-up.
+void rainbow_base_state::update_watchdog()
+{
+	bool const run = m_watchdog_enabled && m_vert_int;
+	if (run == m_watchdog_running)
+		return;
+
+	m_watchdog_running = run;
+	if (run)
 	{
-		m_power_good = true;
-		logerror("**** POWER GOOD ****\n");
+		// a refresh cycle every 64 clocks
+		m_watchdog_timer->adjust(m_i8088->clocks_to_attotime(8192 * 64), 1);
 	}
 	else
 	{
-		logerror("**** WATCHDOG: CPU RESET ****\n");
-		m_i8088->reset(); // gives 'ERROR_16 - INTERRUPTS OFF' (indicates hardware failure or software bug).
+		m_watchdog_timer->adjust(attotime::never);
+		m_i8088->set_input_line(INPUT_LINE_RESET, CLEAR_LINE);
 	}
+}
+
+TIMER_CALLBACK_MEMBER(rainbow_base_state::watchdog_tick)
+{
+	if (param)
+		logerror("MHFU: vertical interrupt not acknowledged, 8088 reset\n");
+	m_i8088->set_input_line(INPUT_LINE_RESET, param ? ASSERT_LINE : CLEAR_LINE);
+	m_watchdog_timer->adjust(m_i8088->clocks_to_attotime(8192 * 64), !param);
+}
+
+// address bit 8 disables the MHFU detection
+void rainbow_base_state::dc012_w(offs_t offset, uint8_t data)
+{
+	m_watchdog_enabled = !BIT(offset, 8);
+	m_crtc->dc012_w(offset, data);
+	update_watchdog();
 }
 
 TIMER_CALLBACK_MEMBER(rainbow_base_state::switch_off_tick)
@@ -1153,6 +1232,42 @@ void rainbow_base_state::mpsc_irq(int state)
 {
 	m_mpsc_irq = state;
 	update_mpsc_irq();
+
+	update_test();
+}
+
+// The diagnostics poll the interrupt output of the 7201 with WAIT to keep up with 500 kbit/s.
+void rainbow_base_state::update_test()
+{
+	// The serial video output of the DC012 is not connected to the receiver. The video test (which does not
+	// use the transmitter) would wait for it forever, so do not hold it up.
+	bool const wait = BIT(m_diagnostic, 4) && !m_prt_rts && !m_mpsc_irq;
+	m_i8088->set_input_line(INPUT_LINE_TEST, wait ? 0 : 1);
+}
+
+void rainbow_base_state::prt_rts_w(int state)
+{
+	m_prt_rts = state;
+	update_test();
+}
+
+// Diagnostic loopback (VIDTEST): the printer channel of the 7201 runs at 500 kHz, and its transmitted
+// data goes to the data separator of the floppy controller in place of the data from the drive.
+void rainbow_base_state::update_diag_loopback()
+{
+	bool const loopback = BIT(m_diagnostic, 4);
+	update_test();
+	m_fdc->set_raw_read_external(loopback);
+	m_diag_clock->set_clock_scale(loopback ? 1.0 : 0.0);
+}
+
+void rainbow_base_state::diag_clock_w(int state)
+{
+	if (BIT(m_diagnostic, 4))
+	{
+		m_mpsc->rxcb_w(state);
+		m_mpsc->txcb_w(state);
+	}
 }
 
 // PORT 0x06 : Communication bit rates (see page 21 of PC 100 SPEC)
@@ -1194,13 +1309,64 @@ void rainbow_base_state::dbrg_ft_w(int state)
 	m_mpsc->txca_w(state);
 }
 
+// Port loopback (bit 5 of the diagnostic register): COMM is connected to itself, the printer and
+// keyboard ports are crossed, so that a wrong bit rate of one is noticed by the other.
+void rainbow_base_state::update_rxd()
+{
+	bool const loopback = BIT(m_diagnostic, 5);
+	m_mpsc->rxa_w(loopback ? m_comm_txd : m_comm_rcv);
+	m_mpsc->rxb_w(loopback ? m_kbd_txd : m_prt_rcv);
+	m_kbd8251->write_rxd(loopback ? m_prt_txd : m_kbd_rcv);
+}
+
+void rainbow_base_state::comm_txd_w(int state)
+{
+	m_comm_txd = state;
+	m_comm_port->write_txd(state);
+	if (BIT(m_diagnostic, 5))
+		update_rxd();
+}
+
+void rainbow_base_state::comm_rcv_w(int state)
+{
+	m_comm_rcv = state;
+	if (!BIT(m_diagnostic, 5))
+		update_rxd();
+}
+
+void rainbow_base_state::prt_txd_w(int state)
+{
+	m_prt_txd = state;
+	m_printer_port->write_txd(state);
+	m_fdc->raw_read_w(state);
+	if (BIT(m_diagnostic, 5))
+		update_rxd();
+}
+
+void rainbow_base_state::prt_rcv_w(int state)
+{
+	m_prt_rcv = state;
+	if (!BIT(m_diagnostic, 5))
+		update_rxd();
+}
+
+void rainbow_base_state::kbd_rcv_w(int state)
+{
+	m_kbd_rcv = state;
+	if (!BIT(m_diagnostic, 5))
+		update_rxd();
+}
+
 void rainbow_base_state::bitrate_counter_w(uint8_t data)
 {
 	bool prt_rxtxc = BIT(data, 7 - m_printer_bitrate);
 	bool kbd_rxtxc = BIT(data, 1);
 
-	m_mpsc->rxcb_w(prt_rxtxc);
-	m_mpsc->txcb_w(prt_rxtxc);
+	if (!BIT(m_diagnostic, 4))
+	{
+		m_mpsc->rxcb_w(prt_rxtxc);
+		m_mpsc->txcb_w(prt_rxtxc);
+	}
 
 	m_kbd8251->write_rxc(kbd_rxtxc);
 	m_kbd8251->write_txc(kbd_rxtxc);
@@ -1211,6 +1377,17 @@ void rainbow_base_state::bitrate_counter_w(uint8_t data)
 
 // Shared memory is contended by refresh, concurrent
 //    8088 accesses and arbitration logic (DMA).
+uint8_t rainbow_base_state::share_z80_m1_r(offs_t offset)
+{
+	// Opcode fetches from shared memory have one extra wait state (PC100-B specification, 3.1.5.2).
+	// Those due to contention with the 8088 and the refresh are not emulated.
+	bool const sram = m_zflip ? ((offset & 0xf800) == 0x8000) : (offset < 0x800);
+	if (!sram && !machine().side_effects_disabled())
+		m_z80->adjust_icount(-1);
+
+	return share_z80_r(offset);
+}
+
 uint8_t rainbow_base_state::share_z80_r(offs_t offset)
 {
 	if (m_zflip)
@@ -1913,16 +2090,12 @@ uint8_t rainbow_modelb_state::system_parameter_r()
 // 4 COMM RLSD (receive line signal detect at COMM; also connected to DCDA on MPSC)
 uint8_t rainbow_base_state::comm_control_r()
 {
-	bool is_mhfu_enabled = false;
-	if (m_power_good)
-		is_mhfu_enabled = m_crtc->MHFU(MHFU_IS_ENABLED);
-
 	return (m_comm_port->ri_r() ? 0x01 : 0x00) |
 		   (m_comm_port->si_r() ? 0x02 : 0x00) |
 		   (m_comm_port->dsr_r() ? 0x04 : 0x00) |
 		   (m_comm_port->cts_r() ? 0x08 : 0x00) |
 		   (m_comm_port->dcd_r() ? 0x10 : 0x00) |
-		   (is_mhfu_enabled ? 0x00 : 0x20) |   // (L) status of MHFU flag => bit pos.5
+		   (m_watchdog_enabled ? 0x00 : 0x20) |   // (L) status of MHFU flag => bit pos.5
 		   (m_int88 ? 0x00 : 0x40) |           // (L)
 		   (m_intz80 ? 0x00 : 0x80);           // (L)
 
@@ -2062,9 +2235,10 @@ uint8_t rainbow_base_state::z80_generalstat_r()
 		last_dir = track > last_track ? 0 : 1; // see WD_FDC
 		last_track = track;
 
-		fdc_status = m_fdc->status_r();
+		fdc_status = m_fdc->status_r(); // (see WD_FDC: S_WP = 0x40)
 
-		if ((fdc_status & 0x80) == 0) // (see WD_FDC: S_WP = 0x40, S_NRDY = 0x80, S_TR00 = 0x04)
+		// comes from the drive, SET READY H does not matter here
+		if (drive_ready())
 			fdc_ready = 1;
 
 		if (fdc_ready && ((fdc_status & 0x40) == 0) && m_power_good)
@@ -2089,7 +2263,7 @@ uint8_t rainbow_base_state::z80_generalstat_r()
 uint8_t rainbow_base_state::z80_diskstatus_r()
 {
 	int track = 0xEE;
-	int data = m_z80_diskcontrol & (255 - 0x80 - 0x40 - 0x20 - 0x04); // 00011011
+	int data = (m_z80_diskcontrol & 0x1b) ^ 0x18;
 
 	// D7: DRQ: reflects status of DATA REQUEST signal from FDC.
 	// '1' indicates that FDC has read data OR requires new write data.
@@ -2136,9 +2310,6 @@ uint8_t rainbow_base_state::z80_diskstatus_r()
 // BIT 5 : SIDE 0 L : For single sided drives, this bit is always set to 0 for side O.
 void rainbow_base_state::z80_diskcontrol_w(uint8_t data)
 {
-	int enable_start;
-	int disable_start; // set defaults
-
 	int selected_drive = INVALID_DRIVE;
 
 	int drive = 0;
@@ -2180,35 +2351,6 @@ void rainbow_base_state::z80_diskcontrol_w(uint8_t data)
 	if (selected_drive < MAX_FLOPPIES)
 	{
 		m_present_drive = selected_drive;
-
-		bool force_ready = ((data & 4) == 0) ? true : false;
-		m_fdc->set_force_ready(force_ready); // 1 : assert DRIVE READY on FDC (diagnostic override)
-
-		if (selected_drive < 2)
-		{
-			data |= 8;
-			enable_start = 0;
-			disable_start = 2;
-		}
-		else
-		{
-			data |= 16;
-			enable_start = 2;
-			disable_start = 4;
-		}
-
-		// RX-50 has head A and head B (1 for each of the 2 disk slots in a RX-50).
-		// Assume the other one is switched off -
-		for (int f_num = 0; f_num < MAX_FLOPPIES; f_num++)
-		{
-		floppy_image_device *tmp_floppy = m_floppies[f_num]->get_device();
-
-		if (!tmp_floppy)
-			continue;
-		tmp_floppy->mon_w(ASSERT_LINE);
-		if ((f_num >= enable_start) && (f_num < disable_start))
-			tmp_floppy->mon_w(CLEAR_LINE); // enable
-		}
 	}
 
 	data = (data & (255 - 3)); // invalid drive = DRIVE 0 ?!
@@ -2219,6 +2361,71 @@ void rainbow_base_state::z80_diskcontrol_w(uint8_t data)
 		data = data | m_present_drive;
 
 	m_z80_diskcontrol = data;
+
+	update_drive_ready();
+	update_motors();
+	update_head_load();
+}
+
+// An RX50 is ready when a diskette is inserted and the door is closed, no matter if the motor runs.
+bool rainbow_base_state::drive_ready() const
+{
+	return m_floppy && m_floppy->exists();
+}
+
+void rainbow_base_state::update_drive_ready()
+{
+	// SET READY H: asserts DRIVE READY on the FDC (diagnostic override)
+	m_fdc->set_force_ready(BIT(m_z80_diskcontrol, 2) || drive_ready());
+}
+
+// Each RX50 unit has one motor for its two drives. It runs with MOTOR 0 ON H or MOTOR 1 ON H,
+// and with HEAD LOAD when one of the drives is selected.
+void rainbow_base_state::update_motors()
+{
+	for (int unit = 0; unit < 2; unit++)
+	{
+		bool const selected = (m_present_drive != INVALID_DRIVE) && ((m_present_drive >> 1) == unit);
+		bool const motor = BIT(m_z80_diskcontrol, 3 + unit) || (m_hld && selected);
+
+		for (int drive = 0; drive < 2; drive++)
+		{
+			floppy_image_device *const floppy = m_floppies[(unit << 1) + drive]->get_device();
+			if (floppy)
+				floppy->mon_w(motor ? 0 : 1);
+		}
+	}
+}
+
+void rainbow_base_state::hld_w(int state)
+{
+	m_hld = bool(state);
+	update_motors();
+	update_head_load();
+}
+
+// The head load timer starts with the first of MOTOR 0 ON, MOTOR 1 ON and HLD on a ready drive,
+// and holds HLT back for 500 ms (PC100-B specification, 3.1.5.10.3).
+void rainbow_base_state::update_head_load()
+{
+	bool const ready = BIT(m_z80_diskcontrol, 2) || drive_ready();
+	bool const active = (m_z80_diskcontrol & 0x18) || m_hld;
+
+	if (!active)
+	{
+		m_head_load = false;
+	}
+	else if (ready && !m_head_load)
+	{
+		m_head_load = true;
+		m_fdc->hlt_w(0);
+		m_head_load_timer->adjust(attotime::from_msec(500));
+	}
+}
+
+TIMER_CALLBACK_MEMBER(rainbow_base_state::head_load_tick)
+{
+	m_fdc->hlt_w(1);
 }
 // --------- END OF Z80 --------------------
 
@@ -2234,19 +2441,8 @@ uint8_t rainbow_base_state::read_video_ram_r(offs_t offset)
 // VIDEO INTERRUPT HANDLING
 // **************************************************
 
-// CPU acknowledge of VBL IRQ resets counter
 IRQ_CALLBACK_MEMBER(rainbow_base_state::irq_callback)
 {
-	for (int i = IRQ_8088_VBL; i >= 0; i--)
-	{
-		if (m_irq_mask & (1 << i))
-		{
-			if (i == IRQ_8088_VBL)  // If VBL IRQ acknowledged...
-				m_crtc->MHFU(MHFU_RESET); // ...reset counter (also: DC012_W)
-
-			break;
-		}
-	}
 	return m_i8088_int_vector;
 }
 
@@ -2274,17 +2470,8 @@ void rainbow_base_state::video_interrupt(int state)
 	else
 		lower_8088_irq(IRQ_8088_VBL);
 
-	if (state == ASSERT_LINE && m_power_good && m_crtc->MHFU(MHFU_IS_ENABLED)) // If enabled...
-	{
-		if (m_crtc->MHFU(MHFU_VALUE) > 10) // + more than (10 * 16.666) msecs gone (108 ms would be by the book)
-		{
-			m_crtc->MHFU(MHFU_RESET_and_DISABLE);
-			popmessage("**** WATCHDOG TRIPPED:nVBL IRQ not acknowledged within (at least) 108 milliseconds. ****");
-
-			if (m_inp12->read() == 0x01) // (DIP) for watchdog active?
-				cmd_timer->adjust(attotime::from_msec(RESET_DURATION_MS));
-		}
-	}
+	m_vert_int = state == ASSERT_LINE;
+	update_watchdog();
 }
 
 // Reflects bits from 'diagnostic_w' (1:1), except test jumpers
@@ -2351,7 +2538,6 @@ void rainbow_base_state::diagnostic_w(uint8_t data) // 8088 (port 0A WRITTEN). F
 
 	// MISSING BITS (* not vital for normal operation, see diag.disk) -
 	// * BIT 4: DIAG LOOPBACK (0 at power-up; 1 directs RX50 and DC12 output to printer port)
-	// * BIT 5: PORT LOOPBACK (1 enables loopback for COMM, PRINTER, KEYBOARD ports)
 
 	/* 2.1.7.3 DIAGNOSTIC LOOPBACK Maintenance Bit - The DIAGNOSTIC LOOPBACK bit is a
 	maintenance bit that is cleared on power - up.This bit, when set to 1,
@@ -2371,34 +2557,6 @@ void rainbow_base_state::diagnostic_w(uint8_t data) // 8088 (port 0A WRITTEN). F
 	polled I / O loop, the diagnostic firmware will be able to keep up with the
 	500 Kb data rate on the MPSC.
 	*/
-	if (data & 16)
-	{
-		logerror("WARNING: UNEMULATED DIAG LOOPBACK (directs RX50 and DC12 output to printer port) ****\n");
-	}
-
-	address_space &io = m_i8088->space(AS_IO);
-	if (data & 32)
-	{
-		/* BIT 5: PORT LOOPBACK (1 enables loopback for COMM, PRINTER, KEYBOARD ports)
-		2.1.7.2. of AA-V523A-TV (PDF Mar83) says how the signals are routed:
-		port_loopback_0  |  port_loopback_1   SIGNAL INPUT TO
-		COMM RCV DATA.......COMM TXD..........COMM_RXD
-		PRT  RCV DATA.......KBD TXD...........PRT RDATA
-		KBD  RCV DATA.......PRT TXD...........KBD RXD
-		*/
-		logerror("WARNING: UNEMULATED PORT LOOPBACK (COMM, PRINTER, KEYBOARD ports) ****\n");
-
-		io.unmap_readwrite(0x40, 0x43);  // unmap MPSC handlers to prevent CPU crashes ("INTERRUPTS OFF")
-	}
-
-	// Install 8088 read / write handler once loopback test is over
-	if ( !(data & 32) && (m_diagnostic & 32) )
-	{
-			io.install_readwrite_handler(0x40, 0x43, read8sm_delegate(*m_mpsc, FUNC(upd7201_device::cd_ba_r)), write8sm_delegate(*m_mpsc, FUNC(upd7201_device::cd_ba_w)));
-			logerror("\n **** COMM HANDLER INSTALLED **** ");
-			//popmessage("Autoboot from drive %c", m_p_nvram[0xab] ? (64 + m_p_nvram[0xab]) : 0x3F );
-	}
-
 	// BIT 6: Transfer data from volatile memory to NVM  (PROGRAM: 1 => 0   BIT 6)
 	if (!(data & 0x40) && (m_diagnostic & 0x40))
 		memcpy(m_p_nvram, m_p_vol_ram, 256);
@@ -2407,7 +2565,12 @@ void rainbow_base_state::diagnostic_w(uint8_t data) // 8088 (port 0A WRITTEN). F
 	if ((data & 0x80) && !(m_diagnostic & 0x80))
 		memcpy(m_p_vol_ram, m_p_nvram, 256);
 
+	uint8_t const changed = m_diagnostic ^ data;
 	m_diagnostic = data;
+	if (BIT(changed, 4))
+		update_diag_loopback();
+	if (BIT(changed, 5))
+		update_rxd();
 }
 
 // KEYBOARD
@@ -2421,7 +2584,10 @@ void rainbow_base_state::update_kbd_irq()
 
 void rainbow_base_state::kbd_tx(int state)
 {
+	m_kbd_txd = state;
 	m_lk201->rx_w(state);
+	if (BIT(m_diagnostic, 5))
+		update_rxd();
 }
 
 void rainbow_base_state::kbd_rxready_w(int state)
@@ -2438,10 +2604,9 @@ void rainbow_base_state::kbd_txready_w(int state)
 
 TIMER_DEVICE_CALLBACK_MEMBER(rainbow_base_state::hd_motor_tick)
 {
-	if (m_power_good)
-		m_crtc->MHFU(MHFU_COUNT); // // Increment IF ENABLED and POWER_GOOD, return count
-
 	m_hdc_index_latch = true; // HDC drive index signal (not working ?)
+
+	update_drive_ready(); // notice changed diskettes
 }
 
 void rainbow_modela_state::irq_hi_w(int state)
@@ -2485,6 +2650,7 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 
 	Z80(config, m_z80, 24.0734_MHz_XTAL / 6);
 	m_z80->set_addrmap(AS_PROGRAM, &rainbow_base_state::rainbowz80_mem);
+	m_z80->set_addrmap(AS_OPCODES, &rainbow_base_state::rainbowz80_opcodes);
 	m_z80->set_addrmap(AS_IO, &rainbow_base_state::rainbowz80_io);
 	m_z80->set_irq_acknowledge_callback(FUNC(rainbow_base_state::z80_acknowledge_irq));
 
@@ -2508,6 +2674,7 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_graphics->mono_type_callback().set_ioport(m_mono_type);
 
 	FD1793(config, m_fdc, 24.0734_MHz_XTAL / 24); // no separate 1 Mhz quartz
+	m_fdc->hld_wr_callback().set(FUNC(rainbow_base_state::hld_w));
 	FLOPPY_CONNECTOR(config, FD1793_TAG ":0", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
 	FLOPPY_CONNECTOR(config, FD1793_TAG ":1", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
 	FLOPPY_CONNECTOR(config, FD1793_TAG ":2", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
@@ -2551,25 +2718,27 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_dbrg->ft_handler().set(FUNC(rainbow_base_state::dbrg_ft_w));
 
 	UPD7201(config, m_mpsc, 24.0734_MHz_XTAL / 5 / 2); // 2.4073 MHz (nominally 2.5 MHz)
+	CLOCK(config, m_diag_clock, 24.0734_MHz_XTAL / 3 / 16); // 501.5 kHz (nominally 500 kHz)
+	m_diag_clock->signal_handler().set(FUNC(rainbow_base_state::diag_clock_w));
 	m_mpsc->out_int_callback().set(FUNC(rainbow_base_state::mpsc_irq));
-	m_mpsc->out_txda_callback().set(m_comm_port, FUNC(rs232_port_device::write_txd));
-	m_mpsc->out_txdb_callback().set("printer", FUNC(rs232_port_device::write_txd));
-	// RTS and DTR outputs are not connected
+	m_mpsc->out_txda_callback().set(FUNC(rainbow_base_state::comm_txd_w));
+	m_mpsc->out_txdb_callback().set(FUNC(rainbow_base_state::prt_txd_w));
+	m_mpsc->out_rtsb_callback().set(FUNC(rainbow_base_state::prt_rts_w)); // RTS and DTR outputs are not connected
 
 	RS232_PORT(config, m_comm_port, default_rs232_devices, nullptr);
-	m_comm_port->rxd_handler().set(m_mpsc, FUNC(upd7201_device::rxa_w));
+	m_comm_port->rxd_handler().set(FUNC(rainbow_base_state::comm_rcv_w));
 	m_comm_port->cts_handler().set(m_mpsc, FUNC(upd7201_device::ctsa_w));
 	m_comm_port->dcd_handler().set(m_mpsc, FUNC(upd7201_device::dcda_w));
 
-	rs232_port_device &printer(RS232_PORT(config, "printer", default_rs232_devices, nullptr));
-	printer.rxd_handler().set(m_mpsc, FUNC(upd7201_device::rxb_w));
-	printer.dcd_handler().set(m_mpsc, FUNC(upd7201_device::ctsb_w)); // actually DTR
+	RS232_PORT(config, m_printer_port, default_rs232_devices, nullptr);
+	m_printer_port->rxd_handler().set(FUNC(rainbow_base_state::prt_rcv_w));
+	m_printer_port->dcd_handler().set(m_mpsc, FUNC(upd7201_device::ctsb_w)); // actually DTR
 
 	m_comm_port->option_add("microsoft_mouse", MSFT_HLE_SERIAL_MOUSE);
 	m_comm_port->option_add("logitech_mouse", LOGITECH_HLE_SERIAL_MOUSE);
 	m_comm_port->set_default_option("logitech_mouse");
 
-	printer.set_default_option("printer");
+	m_printer_port->set_default_option("printer");
 
 	I8251(config, m_kbd8251, 24.0734_MHz_XTAL / 5 / 2);
 	m_kbd8251->txd_handler().set(FUNC(rainbow_base_state::kbd_tx));
@@ -2577,7 +2746,7 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_kbd8251->txrdy_handler().set(FUNC(rainbow_base_state::kbd_txready_w));
 
 	LK201(config, m_lk201);
-	m_lk201->tx_handler().set(m_kbd8251, FUNC(i8251_device::write_rxd));
+	m_lk201->tx_handler().set(FUNC(rainbow_base_state::kbd_rcv_w));
 
 	ripple_counter_device &prtbrg(RIPPLE_COUNTER(config, "prtbrg", 24.0734_MHz_XTAL / 6 / 13)); // 74LS393 at E17 (both halves)
 	// divided clock should ideally be 307.2 kHz, but is actually approximately 308.6333 kHz
@@ -2642,8 +2811,6 @@ ROM_START(rainbow100a)
 	ROM_SYSTEM_BIOS(0, "040311a", "Version 04.03.11A")
 	ROMX_LOAD("23-176e4-00.e89", 0xfa000, 0x2000, CRC(405e9619) SHA1(86604dccea84b46e05d705abeda25b12f7cc8c59), ROM_BIOS(0)) // ROM (FA000-FBFFF) (E89) 8 K
 	ROMX_LOAD("23-177e4-00.e90", 0xfc000, 0x2000, CRC(1ec72a66) SHA1(ed19944ae711e97d6bec34c885be04c4c3c95852), ROM_BIOS(0)) // ROM (FC000-FDFFF) (E90) 8 K
-	ROM_FILL(0xfa26d, 1, 0x00) // [0xFA000 + 0x026d] disable CRC check   [100-A ROM]
-	ROM_FILL(0xfadea, 1, 0x00) // [0xFA000 + 0x0dea] Floppy workaround: in case of Z80 RESPONSE FAILURE ($80 bit set in AL), don't block floppy access
 
 	// printer, comm. and a third error message, no keyboard, doesn't boot
 	ROM_SYSTEM_BIOS(1, "010111a", "Version 01.01.11A")
@@ -2681,10 +2848,6 @@ ROM_START(rainbow)
 	// BOOT ROM
 	ROM_LOAD("23-022e5-00.bin", 0xf0000, 0x4000, CRC(9d1332b4) SHA1(736306d2a36bd44f95a39b36ebbab211cc8fea6e))
 	ROM_RELOAD(0xf4000, 0x4000)
-	ROM_FILL(0xf4303, 1, 0x00) // [0xf4000 + 0x0303] disable CRC check   [100-B ROM]
-	ROM_FILL(0xf535e, 1, 0x00) // [0xf4000 + 0x135e] Floppy workaround: in case of Z80 RESPONSE FAILURE ($80 bit set in AL), don't block floppy access
-
-
 	// LANGUAGE ROM
 	ROM_LOAD("23-020e5-00.bin", 0xf8000, 0x4000, CRC(8638712f) SHA1(8269b0d95dc6efbe67d500dac3999df4838625d8)) // German, French, English
 	//ROM_LOAD( "23-015e5-00.bin", 0xf8000, 0x4000, NO_DUMP) // Dutch, French, English
