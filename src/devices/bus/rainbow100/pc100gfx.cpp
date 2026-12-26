@@ -16,7 +16,7 @@ COLOR EMULATION (NEC 7220 + extra hardware)
    - scroll register is 8 bits wide - not 16.
    - no "LINE ERASE MODE", 7220 DMA lines are unused. No ZOOM hardware (factor must always be 1)
 
-   Two modes: highres and medres mode (different bank length..?)
+   Two modes: highres and medres mode, sharing 64K bytes of video RAM
    - MEDRES: palette of 16 colors out of 4096.   384 x 240
    - HIGRES: palette of  4 colors out of 4096.   800 x 240
    Palette takes 2 byte per palette entry. CLUT ("color map") is 32 byte long.
@@ -38,7 +38,7 @@ SCREEN 1 vs. SCREEN 2 IN EMULATION
    The type of monochrome monitor (VR-210 A, B or C) is selectable via another DIP (coarsly simulates a phosphor color).
 
 BUGS
-- GDC diagnostic disk fails on 9 of 13 tests (tests 4 and 6 - 13).
+- GDC diagnostic disk fails on 3 of 13 tests (tests 4, 6 and 12).
 
 Details
 a. (Rainbow driver) : interaction between DEC's external hardware and the NEC 7220 isn't fully understood (see page 173 of AA-AE36A)
@@ -47,17 +47,14 @@ a. (Rainbow driver) : interaction between DEC's external hardware and the NEC 72
 b. the Hblank / Vblank ratio is plainly wrong (quick test / subtest #6),
 c. IRQs are flagged as 'erratic' (quick test / subtest #12).
 d. (7220) : incorrect fifo stati are handed out (GDC reports FIFO_EMPTY instead of _FULL when quick test #4 floods the queue)
-e. (7220) : RDAT with MOD 2 used extensively here, but unimplemented (modes other than 0 undocumented by NEC / Intel)
 
 UNIMPLEMENTED:
 - Rainbow 100 A palette quirks (2 bit palette... applies to certain modes only)
 
 UNKNOWN IMPLEMENTATION DETAILS:
-1. READBACK (hard copy programs like JOBSDUMP definitely use it. See also GDC diagnostics).  VRAM_R...?
+1. UNVERIFIED DIVIDERS (31.188 Mhz / 32) is at least close to 1 Mhz (as on the VT240, which uses a very similar design)
 
-2. UNVERIFIED DIVIDERS (31.188 Mhz / 32) is at least close to 1 Mhz (as on the VT240, which uses a very similar design)
-
-3. UPD7220 / CORE oddities
+2. UPD7220 / CORE oddities
 
 To obtain pixel exact graphics use 'Graphics Only' in Video Options and cmd.line switches -nowindow -aspect1 auto -nokeepaspect
 (Over-Under or Side-by-Side modes always distorted on my 1600 x 900 laptop)
@@ -105,10 +102,10 @@ namespace {
 #define GDC_MODE_ENABLE_VIDEO   0x80
 
 // ALU_PS REGISTER (bits 5 + 4):
-#define ALU_PS_MODE_MASK 48
-#define REPLACE_MODE    00
-#define COMPLEMENT_MODE 16
-#define OVERLAY_MODE    32
+#define ALU_PS_MODE_MASK 0x30
+#define REPLACE_MODE     0x00
+#define COMPLEMENT_MODE  0x10
+#define OVERLAY_MODE     0x20
 
 class pc100_graphics_device : public device_t, public device_rainbow_graphics_interface
 {
@@ -125,6 +122,7 @@ protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
+	virtual tiny_rom_entry const *device_rom_region() const override ATTR_COLD;
 
 private:
 	UPD7220_DISPLAY_PIXELS_MEMBER(hgdc_display_pixels);
@@ -135,7 +133,8 @@ private:
 	u16 vram_addr(offs_t offset, unsigned plane) const;
 
 	void soft_reset();
-	void reset_patterns();
+	void load_pattern(u8 data);
+	u16 next_pattern();
 
 	void upd7220_map(address_map &map) ATTR_COLD;
 
@@ -159,7 +158,7 @@ private:
 	u8 m_write_buffer_index;
 	u8 m_alu_ps_register;
 	u8 m_fg_bg;
-	u8 m_vpat, m_patmult, m_patcnt, m_patidx;
+	u8 m_vpat, m_patmult, m_patcnt; // shift register, multiplier and its counter
 
 	u16 m_write_mask;
 
@@ -195,7 +194,8 @@ void pc100_graphics_device::device_start()
 	std::fill(std::begin(m_scroll_buffer), std::end(m_scroll_buffer), 0);
 
 	m_mode_register = 0;
-	m_vpat = m_patmult = m_patcnt = m_patidx = 0;
+	m_vpat = 0xff;
+	m_patmult = m_patcnt = 1;
 	m_monitor_suggested = rainbow_graphics_slot_device::MONITOR_COLOR;
 
 	save_item(NAME(m_write_buffer));
@@ -211,7 +211,6 @@ void pc100_graphics_device::device_start()
 	save_item(NAME(m_vpat));
 	save_item(NAME(m_patmult));
 	save_item(NAME(m_patcnt));
-	save_item(NAME(m_patidx));
 	save_item(NAME(m_write_mask));
 	save_item(NAME(m_graph_en));
 	save_item(NAME(m_monitor_suggested));
@@ -220,7 +219,6 @@ void pc100_graphics_device::device_start()
 void pc100_graphics_device::device_reset()
 {
 	soft_reset();
-	reset_patterns();
 
 	std::fill(std::begin(m_color_map), std::end(m_color_map), 0);
 	m_color_map_index = 0;
@@ -238,19 +236,6 @@ u8 pc100_graphics_device::monitor() const
 
 // Situation less clear for vector mode (some programs work extensively * before * the option reset)
 
-// RESETS the PATTERN TO DEFAULT.
-// NOTE 2: m_patmult  MUST BE LOADED BEFORE !!
-void pc100_graphics_device::reset_patterns()
-{
-	m_vpat = 0xff;
-	if (m_patmult == 0)
-		m_patmult = 0x01;
-	if (m_patcnt == 0)
-		m_patcnt = m_patmult;
-	if (m_patidx == 0)
-		m_patidx = 7;
-}
-
 // used on machine reset and by writes to port 50h
 void pc100_graphics_device::soft_reset()
 {
@@ -263,7 +248,7 @@ void pc100_graphics_device::soft_reset()
 	m_scroll_index = 0;
 	m_write_buffer_index = 0;
 	m_write_mask = 0x00;
-	m_alu_ps_register = 0x0f;
+	m_alu_ps_register = 0x00;
 	m_fg_bg = 0xf0;
 	m_mode_register &= GDC_MODE_VECTOR | GDC_MODE_HIGHRES | GDC_MODE_ENABLE_WRITES | GDC_MODE_READONLY_SCROLL_MAP;
 	m_mode_register |= GDC_MODE_ENABLE_VIDEO;
@@ -410,96 +395,88 @@ u16 pc100_graphics_device::vram_addr(offs_t offset, unsigned plane) const
 	return (BIT(plane, 0) << 14) | (upper << 13) | (BIT(map, 0, 7) << 6) | BIT(offset, 0, 6);
 }
 
-// NOTE: "More than one plane at a time can be enabled for a write operation; however,
-//        only one plane can be enabled for a read operation at anyone time."
-
+// Bit 0 of a word is the leftmost pixel, in the video RAM array as well as on the GDC's bus.
+// The board connects the RAMs to the GDC in reverse order for reading, so each byte comes back
+// mirrored, with the leftmost pixel in bit 7 as the CPU wrote it.  While writes are enabled
+// nothing drives the bus.
 u16 pc100_graphics_device::vram_r(offs_t offset)
 {
-	if ((!(m_mode_register & GDC_MODE_VECTOR)) || machine().side_effects_disabled())  // (NOT VECTOR MODE)
-	{
-		int readback_plane = 0;
+	if (m_mode_register & GDC_MODE_ENABLE_WRITES)
+		return 0xffff;
 
-		if (!(m_mode_register & GDC_MODE_ENABLE_WRITES)) // 0x10           // READBACK OPERATION - if ENABLE_WRITES NOT SET
-		   readback_plane = (m_mode_register & GDC_MODE_READBACK_PLANE_MASK) >> 2; // READBACK PLANE 00..02, mask in bits 2+3
-
-		return m_video_ram[vram_addr(offset, readback_plane)];
-	}
-	return 0xffff;
+	u16 const data = m_video_ram[vram_addr(offset, BIT(m_mode_register, 2, 2))];
+	return bitswap<16>(data, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7);
 }
 
-// NOTE: Rainbow has separate registers for fore and background.
+// The data for the bitmap comes from the pattern generator (vector mode) or the write buffer
+// (word mode), never from the GDC.  In vector mode the GDC selects the pixel with a zero bit.
 void pc100_graphics_device::vram_w(offs_t offset, u16 data)
 {
-	u16 chr = data; // VT240 : u8
+	bool const vector = m_mode_register & GDC_MODE_VECTOR;
 
-	if (m_mode_register & GDC_MODE_VECTOR) // VT240 : if(SELECT_VECTOR_PATTERN_REGISTER)
+	u16 pattern;
+	if (vector)
 	{
-		chr = bitswap<8>(m_vpat, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx);
-		chr |= (chr << 8);
-		if (m_patcnt-- == 0)
-		{
-			m_patcnt = m_patmult;
-			if (m_patidx-- == 0)
-				m_patidx = 7;
-		}
+		pattern = next_pattern();
 	}
 	else
 	{
-		chr = m_write_buffer[ m_write_buffer_index++ ];
-		m_write_buffer_index &= 0xf;
-
-		chr |= (m_write_buffer[m_write_buffer_index++] << 8);
-		m_write_buffer_index &= 0xf;
+		pattern = m_write_buffer[m_write_buffer_index & 0x0e] | (m_write_buffer[m_write_buffer_index | 0x01] << 8);
+		m_write_buffer_index = (m_write_buffer_index + 2) & 0x0f;
 	}
 
-	if (m_mode_register & GDC_MODE_ENABLE_WRITES) // 0x10
-	{
-		// ALU_PS register: controls logic used in writing to the bitmap / inhibiting of writing to specified planes.
-		//     plane select and logic operations on write buffer... (and more)  **** SEE  PAGE 36 ****
-		int ps = m_alu_ps_register & 0x0F; // PLANE SELECT 0..3    // VT 240 : ~m_alu_ps_register & 3;
-		u8 fore = ((m_fg_bg & 0xf0)) >> 4;
-		u8 back =  (m_fg_bg & 0x0f);      // background : 0..3 confirmed, see p.39 AA-AE36A (PDF)
-
-		unsigned const planes = (m_mode_register & GDC_MODE_HIGHRES) ? 2 : 4;
-		for (int i = 0; i < planes; i++)
-		{
-			if (BIT(ps, i)) // 1 means don't touch (bits already inverted)
-			{
-				u16 mem = m_video_ram[vram_addr(offset, i)];
-
-				u16 out = 0; // VT240 : u8
-				for (int j = 0; j <= 15; j++)  // REPLACE MODE : one replaced by FG, zero by BG ( 16 instead of 8 bit on VT240 )
-					out |= BIT(chr, j) ? ((fore & 1) << j) : ((back & 1) << j);
-
-				switch ((m_alu_ps_register) & ALU_PS_MODE_MASK)
-				{
-				case OVERLAY_MODE: // (OR)
-					out |= mem;
-					break;
-
-				case COMPLEMENT_MODE: // (XOR)
-					out ^= ~mem;
-					break;
-
-				default: // ALL ELSE
-					break;
-				}
-
-				if (!(m_mode_register & GDC_MODE_VECTOR)) // 0 : Text Mode and Write Mask Batch
-					out = (out & ~m_write_mask) | (mem & m_write_mask);
-				else
-					out = (out & ~data) | (mem & data);
-
-				if (m_mode_register & GDC_MODE_ENABLE_WRITES) // 0x10
-					m_video_ram[vram_addr(offset, i)] = out;
-		   } // if plane selected
-
-			fore >>= 1;
-			back >>= 1;
-
-		} // plane select (LOOP)
+	if (!(m_mode_register & GDC_MODE_ENABLE_WRITES))
 		return;
-	} // if enable_writes
+
+	u16 const protect = vector ? data : m_write_mask;
+	unsigned const planes = (m_mode_register & GDC_MODE_HIGHRES) ? 2 : 4;
+	for (unsigned i = 0; i < planes; i++)
+	{
+		if (BIT(m_alu_ps_register, i)) // plane is inhibited
+			continue;
+
+		u16 &mem = m_video_ram[vram_addr(offset, i)];
+		u16 const fg = BIT(m_fg_bg, i + 4) ? 0xffff : 0x0000;
+		u16 const bg = BIT(m_fg_bg, i) ? 0xffff : 0x0000;
+
+		// equations of the PALs at E90 and E95
+		u16 out;
+		switch (m_alu_ps_register & ALU_PS_MODE_MASK)
+		{
+		case REPLACE_MODE:
+			out = (pattern & fg) | (~pattern & bg);
+			break;
+		case COMPLEMENT_MODE: // the manual is wrong here, the foreground bit has no effect
+			out = mem ^ pattern;
+			break;
+		case OVERLAY_MODE:
+			out = (pattern & fg) | (~pattern & mem);
+			break;
+		default: // both bits set, not documented
+			out = 0xffff;
+			break;
+		}
+
+		mem = (out & ~protect) | (mem & protect);
+	}
+}
+
+// The pattern register recirculates and shifts out bit 0 first; loading it restarts the multiplier.
+void pc100_graphics_device::load_pattern(u8 data)
+{
+	m_vpat = data;
+	m_patcnt = m_patmult;
+}
+
+u16 pc100_graphics_device::next_pattern()
+{
+	u16 const result = BIT(m_vpat, 0) ? 0xffff : 0x0000;
+	if (--m_patcnt == 0)
+	{
+		m_patcnt = m_patmult;
+		m_vpat = (m_vpat >> 1) | (m_vpat << 7);
+	}
+	return result;
 }
 
 // (READ)
@@ -549,7 +526,7 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 		{
 			// Graphics option software reset (separate from GDC reset...)
 			soft_reset();
-			reset_patterns();
+			load_pattern(0xff);
 		}
 		break;
 
@@ -608,7 +585,7 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 		if (m_indirect_register & GDC_SELECT_PATTERN) // 0x04
 		{
 			// NOTE : Pattern Multiplier MUST BE LOADED before (!)
-			m_vpat = data;
+			load_pattern(data);
 			break;
 		}
 
@@ -620,7 +597,7 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 
 		if (m_indirect_register & GDC_SELECT_ALU_PS) // 0x10
 		{
-			m_alu_ps_register = ~data;  // Negated...
+			m_alu_ps_register = data;
 			break;
 		}
 
@@ -739,6 +716,20 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 void pc100_graphics_device::upd7220_map(address_map &map)
 {
 	map(0x00000, 0x3ffff).rw(FUNC(pc100_graphics_device::vram_r), FUNC(pc100_graphics_device::vram_w));
+}
+
+ROM_START(pc100gfx)
+	ROM_REGION(0x400, "proms", 0) // memory cycle state machines, not used by the emulation
+	ROM_LOAD("23-023b2.82s147.e12", 0x000, 0x200, CRC(6dd18c7d) SHA1(6bb371059c9d05c117e3e021a39f37fe15dafc96))
+	ROM_LOAD("23-056b2.82s147.e21", 0x200, 0x200, CRC(6a0e545d) SHA1(a7a2da27fb18282ed18ca9966cd0a81fdcd398da))
+
+	ROM_REGION(0x104, "pal", 0) // logic unit, two identical PAL16L8 at E90 and E95
+	ROM_LOAD("23-117j5.e90", 0x000, 0x104, CRC(c9d20ec1) SHA1(049faf14a7bd24e7f78eb3ddd58cbdc68303acc1))
+ROM_END
+
+tiny_rom_entry const *pc100_graphics_device::device_rom_region() const
+{
+	return ROM_NAME(pc100gfx);
 }
 
 void pc100_graphics_device::device_add_mconfig(machine_config &config)
