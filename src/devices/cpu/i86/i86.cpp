@@ -358,6 +358,14 @@ void i8086_cpu_device::execute_run()
 				CLK(NOP);
 				break;
 
+			case 0x9d: // i_popf
+				// the microcode starts the next instruction (and looks for interrupts) one step before
+				// it loads the flags, so an interrupt enabled here comes after the next instruction
+				i_popf();
+				if (m_IF && !iflag)
+					m_no_interrupt = 1;
+				break;
+
 			default:
 				if(!common_op(op))
 				{
