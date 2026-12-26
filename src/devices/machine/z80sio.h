@@ -554,10 +554,10 @@ protected:
 
 	// internal interrupt management
 	void check_interrupts();
-	void reset_interrupts();
+	virtual void reset_interrupts();
 	void trigger_interrupt(int index, int type);
 	void clear_interrupt(int index, int type);
-	void return_from_interrupt();
+	virtual void return_from_interrupt();
 	virtual void update_interrupt_pending(int index);
 	virtual uint8_t read_vector();
 	virtual int const *interrupt_priorities() const;
@@ -626,6 +626,11 @@ protected:
 	// device_z80daisy_interface implementation
 	virtual int z80daisy_irq_ack() override;
 	virtual void z80daisy_irq_reti() override;
+
+	// internal interrupt management
+	virtual void reset_interrupts() override;
+	virtual void return_from_interrupt() override;
+	virtual void update_interrupt_pending(int index) override;
 
 	virtual uint8_t read_vector() override;
 	virtual int const *interrupt_priorities() const override;

@@ -809,6 +809,8 @@ int i8274_device::z80daisy_irq_ack()
 			if (m_int_state[prio[i]] & Z80_DAISY_INT)
 			{
 				m_int_state[prio[i]] |= Z80_DAISY_IEO; // Set IUS bit (called IEO in z80 daisy lingo)
+				if (!machine().side_effects_disabled())
+					m_chanA->m_rr0 |= RR0_INTERRUPT_PENDING;
 				unsigned const vector = read_vector();
 				LOGINT(" - Found an INT request, returning RR2: %02x\n", vector);
 				check_interrupts();
@@ -1003,6 +1005,32 @@ uint8_t z80sio_device::read_vector()
 }
 
 /*
+   uPD7201A data sheet: in a non-vectored mode, "interrupt pending is set when Status register 2B is read [...] and
+   the MPSCC requests interrupt service", in a vectored mode it is set during the interrupt acknowledge cycle.  "In
+   either mode, if there are no other pending interrupt requests, interrupt pending is reset when the end of the
+   interrupt command is issued."
+*/
+void i8274_device::update_interrupt_pending(int index)
+{
+	// the bit does not follow the requests
+}
+
+void i8274_device::return_from_interrupt()
+{
+	z80sio_device::return_from_interrupt();
+
+	if (std::none_of(std::begin(m_int_state), std::end(m_int_state), [] (int state) { return bool(state & Z80_DAISY_INT); }))
+		m_chanA->m_rr0 &= ~RR0_INTERRUPT_PENDING;
+}
+
+void i8274_device::reset_interrupts()
+{
+	z80sio_device::reset_interrupts();
+
+	m_chanA->m_rr0 &= ~RR0_INTERRUPT_PENDING;
+}
+
+/*
    8274: "RR2 contains the vector which gets modified to indicate the source of interrupt. However, the state of
    the vector does not change if no new interrupts are generated. The contents of RR2 are only changed when
    a new interrupt is generated. In order to get the correct information, RR2 must be read only after an
@@ -1030,6 +1058,7 @@ uint8_t i8274_device::read_vector()
 			if (!(m_chanA->m_wr2 & WR2_VECTORED_INT) && !machine().side_effects_disabled())
 			{
 				m_int_state[prio[i]] |= Z80_DAISY_IEO;
+				m_chanA->m_rr0 |= RR0_INTERRUPT_PENDING;
 				check_interrupts();
 			}
 
@@ -1936,7 +1965,9 @@ void z80sio_channel::do_sioreg_wr0(uint8_t data)
 		LOGCMD("%s Ch:%c : Reset Transmitter Interrupt Pending\n", FUNCNAME, 'A' + m_index);
 		// reset transmitter interrupt pending - this is issued when there is nothing more to send,
 		// and inhibits further transmit interrupts and DMA requests until another character is sent
-		m_tx_int_disarm = true;
+		// a character that is waiting in the buffer already counts: its transfer to the shift
+		// register raises the next interrupt
+		m_tx_int_disarm = get_tx_empty();
 		m_uart->clear_interrupt(m_index, INT_TRANSMIT);
 		update_dma_request();
 		break;
