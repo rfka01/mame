@@ -132,6 +132,8 @@ private:
 	void vram_w(offs_t offset, u16 data);
 	void vblank_irq(int state);
 
+	u16 vram_addr(offs_t offset, unsigned plane) const;
+
 	void soft_reset();
 	void reset_patterns();
 
@@ -144,7 +146,7 @@ private:
 	required_device<upd7220_device> m_hgdc;
 	required_device<screen_device> m_screen;
 	required_device<palette_device> m_palette;
-	required_shared_ptr<u16> m_video_ram;
+	std::unique_ptr<u16[]> m_video_ram; // 8 x 4164
 
 	u8 m_write_buffer[16]; // 16 x 8 bits for CPU, 8 x 16 for GDC
 	u8 m_color_map[32];
@@ -175,7 +177,6 @@ pc100_graphics_device::pc100_graphics_device(machine_config const &mconfig, char
 	, m_hgdc(*this, "upd7220")
 	, m_screen(*this, "screen")
 	, m_palette(*this, "palette")
-	, m_video_ram(*this, "vram")
 	, m_graph_en(false)
 	, m_last_message(0)
 	, m_last_mode(0)
@@ -186,6 +187,9 @@ pc100_graphics_device::pc100_graphics_device(machine_config const &mconfig, char
 
 void pc100_graphics_device::device_start()
 {
+	m_video_ram = make_unique_clear<u16[]>(0x8000);
+	save_pointer(NAME(m_video_ram), 0x8000);
+
 	std::fill(std::begin(m_write_buffer), std::end(m_write_buffer), 0);
 	std::fill(std::begin(m_color_map), std::end(m_color_map), 0);
 	std::fill(std::begin(m_scroll_buffer), std::end(m_scroll_buffer), 0);
@@ -271,9 +275,6 @@ UPD7220_DISPLAY_PIXELS_MEMBER( pc100_graphics_device::hgdc_display_pixels )
 {
 	const rgb_t *paletteX = m_palette->palette()->entry_list_raw();
 
-	u16 plane0, plane1, plane2, plane3;
-	u8 pen;
-
 	if (!m_graph_en && (monitor_config() != rainbow_graphics_slot_device::MONITOR_DUAL))
 	{
 		for (int xi = 0; xi < 16; xi++) // blank screen when VT102 output active (..)
@@ -284,33 +285,17 @@ UPD7220_DISPLAY_PIXELS_MEMBER( pc100_graphics_device::hgdc_display_pixels )
 		return; // no output from graphics option
 	}
 
-	// ********************* GET BITMAP DATA FOR 4 PLANES ***************************************
-	// _READ_ BIT MAP  from 2 or 4 planes (plane 0 is least, plane 3 most significant). See page 42 / 43
-	if (m_mode_register & GDC_MODE_HIGHRES)
-	{
-		address = ( m_scroll_buffer[ ((address & 0x7FC0) >> 7) & 0xff ] << 7) |  (address & 0x7F);
-		plane0 = m_video_ram[((address & 0x3fff) + 0x0000)];
-		plane1 = m_video_ram[((address & 0x3fff) + 0x8000)];
-		plane2 = plane3 = 0;
-	}
-	else
-	{
-		address = ( m_scroll_buffer[ ((address & 0x3FC0) >> 7) & 0xff ] << 7) |  (address & 0x7F);
-		// MED.RESOLUTION (4 planes, 4 color bits, 16 color map entries / 16 -or 4- MONOCHROME SHADES)
-		plane0 = m_video_ram[((address & 0x1fff) + 0x00000)];
-		plane1 = m_video_ram[((address & 0x1fff) + 0x08000)];
-		plane2 = m_video_ram[((address & 0x1fff) + 0x10000)];
-		plane3 = m_video_ram[((address & 0x1fff) + 0x18000)];
-	}
+	// two planes in high resolution, four in medium resolution (plane 0 is the least significant)
+	unsigned const planes = (m_mode_register & GDC_MODE_HIGHRES) ? 2 : 4;
+	u16 data[4] = { 0, 0, 0, 0 };
+	for (unsigned i = 0; i < planes; i++)
+		data[i] = m_video_ram[vram_addr(address, i)];
 
 	bool mono = (m_monitor_suggested == rainbow_graphics_slot_device::MONITOR_MONO) ? true : false; // 1 = MONO, 2 = COLOR, 3 = DUAL MONITOR; 4 = AUTO
 
 	for (int xi = 0; xi < 16; xi++)
 	{
-		pen = BIT(plane0 ,xi) |
-			 (BIT(plane1 ,xi) << 1) |
-			 (BIT(plane2 ,xi) << 2) |
-			 (BIT(plane3 ,xi) << 3);
+		u8 const pen = BIT(data[0], xi) | (BIT(data[1], xi) << 1) | (BIT(data[2], xi) << 2) | (BIT(data[3], xi) << 3);
 
 		if (bitmap.cliprect().contains(x + xi, y))
 			bitmap.pix(y, x + xi) = paletteX[mono ? (pen + 16) : pen];
@@ -411,8 +396,19 @@ void pc100_graphics_device::vblank_irq(int state)
 
 } // 7220 vblank IRQ
 
-// ********************************* NEC UPD7220 ***********************************************
-// Readback mode: correct place?  Not for vector mode (really)...?
+
+// ********************************* VIDEO RAM *************************************************
+
+// The planes share 64K bytes.  Address bits 6 to 13 of the GDC pass through the scroll map in
+// every access (display, write and readback).  The row address of the 4164s is made of scroll
+// map bits 2 to 6, the byte select and two plane bits; in high resolution bit 7 of the scroll
+// map takes the place of the upper plane bit.
+u16 pc100_graphics_device::vram_addr(offs_t offset, unsigned plane) const
+{
+	u8 const map = m_scroll_buffer[BIT(offset, 6, 8)];
+	unsigned const upper = (m_mode_register & GDC_MODE_HIGHRES) ? BIT(map, 7) : BIT(plane, 1);
+	return (BIT(plane, 0) << 14) | (upper << 13) | (BIT(map, 0, 7) << 6) | BIT(offset, 0, 6);
+}
 
 // NOTE: "More than one plane at a time can be enabled for a write operation; however,
 //        only one plane can be enabled for a read operation at anyone time."
@@ -421,18 +417,12 @@ u16 pc100_graphics_device::vram_r(offs_t offset)
 {
 	if ((!(m_mode_register & GDC_MODE_VECTOR)) || machine().side_effects_disabled())  // (NOT VECTOR MODE)
 	{
-		// SCROLL_MAP IN BITMAP MODE ONLY...?
-		if (m_mode_register & GDC_MODE_HIGHRES)
-			offset = (m_scroll_buffer[(offset & 0x3FC0) >> 6] << 6) | (offset & 0x3F);
-		else
-			offset = (m_scroll_buffer[(offset & 0x1FC0) >> 6] << 6) | (offset & 0x3F);
-
 		int readback_plane = 0;
 
 		if (!(m_mode_register & GDC_MODE_ENABLE_WRITES)) // 0x10           // READBACK OPERATION - if ENABLE_WRITES NOT SET
 		   readback_plane = (m_mode_register & GDC_MODE_READBACK_PLANE_MASK) >> 2; // READBACK PLANE 00..02, mask in bits 2+3
 
-		return m_video_ram[ (offset & 0x7fff)  + (0x8000 * readback_plane)];
+		return m_video_ram[vram_addr(offset, readback_plane)];
 	}
 	return 0xffff;
 }
@@ -440,12 +430,6 @@ u16 pc100_graphics_device::vram_r(offs_t offset)
 // NOTE: Rainbow has separate registers for fore and background.
 void pc100_graphics_device::vram_w(offs_t offset, u16 data)
 {
-	if (m_mode_register & GDC_MODE_HIGHRES)
-		offset = (m_scroll_buffer[(offset & 0x3FC0) >> 6] << 6) | (offset & 0x3F);
-	else
-		offset = (m_scroll_buffer[(offset & 0x1FC0) >> 6] << 6) | (offset & 0x3F);
-
-	offset &= 0xffff; // same as in VT240?
 	u16 chr = data; // VT240 : u8
 
 	if (m_mode_register & GDC_MODE_VECTOR) // VT240 : if(SELECT_VECTOR_PATTERN_REGISTER)
@@ -476,11 +460,12 @@ void pc100_graphics_device::vram_w(offs_t offset, u16 data)
 		u8 fore = ((m_fg_bg & 0xf0)) >> 4;
 		u8 back =  (m_fg_bg & 0x0f);      // background : 0..3 confirmed, see p.39 AA-AE36A (PDF)
 
-		for (int i = 0; i <= 3; i++)
+		unsigned const planes = (m_mode_register & GDC_MODE_HIGHRES) ? 2 : 4;
+		for (int i = 0; i < planes; i++)
 		{
 			if (BIT(ps, i)) // 1 means don't touch (bits already inverted)
 			{
-				u16 mem = m_video_ram[(offset & 0xffff) + (0x8000 * i)];
+				u16 mem = m_video_ram[vram_addr(offset, i)];
 
 				u16 out = 0; // VT240 : u8
 				for (int j = 0; j <= 15; j++)  // REPLACE MODE : one replaced by FG, zero by BG ( 16 instead of 8 bit on VT240 )
@@ -506,7 +491,7 @@ void pc100_graphics_device::vram_w(offs_t offset, u16 data)
 					out = (out & ~data) | (mem & data);
 
 				if (m_mode_register & GDC_MODE_ENABLE_WRITES) // 0x10
-					m_video_ram[(offset & 0xffff) + (0x8000 * i)] = out;
+					m_video_ram[vram_addr(offset, i)] = out;
 		   } // if plane selected
 
 			fore >>= 1;
@@ -751,10 +736,9 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 }
 
 
-// Allocate 512 K (4 x 64 K x 16 bit) of memory (GDC):
 void pc100_graphics_device::upd7220_map(address_map &map)
 {
-	map(0x00000, 0x3ffff).rw(FUNC(pc100_graphics_device::vram_r), FUNC(pc100_graphics_device::vram_w)).share("vram");
+	map(0x00000, 0x3ffff).rw(FUNC(pc100_graphics_device::vram_r), FUNC(pc100_graphics_device::vram_w));
 }
 
 void pc100_graphics_device::device_add_mconfig(machine_config &config)
