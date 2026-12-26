@@ -85,60 +85,7 @@ Required steps vary with 5 and 20 MB models (look into the *.DOC files in DRCDUT
 Parameters for initialization can be taken from Chapter 2 of the Disk System Installion Guide for TRS-80 II (same type H drives).
 
 
-COLOR EMULATION (NEC 7220 + extra hardware)
--------------------------------------------
-
--------------------- Differences to VT240: ---------------------------------------------------
-   - Registers of graphics option not directly mapped (indirect access via mode register)
-   - write mask is 16 bits wide (not only 8)
-   - scroll register is 8 bits wide - not 16.
-   - no "LINE ERASE MODE", 7220 DMA lines are unused. No ZOOM hardware (factor must always be 1)
-
-   Two modes: highres and medres mode (different bank length..?)
-   - MEDRES: palette of 16 colors out of 4096.   384 x 240
-   - HIGRES: palette of  4 colors out of 4096.   800 x 240
-   Palette takes 2 byte per palette entry. CLUT ("color map") is 32 byte long.
-------------------------------------------------------------------------------------------------
-
-DEC 'R-M-B' COLOR CABLE VS. THE UNOFFICIAL 'R-G-B' MODE (a bit of history)
-   (1) the standard DEC "color cable" connected the green gun of a VR241 to the mono output of the Rainbow
-   (2) an unofficial DIY cable enabled R-G-B graphics + separate text
-
-EMULATION SPECIFIC
-   (1) COLOR_MONITOR reflects DEC's recommendation (R-M-B with VR241 above)
-   (2) DUAL MONITOR enables both screens, even if onboard graphics has been accidently shut off
-       (also helps debugging semi broken programs, for example Doodle).
-   (3) AUTODETECT (DIP setting) snoops the color palette and chooses the correct 'wiring'
-
-SCREEN 1 vs. SCREEN 2 IN EMULATION
-   All GDC 7220 output is displayed on the right. Be it color or monochrome, Option Graphics output is on screen 2.
-   If you select MONO_MONITOR via DIP, output from GDC will appear on screen 2 in 16 shades of grey.
-   The type of monochrome monitor (VR-210 A, B or C) is selectable via another DIP (coarsly simulates a phosphor color).
-
-BUGS
-- GDC diagnostic disk fails on 9 of 13 tests (tests 4 and 6 - 13).
-
-Details
-a. (Rainbow driver) : interaction between DEC's external hardware and the NEC 7220 isn't fully understood (see page 173 of AA-AE36A)
-   It is also unclear what port $50 actually does when it 'synchronizes R-M-W cycles'.
-   For now, we provide sane defaults for both vector and bitmap units without disturbing display mode(s) or the NEC 7220.
-b. the Hblank / Vblank ratio is plainly wrong (quick test / subtest #6),
-c. IRQs are flagged as 'erratic' (quick test / subtest #12).
-d. (7220) : incorrect fifo stati are handed out (GDC reports FIFO_EMPTY instead of _FULL when quick test #4 floods the queue)
-e. (7220) : RDAT with MOD 2 used extensively here, but unimplemented (modes other than 0 undocumented by NEC / Intel)
-
-UNIMPLEMENTED:
-- Rainbow 100 A palette quirks (2 bit palette... applies to certain modes only)
-
-UNKNOWN IMPLEMENTATION DETAILS:
-1. READBACK (hard copy programs like JOBSDUMP definitely use it. See also GDC diagnostics).  VRAM_R...?
-
-2. UNVERIFIED DIVIDERS (31.188 Mhz / 32) is at least close to 1 Mhz (as on the VT240, which uses a very similar design)
-
-3. UPD7220 / CORE oddities
-
-To obtain pixel exact graphics use 'Graphics Only' in Video Options and cmd.line switches -nowindow -aspect1 auto -nokeepaspect
-(Over-Under or Side-by-Side modes always distorted on my 1600 x 900 laptop)
+COLOR GRAPHICS OPTION: see bus/rainbow100/pc100gfx.cpp
 
 
 CURRENTY UNEMULATED
@@ -326,7 +273,6 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 #include "cpu/i86/i86.h"
 #include "cpu/z80/z80.h"
 #include "vtvideo.h"
-#include "video/upd7220.h"
 
 #include "machine/wd_fdc.h"
 #include "formats/rx50_dsk.h"
@@ -337,6 +283,7 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 #include "machine/corvushd.h"
 
 #include "machine/z80sio.h"
+#include "bus/rainbow100/graphics.h"
 #include "bus/rs232/rs232.h"
 #include "machine/com8116.h"
 #include "bus/rs232/hlemouse.h"
@@ -397,55 +344,12 @@ namespace {
 #define MHFU_RESET              -250
 
 // ----------------------------------------------------------------------------------------------
-// NEC 7220 GDC     *************************************
-
-// Indirect Register, port $53, see page 181 of AA-AE36A (PDF):
-// (actual values : see comments)
-#define GDC_SELECT_WRITE_BUFFER  0x01 // 0xFE
-#define GDC_SELECT_PATTERN_MULTIPLIER 0x02 // 0xFD
-#define GDC_SELECT_PATTERN       0x04 // 0xFB
-#define GDC_SELECT_FG_BG         0x08 // 0xF7
-#define GDC_SELECT_ALU_PS        0x10 // 0xEF
-#define GDC_SELECT_COLOR_MAP     0x20 // 0xDF
-#define GDC_SELECT_MODE_REGISTER 0x40 // 0xBF
-#define GDC_SELECT_SCROLL_MAP    0x80 // 0x7F
-
-// MODE REGISTER
-#define GDC_MODE_HIGHRES        0x01
-#define GDC_MODE_VECTOR         0x02
-
-// ( " ) READBACK OPERATION  (if ENABLE_WRITES = 0):
-#define GDC_MODE_ENABLE_WRITES       0x10
-#define GDC_MODE_READONLY_SCROLL_MAP 0x20
-
-// ( " )  READBACK OPERATION  (plane select = bit mask in bits 2 + 3 of MODE register):
-#define GDC_MODE_READBACK_PLANE_MASK 12
-#define GDC_MODE_READBACK_PLANE_00  0x00
-#define GDC_MODE_READBACK_PLANE_01  0x04
-#define GDC_MODE_READBACK_PLANE_02  0x08
-#define GDC_MODE_READBACK_PLANE_03  0x0c
-
-#define GDC_MODE_ENABLE_VSYNC_IRQ 0x40
-#define GDC_MODE_ENABLE_VIDEO   0x80
-
-// ALU_PS REGISTER (bits 5 + 4):
-#define ALU_PS_MODE_MASK 48
-#define REPLACE_MODE    00
-#define COMPLEMENT_MODE 16
-#define OVERLAY_MODE    32
-
-// ----------------------------------------------------------------------------------------------
 #define LK201_TAG   "lk201"
 #define FD1793_TAG  "fd1793x"
 
 #define INVALID_DRIVE 255
 #define MAX_FLOPPIES 4
 
-// Monitor configurations -> see DIP switches. New: auto-detect color palette (last option).
-static constexpr int MONO_MONITOR = 0x01;  // Tetris-M and Pacman-M need this setting (no auto-detection)
-static constexpr int COLOR_MONITOR = 0x02; // DEC recommendation. GWBASIC and most old libraries. Superseded by later development
-static constexpr int DUAL_MONITOR = 0x03;  // Debugging, AutoCad, 'newer' freeware. Green is missing with unpatched software (for technical reasons)
-static constexpr int AUTODETECT_MONITOR = 0x04;  // Snoop palette, then choose best output.
 
 class rainbow_base_state : public driver_device
 {
@@ -459,12 +363,11 @@ public:
 		m_inp4(*this, "W18"),
 		m_inp5(*this, "DEC_HARD_DISK"), // DO NOT CHANGE ORDER
 		m_inp6(*this, "CORVUS_HARD_DISKS"), // DO NOT CHANGE ORDER
-		m_inp7(*this, "GRAPHICS_OPTION"),   // DO NOT CHANGE ORDER
-		m_inp9(*this, "MONO_MONITOR_TYPE"),
+		m_mono_type(*this, "MONO_MONITOR_TYPE"),
 		m_inp10(*this, "J17"),
 		m_inp11(*this, "CLIKCLOK"),
 		m_inp12(*this, "WATCHDOG"),
-		m_inp13(*this, "MONITOR_CONFIGURATION"),
+		m_monitor_config(*this, "MONITOR_CONFIGURATION"),
 
 		m_crtc(*this, "vt100_video"),
 
@@ -489,11 +392,7 @@ public:
 		m_p_vol_ram(*this, "vol_ram"),
 		m_p_nvram(*this, "nvram"),
 
-		m_hgdc(*this, "upd7220"), // GDC
-
-		m_screen2(*this, "screen2"),
-		m_palette2(*this, "palette2"), // GDC
-		m_video_ram(*this, "vram"),
+		m_graphics(*this, "graphics"),
 
 		m_digits(*this, "digit%u", 0U),
 		m_leds(*this, "led%u", 1U),
@@ -578,9 +477,6 @@ protected:
 	void dbrg_fr_w(int state);
 	void dbrg_ft_w(int state);
 
-	void GDC_EXTRA_REGISTER_w(offs_t offset, uint8_t data);
-	uint8_t GDC_EXTRA_REGISTER_r(offs_t offset);
-
 	uint32_t screen_update_rainbow(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	IRQ_CALLBACK_MEMBER(irq_callback);
 	IRQ_CALLBACK_MEMBER(z80_acknowledge_irq);
@@ -589,14 +485,10 @@ protected:
 
 	static void floppy_formats(format_registration &fr);
 
-	UPD7220_DISPLAY_PIXELS_MEMBER( hgdc_display_pixels );
-	uint16_t vram_r(offs_t offset);
-	void vram_w(offs_t offset, uint16_t data);
-	void GDC_vblank_irq(int state);
+	void graphics_irq(int state);
 
 	void rainbowz80_io(address_map &map) ATTR_COLD;
 	void rainbowz80_mem(address_map &map) ATTR_COLD;
-	void upd7220_map(address_map &map) ATTR_COLD;
 	enum
 	{   // LOWEST PRIORITY
 		// Mnemonic - - - - - -  TYPE  ADDRESS - Source
@@ -618,12 +510,11 @@ protected:
 	required_ioport m_inp4;
 	required_ioport m_inp5;
 	required_ioport m_inp6;
-	required_ioport m_inp7;
-	required_ioport m_inp9;
+	required_ioport m_mono_type;
 	required_ioport m_inp10;
 	required_ioport m_inp11;
 	required_ioport m_inp12;
-	required_ioport m_inp13;
+	required_ioport m_monitor_config;
 	required_device<rainbow_video_device> m_crtc;
 	required_device<cpu_device> m_i8088;
 	required_device<cpu_device> m_z80;
@@ -645,10 +536,7 @@ protected:
 	required_shared_ptr<uint8_t> m_p_vol_ram;
 	required_shared_ptr<uint8_t> m_p_nvram;
 
-	required_device<upd7220_device> m_hgdc;  // GDC
-	required_device<screen_device> m_screen2;
-	required_device<palette_device> m_palette2;
-	required_shared_ptr<uint16_t> m_video_ram;
+	required_device<rainbow_graphics_slot_device> m_graphics;
 
 	output_finder<2> m_digits;
 	output_finder<7> m_leds;
@@ -668,25 +556,8 @@ protected:
 
 	harddisk_image_device *rainbow_hdc_file(int ref);
 
-	uint8_t m_gdc_write_buffer[16]; // 16 x 8 bits for CPU, 8 x 16 for GDC
-	uint8_t m_gdc_color_map[32];
-	uint8_t m_gdc_scroll_buffer[256];
-
-	uint8_t  m_gdc_indirect_register;
-	uint8_t  m_gdc_mode_register;
-	uint8_t  m_gdc_scroll_index;
-	uint8_t  m_gdc_color_map_index;
-	uint8_t  m_gdc_write_buffer_index;
-	uint8_t  m_gdc_alu_ps_register;
-	uint8_t  m_gdc_fg_bg;
-	uint8_t  m_vpat, m_patmult, m_patcnt, m_patidx;
-
-	uint16_t m_gdc_write_mask;
-
 	bool m_onboard_video_selected;   // (internal switch, on board video to mono out)
 	bool m_screen_blank;
-
-	uint8_t m_monitor_suggested;
 
 	int m_int88;
 	int m_intz80;
@@ -732,13 +603,6 @@ protected:
 	emu_timer   *switch_off_timer;
 
 	const int vectors[9] = { 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, 0x20, 0x02 };
-
-	// VIDEO LEVELS:  0 is 100 % output; F is 0 % output. Range of 0...255.
-	// LIMITED RANGE levels for 100-A model (valid only for all mono + green out on COLOR MONITOR):
-	//const uint8_t A_MONO_GREEN_video_levels[16] = { 255 , 185,  166, 21, 255 , 185,  166, 21, 255 , 185,  166, 21, 255 , 185,  166, 21};
-
-	// FULL RANGE video levels for 100-B model, taken from page 46 of PDF
-	const uint8_t video_levels[16] = { 255, 217,  201,186, 171, 156, 140, 125, 110, 97, 79, 66, 54, 31, 18, 0 };
 
 	const int comm_rates[16] = { 50,75,110,134,150,200,300,600,1200,1800,2000,2400,3600,4800,9600,19200 };
 };
@@ -793,89 +657,6 @@ private:
 
 	required_device<ds1216e_device> m_rtc;
 };
-
-// It * should be * OK to RESET the SCROLL_BUFFER and the COLOR_MAP (at least with WELL WRITTEN programs)
-
-// Situation less clear for vector mode (some programs work extensively * before * OPTION_GRFX_RESET
-
-// THIS MACRO * RESETS *  the PATTERN TO DEFAULT.
-// NOTE 2: m_patmult  MUST BE LOADED BEFORE !!
-#define OPTION_RESET_PATTERNS \
-	m_vpat = 0xff;                              \
-	if (m_patmult == 0)  m_patmult = 0x01;      \
-	if (m_patcnt == 0)   m_patcnt = m_patmult;  \
-	if (m_patidx == 0)   m_patidx = 7;
-
-
-// GDC RESET MACRO - used in  "machine_reset"  & GDC_EXTRA_REGISTER_w   !
-#define OPTION_GRFX_RESET                                   \
-	lower_8088_irq(IRQ_GRF_INTR_L);                         \
-	m_monitor_suggested = m_inp13->read();                  \
-	m_gdc_indirect_register = 0;                            \
-	m_gdc_color_map_index = 0;                              \
-	for (int i = 0; i < 256; i++)                           \
-		m_gdc_scroll_buffer[i] = i;                         \
-	m_gdc_scroll_index = 0;                                 \
-	m_gdc_write_buffer_index = 0;                           \
-	m_gdc_write_mask = 0x00;                                \
-	m_gdc_alu_ps_register = 0x0F;                           \
-	m_gdc_fg_bg = 0xF0;                                     \
-	m_gdc_mode_register &= GDC_MODE_VECTOR | GDC_MODE_HIGHRES | GDC_MODE_ENABLE_WRITES | GDC_MODE_READONLY_SCROLL_MAP;\
-	m_gdc_mode_register |= GDC_MODE_ENABLE_VIDEO;           \
-	logerror("\n** OPTION GRFX. RESET **\n");
-
-UPD7220_DISPLAY_PIXELS_MEMBER( rainbow_base_state::hgdc_display_pixels )
-{
-	if(m_inp7->read() == 0)
-		return;
-
-	const rgb_t *paletteX = m_palette2->palette()->entry_list_raw();
-
-	uint16_t plane0, plane1, plane2, plane3;
-	uint8_t pen;
-
-	if (m_onboard_video_selected && (m_inp13->read() != DUAL_MONITOR))
-	{
-		for (int xi = 0; xi < 16; xi++) // blank screen when VT102 output active (..)
-		{
-			if (bitmap.cliprect().contains(x + xi, y))
-				bitmap.pix(y, x + xi) = 0;
-		}
-		return; // no output from graphics option
-	}
-
-	// ********************* GET BITMAP DATA FOR 4 PLANES ***************************************
-	// _READ_ BIT MAP  from 2 or 4 planes (plane 0 is least, plane 3 most significant). See page 42 / 43
-	if (m_gdc_mode_register & GDC_MODE_HIGHRES)
-	{
-		address = ( m_gdc_scroll_buffer[ ((address & 0x7FC0) >> 7) & 0xff ] << 7) |  (address & 0x7F);
-		plane0 = m_video_ram[((address & 0x3fff) + 0x0000)];
-		plane1 = m_video_ram[((address & 0x3fff) + 0x8000)];
-		plane2 = plane3 = 0;
-	}
-	else
-	{
-		address = ( m_gdc_scroll_buffer[ ((address & 0x3FC0) >> 7) & 0xff ] << 7) |  (address & 0x7F);
-		// MED.RESOLUTION (4 planes, 4 color bits, 16 color map entries / 16 -or 4- MONOCHROME SHADES)
-		plane0 = m_video_ram[((address & 0x1fff) + 0x00000)];
-		plane1 = m_video_ram[((address & 0x1fff) + 0x08000)];
-		plane2 = m_video_ram[((address & 0x1fff) + 0x10000)];
-		plane3 = m_video_ram[((address & 0x1fff) + 0x18000)];
-	}
-
-	bool mono = (m_monitor_suggested == MONO_MONITOR) ? true : false; // 1 = MONO, 2 = COLOR, 3 = DUAL MONITOR; 4 = AUTO
-
-	for (int xi = 0; xi < 16; xi++)
-	{
-		pen = BIT(plane0 ,xi) |
-			 (BIT(plane1 ,xi) << 1) |
-			 (BIT(plane2 ,xi) << 2) |
-			 (BIT(plane3 ,xi) << 3);
-
-		if (bitmap.cliprect().contains(x + xi, y))
-			bitmap.pix(y, x + xi) = paletteX[mono ? (pen + 16) : pen];
-	}
-}
 
 void rainbow_base_state::floppy_formats(format_registration &fr)
 {
@@ -1014,7 +795,7 @@ void rainbow_base_state::rainbow8088_base_io(address_map &map)
 	// * Color graphics option (NEC upd7220 GDC plus external hw.). See Programmer's Reference AA-AE36A-TV.
 	// Either 384 x 240 x 16 or 800 x 240 x 4 colors (out of 4096). 8 x 64 K video RAM.
 	// (Write Buffer, Pattern Register/Multiplier, ALU/PS, Color Map, readback and offset/scroll hardware):
-	map(0x50, 0x57).rw(FUNC(rainbow_base_state::GDC_EXTRA_REGISTER_r), FUNC(rainbow_base_state::GDC_EXTRA_REGISTER_w));
+	map(0x50, 0x57).rw(m_graphics, FUNC(rainbow_graphics_slot_device::read), FUNC(rainbow_graphics_slot_device::write));
 
 	// ===========================================================
 	// 0x60 -> 0x6f ***** EXTENDED COMM. OPTION / Option Select 2.
@@ -1125,11 +906,6 @@ static INPUT_PORTS_START(rainbow100b_in)
 	PORT_DIPSETTING(0x00, DEF_STR(Off))
 	PORT_DIPSETTING(0x01, DEF_STR(On))
 
-	PORT_START("GRAPHICS_OPTION") // GDC
-	PORT_DIPNAME(0x01, 0x00, "GRAPHICS OPTION") PORT_TOGGLE
-	PORT_DIPSETTING(0x00, DEF_STR(Off))
-	PORT_DIPSETTING(0x01, DEF_STR(On))
-
 	// W13 - W18 are used for factory tests and affect the boot process -
 	PORT_START("W13")
 	PORT_DIPNAME(0x02, 0x02, "W13 (FACTORY TEST A, LEAVE OFF)") PORT_TOGGLE
@@ -1222,13 +998,6 @@ void rainbow_base_state::machine_reset()
 	m_fdc->set_floppy(nullptr);
 	m_fdc->dden_w(0);
 
-	// *********** NEC 7220 DISPLAY CONTROLLER [ OPTIONAL ]
-	OPTION_GRFX_RESET
-	OPTION_RESET_PATTERNS
-
-	for (int i = 0; i < 32; i++)
-		m_gdc_color_map[i] = 0x00;
-	m_gdc_color_map_index = 0;
 	// *********** Z80
 
 	m_z80->set_input_line(INPUT_LINE_HALT, ASSERT_LINE);
@@ -1308,30 +1077,29 @@ uint32_t rainbow_base_state::screen_update_rainbow(screen_device &screen, bitmap
 {
 	static int old_monitor;
 
-	if ((m_monitor_suggested < 1) || (m_monitor_suggested > 3))
-			m_monitor_suggested = COLOR_MONITOR;
+	uint8_t const monitor = m_graphics->monitor();
 
-	if (m_monitor_suggested != old_monitor)
+	if (monitor != old_monitor)
 	{
-		old_monitor = m_monitor_suggested;
-		if (m_monitor_suggested == 1)
+		old_monitor = monitor;
+		if (monitor == rainbow_graphics_slot_device::MONITOR_MONO)
 			popmessage("MONOCHROME MONITOR");
-		if (m_monitor_suggested == 2)
+		if (monitor == rainbow_graphics_slot_device::MONITOR_COLOR)
 			popmessage("COLOR MONITOR");
-		if (m_monitor_suggested == 3)
+		if (monitor == rainbow_graphics_slot_device::MONITOR_DUAL)
 			popmessage("DUAL MONITOR");
 	}
 
 	int palette_selected;
-	if (m_onboard_video_selected && (m_monitor_suggested == COLOR_MONITOR))
+	if (m_onboard_video_selected && (monitor == rainbow_graphics_slot_device::MONITOR_COLOR))
 		 palette_selected = 2; // Color monitor; green text
 	else
-		 palette_selected = m_inp9->read();
+		 palette_selected = m_mono_type->read();
 
 	m_crtc->palette_select(palette_selected);
 	m_crtc->video_update(bitmap, cliprect);
 
-	if (m_screen_blank || ((!m_onboard_video_selected) && (m_inp13->read() != DUAL_MONITOR))) // dual monitor: never blank all
+	if (m_screen_blank || ((!m_onboard_video_selected) && (m_monitor_config->read() != rainbow_graphics_slot_device::MONITOR_DUAL))) // dual monitor: never blank all
 		m_crtc->video_blanking(bitmap, cliprect);
 	else
 		m_crtc->video_update(bitmap, cliprect);
@@ -2110,7 +1878,7 @@ uint8_t rainbow_modela_state::system_parameter_r()
 	BIOS uses a separate IRQ vector for RAM board detection (at least on a 100-B).
 	*/
 	return ((m_inp5->read() == 1 ? 0 : 1) |
-			(m_inp7->read() == 1 ? 0 : 4) | // Floppy is always present (bit 1 zero)
+			(m_graphics->present() ? 0 : 4) | // Floppy is always present (bit 1 zero)
 			(m_ram->size() > 0x10000 ? 0 : 8) |
 			0xf0); // unverified
 }
@@ -2130,7 +1898,7 @@ uint8_t rainbow_modelb_state::system_parameter_r()
 	BIOS uses a separate IRQ vector for RAM board detection (at least on a 100-B).
 	*/
 	return ((m_inp5->read() == 1 ? 0 : 1) |
-			(m_inp7->read() == 1 ? 0 : 4) | // Floppy is always present (bit 1 zero)
+			(m_graphics->present() ? 0 : 4) | // Floppy is always present (bit 1 zero)
 			0xf8); // unverified
 }
 
@@ -2490,100 +2258,14 @@ IRQ_CALLBACK_MEMBER(rainbow_base_state::z80_acknowledge_irq)
 	return 0xf7;
 }
 
-// NEC7220 Vsync IRQ ***************************************** GDC
 
-// VERIFY: SCROLL_MAP & COLOR_MAP are updated at the next VSYNC (not immediately)... Are there more registers?
-void rainbow_base_state::GDC_vblank_irq(int state)
+void rainbow_base_state::graphics_irq(int state)
 {
-	// VERIFICATION NEEDED: IRQ raised before or after new palette loaded...?
-	if (m_gdc_mode_register & GDC_MODE_ENABLE_VSYNC_IRQ) // 0x40
+	if (state)
 		raise_8088_irq(IRQ_GRF_INTR_L);
 	else
 		lower_8088_irq(IRQ_GRF_INTR_L);
-
-	m_monitor_suggested = m_inp13->read();
-	if (m_monitor_suggested < 1 || m_monitor_suggested > 3)
-		m_monitor_suggested = COLOR_MONITOR;
-
-	int mono_sum = 0;
-	int green_sum = 0;
-	for (uint8_t xi = 0; xi < 16; xi++) // DELAYED LOAD OF PALETTE ...
-	{
-		uint8_t colordata1  = m_gdc_color_map[xi];
-		uint8_t colordata2 = m_gdc_color_map[xi + 16];      // Does it matter if the palette is incomplete...?
-
-		//              Color map:  32 x 8
-		//              2nd 16 Byte     1st 16 Bytes (colordata1)
-		//              -----------     ------------
-		//              7..4  3..0      7..4  3..0
-		//              Mono  Blue      Red   Green
-		// NOTE: 2nd 16 BYTES ARE MONO PALETTE, 1st 16 ARE COLOR PALETTE * HERE * (on the VT240 driver, it is the other way round)
-
-		uint8_t mono = (colordata2 & 0xF0) >> 4;  // FIXME: limit palette in appropriate modes on 100-A
-		mono_sum += mono;
-
-		uint8_t blue = (colordata2 & 0x0F);
-
-		uint8_t red  = (colordata1 & 0xF0) >> 4;
-		uint8_t green =(colordata1 & 0x0F);
-		green_sum += green;
-
-		switch (m_monitor_suggested)
-		{
-		case MONO_MONITOR:
-			switch (m_inp9->read()) //  - monochrome monitor (phosphor) type  (1,2,3)
-			{
-			case 1: // BLACK & WHITE
-				m_palette2->set_pen_color(xi + 16, pal4bit(mono), pal4bit(mono), pal4bit(mono) );
-				break;
-
-			case 2: // GREEN SHADES. Hand picked value from vtvideo coarsly transformed into a RGB value:
-				red   = uint8_t( ( 35.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				green = uint8_t( (145.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				blue  = uint8_t( ( 75.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				m_palette2->set_pen_color(xi + 16, rgb_t( red, green, blue) );
-				break;
-
-			case 3: // AMBER. Assumption: "normal" value at 80 % is 213, 146, 82 (decimal)
-				red   = uint8_t( (213.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				green = uint8_t( (146.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				blue  = uint8_t( ( 82.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				m_palette2->set_pen_color(xi + 16, rgb_t( red, green, blue) );
-				break;
-			}
-			break;
-
-		case COLOR_MONITOR:
-			if (!(m_gdc_mode_register & GDC_MODE_ENABLE_VIDEO))
-				red = blue = 0; // Page 21 of AA-AE36A (PDF) explains why
-
-			m_palette2->set_pen_color(xi, pal4bit(red) , pal4bit(mono) , pal4bit(blue));
-			break;
-
-		case DUAL_MONITOR:
-			m_palette2->set_pen_color(xi, pal4bit(red), pal4bit(green), pal4bit(blue));
-			break;
-		}
-	} // palette (loop)
-
-	if (green_sum > 0 && green_sum == mono_sum) // (R-G-B + M) palette (split cable). Examples: PACMAN, AutoCad
-	{
-		if (m_monitor_suggested == MONO_MONITOR)
-			logerror("\n[HINT: COLOR PALETTE DETECTED - SUITABLE FOR DUAL MONITOR] ");
-		if (m_inp13->read() == AUTODETECT_MONITOR)
-			m_monitor_suggested = DUAL_MONITOR;
-	}
-
-	if (green_sum == 0 && mono_sum > 0)  // No green = original DEC spec. Example: NLANDER. All older libaries use R-M-B.
-	{
-		if (m_inp13->read() == AUTODETECT_MONITOR)
-			m_monitor_suggested = COLOR_MONITOR;
-		if (m_monitor_suggested == DUAL_MONITOR)
-			logerror("\n[HINT: SINGLE COLOR MONITOR ONLY!  GREEN MISSING => NO SPLIT CABLE]");
-	}
-
-} // 7220 vblank IRQ
-
+}
 
 void rainbow_base_state::video_interrupt(int state)
 {
@@ -2651,16 +2333,17 @@ void rainbow_base_state::diagnostic_w(uint8_t data) // 8088 (port 0A WRITTEN). F
 	m_onboard_video_selected = (data & 0x04) ? false : true;
 	if (!m_onboard_video_selected)
 	{
-		if (m_inp7->read() == 1)
+		if (m_graphics->present())
 		{
 			logerror("HINT: GRAPHICS OPTION ON. TEXT ONLY (DC011/DC012) OUTPUT NOW DISABLED.\n");
 		}
 		else
-		{       logerror("ALARM: GRAPHICS OPTION * SWITCHED OFF * VIA DIP. TEXT OUTPUT STILL ENABLED!\n");
+		{       logerror("ALARM: GRAPHICS OPTION NOT INSTALLED. TEXT OUTPUT STILL ENABLED!\n");
 			m_onboard_video_selected = true;
 		}
 		logerror("DATA: %x (PC=%x)\n", data, m_i8088->pc());
 	}
+	m_graphics->graph_en_w(m_onboard_video_selected ? 0 : 1);
 
 	// BIT 3: PARITY (1 enables parity test on memory board. Usually 64K per bank). -> ext_ram_w.
 	if (data & 0x08)
@@ -2773,361 +2456,6 @@ void rainbow_modelb_state::irq_hi_w(int state)
 }
 
 
-// ********************************* NEC UPD7220 ***********************************************
-// Readback mode: correct place?  Not for vector mode (really)...?
-
-// NOTE: "More than one plane at a time can be enabled for a write operation; however,
-//        only one plane can be enabled for a read operation at anyone time."
-
-uint16_t rainbow_base_state::vram_r(offs_t offset)
-{
-	if ((!(m_gdc_mode_register & GDC_MODE_VECTOR)) || machine().side_effects_disabled())  // (NOT VECTOR MODE)
-	{
-		// SCROLL_MAP IN BITMAP MODE ONLY...?
-		if (m_gdc_mode_register & GDC_MODE_HIGHRES)
-			offset = (m_gdc_scroll_buffer[(offset & 0x3FC0) >> 6] << 6) | (offset & 0x3F);
-		else
-			offset = (m_gdc_scroll_buffer[(offset & 0x1FC0) >> 6] << 6) | (offset & 0x3F);
-
-		int readback_plane = 0;
-
-		if (!(m_gdc_mode_register & GDC_MODE_ENABLE_WRITES)) // 0x10           // READBACK OPERATION - if ENABLE_WRITES NOT SET
-		   readback_plane = (m_gdc_mode_register & GDC_MODE_READBACK_PLANE_MASK) >> 2; // READBACK PLANE 00..02, mask in bits 2+3
-
-		return m_video_ram[ (offset & 0x7fff)  + (0x8000 * readback_plane)];
-	}
-	return 0xffff;
-}
-
-// NOTE: Rainbow has separate registers for fore and background.
-void rainbow_base_state::vram_w(offs_t offset, uint16_t data)
-{
-	if (m_gdc_mode_register & GDC_MODE_HIGHRES)
-		offset = (m_gdc_scroll_buffer[(offset & 0x3FC0) >> 6] << 6) | (offset & 0x3F);
-	else
-		offset = (m_gdc_scroll_buffer[(offset & 0x1FC0) >> 6] << 6) | (offset & 0x3F);
-
-	offset &= 0xffff; // same as in VT240?
-	uint16_t chr = data; // VT240 : uint8_t
-
-	if (m_gdc_mode_register & GDC_MODE_VECTOR) // VT240 : if(SELECT_VECTOR_PATTERN_REGISTER)
-	{
-		chr = bitswap<8>(m_vpat, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx, m_patidx);
-		chr |= (chr << 8);
-		if (m_patcnt-- == 0)
-		{
-			m_patcnt = m_patmult;
-			if (m_patidx-- == 0)
-				m_patidx = 7;
-		}
-	}
-	else
-	{
-		chr = m_gdc_write_buffer[ m_gdc_write_buffer_index++ ];
-		m_gdc_write_buffer_index &= 0xf;
-
-		chr |= (m_gdc_write_buffer[m_gdc_write_buffer_index++] << 8);
-		m_gdc_write_buffer_index &= 0xf;
-	}
-
-	if (m_gdc_mode_register & GDC_MODE_ENABLE_WRITES) // 0x10
-	{
-		// ALU_PS register: controls logic used in writing to the bitmap / inhibiting of writing to specified planes.
-		//     plane select and logic operations on write buffer... (and more)  **** SEE  PAGE 36 ****
-		int ps = m_gdc_alu_ps_register & 0x0F; // PLANE SELECT 0..3    // VT 240 : ~m_gdc_alu_ps_register & 3;
-		uint8_t fore = ((m_gdc_fg_bg & 0xf0)) >> 4;
-		uint8_t back =  (m_gdc_fg_bg & 0x0f);      // background : 0..3 confirmed, see p.39 AA-AE36A (PDF)
-
-		for (int i = 0; i <= 3; i++)
-		{
-			if (BIT(ps, i)) // 1 means don't touch (bits already inverted)
-			{
-				uint16_t mem = m_video_ram[(offset & 0xffff) + (0x8000 * i)];
-
-				uint16_t out = 0; // VT240 : uint8_t
-				for (int j = 0; j <= 15; j++)  // REPLACE MODE : one replaced by FG, zero by BG ( 16 instead of 8 bit on VT240 )
-					out |= BIT(chr, j) ? ((fore & 1) << j) : ((back & 1) << j);
-
-				switch ((m_gdc_alu_ps_register) & ALU_PS_MODE_MASK)
-				{
-				case OVERLAY_MODE: // (OR)
-					out |= mem;
-					break;
-
-				case COMPLEMENT_MODE: // (XOR)
-					out ^= ~mem;
-					break;
-
-				default: // ALL ELSE
-					break;
-				}
-
-				if (!(m_gdc_mode_register & GDC_MODE_VECTOR)) // 0 : Text Mode and Write Mask Batch
-					out = (out & ~m_gdc_write_mask) | (mem & m_gdc_write_mask);
-				else
-					out = (out & ~data) | (mem & data);
-
-				if (m_gdc_mode_register & GDC_MODE_ENABLE_WRITES) // 0x10
-					m_video_ram[(offset & 0xffff) + (0x8000 * i)] = out;
-		   } // if plane selected
-
-			fore >>= 1;
-			back >>= 1;
-
-		} // plane select (LOOP)
-		return;
-	} // if enable_writes
-}
-
-// (READ)
-// Read  scroll buffer (see GDC Diagnostic Disk, SCROLL BUFFER test)
-uint8_t rainbow_base_state::GDC_EXTRA_REGISTER_r(offs_t offset)
-{
-	uint8_t data = 0;
-	switch (offset)
-	{
-	case 0:
-		data = m_gdc_mode_register; // ?
-		break;
-
-	case 1:
-		if (m_gdc_indirect_register & GDC_SELECT_SCROLL_MAP ) // 0x80
-		{
-			// Documentation says it is always incremented (read and write):
-			data = m_gdc_scroll_buffer[m_gdc_scroll_index++]; // // * READ * SCROLL_MAP ( 256 x 8 )
-			m_gdc_scroll_index &= 0xFF; // 0...255  (CPU accesses 256 bytes)
-			break;
-		}
-		else
-			logerror("\n * UNEXPECTED CASE: READ REGISTER 50..55 with INDIRECT_REGISTER $%02x and OFFSET $%02x *", m_gdc_indirect_register, offset);
-		break;
-
-	case 6:
-	case 7:
-		data = m_hgdc->read(offset & 0x01);
-		break;
-
-	default:
-		logerror("\n * UNHANDLED CASE: READ REGISTER 50..55 with INDIRECT_REGISTER $%02x and OFFSET $%02x *", m_gdc_indirect_register, offset);
-		break;
-	} // switch
-	return data;
-}
-
-void rainbow_base_state::GDC_EXTRA_REGISTER_w(offs_t offset, uint8_t data)
-{
-	static int last_message, last_mode, last_readback, last_scroll_index;
-
-	if (offset > 0) // Port $50 reset done @ boot ROM 1EB4/8 regardless if option present.
-	{
-		if (m_inp7->read() != 1)
-		{
-			if (last_message != 1)
-			{
-				popmessage("\nCOLOR GRAPHICS ADAPTER INVOKED.  PLEASE TURN ON THE APPROPRIATE DIP SWITCH, THEN REBOOT.\n");
-				logerror("OFFSET: %x (PC=%x)\n", 0x50 +offset , m_i8088->pc());
-				last_message = 1;
-			}
-			return;
-		}
-	}
-
-	switch (offset)
-	{
-	case 0: // Mode register must be reloaded following any write to port 50 (software reset).
-		// FIXME: "Any write to this port also resynchronizes the
-		//        read/modify/write memory cycles of the Graphics Option to those of the GDC." (?)
-
-		if (data & 1) // PDF QV069 suggests 1 -> 0 -> 1. Most programs just set bit 0 (PACMAN).
-		{
-			// Graphics option software reset (separate from GDC reset...)
-			OPTION_GRFX_RESET
-			OPTION_RESET_PATTERNS
-		}
-		break;
-
-	case 1: //  51h = DATA loaded into (a register previously addressed by a write to 53h)
-		if (m_gdc_indirect_register & GDC_SELECT_WRITE_BUFFER) // 0x01
-		{
-			m_gdc_write_buffer_index = 0;                   // (writing to 51h  CLEARS  the index counter)
-			break;
-		}
-
-		if (m_gdc_indirect_register & GDC_SELECT_COLOR_MAP) // 0x20
-		{
-			m_gdc_color_map[m_gdc_color_map_index++] = ~data; // tilde data verified by DIAGNOSTIC!
-			if (m_gdc_color_map_index == 32)
-			{
-				m_gdc_color_map_index = 0; // 0...31  (CPU accesses 32 bytes
-
-				logerror("* COLOR MAP FULLY LOADED *\n");
-				for (int zi = 0; zi < 16; zi++)
-				{
-					int g =  m_gdc_color_map[zi] & 0x0F;
-					int r = (m_gdc_color_map[zi] & 0xF0) >> 4;
-
-					int b =  m_gdc_color_map[zi + 16] & 0x0F;
-					int m =  (m_gdc_color_map[zi + 16] & 0xF0) >> 4;
-					logerror("[%d] %1x %1x %1x  %1x (1:1)\n", zi, r, g, b, m);
-				}
-				logerror("------------------------------\n");
-			} // if all colors present
-			break;
-		}
-
-		if (m_gdc_indirect_register & GDC_SELECT_SCROLL_MAP) // 0x80
-		{
-			if (!(m_gdc_mode_register & GDC_MODE_READONLY_SCROLL_MAP)) // ? READONLY / WRITE logic  correct...?
-			{
-				m_gdc_scroll_buffer[m_gdc_scroll_index] = data; // // WRITE TO SCROLL_MAP ( 256 x 8 )
-
-				if (m_gdc_scroll_index == 255)
-					logerror("---- SCROLL MAP FULLY LOADED ---*\n");
-				m_gdc_scroll_index++;
-				m_gdc_scroll_index &= 0xFF; // 0...255  (CPU accesses 256 bytes)
-			}
-			break;
-		}
-
-		// -----------------PATTERN + MULTIPLIER USED IN VECTOR MODE ONLY!
-		// SEE PAGE 37 OF AA-AE36A (PDF).
-		if (m_gdc_indirect_register & GDC_SELECT_PATTERN_MULTIPLIER) // 0x02
-		{
-			// On a Rainbow, 12 indicates a multiplier of 16-12 = 4 (example)
-			m_patmult = 16 - (data & 15); // 4 bit register  // VT240: "patmult_w"
-			break;
-		}
-
-		if (m_gdc_indirect_register & GDC_SELECT_PATTERN) // 0x04
-		{
-			// NOTE : Pattern Multiplier MUST BE LOADED before (!)
-			m_vpat = data;
-			break;
-		}
-
-		if (m_gdc_indirect_register & GDC_SELECT_FG_BG) // 0x08
-		{
-			m_gdc_fg_bg = data;  // Neither bitswap nor negated (and also not both)...
-			break; //  Next: prepare FG / BG (4 bits each) + plane  in  ALU - PLANE_SELECT register.
-		}
-
-		if (m_gdc_indirect_register & GDC_SELECT_ALU_PS) // 0x10
-		{
-			m_gdc_alu_ps_register = ~data;  // Negated...
-			break;
-		}
-
-		if (m_gdc_indirect_register & GDC_SELECT_MODE_REGISTER) // 0x40
-		{
-			m_gdc_mode_register =  data; // Neither bitswap nor negated (and also not both)...
-
-			if (data & GDC_MODE_HIGHRES) // 0x01
-			{
-				if (last_message != 2)
-				{
-					last_message = 2;
-					logerror("* HIGH RESOLUTION *\n");
-				}
-			}
-			else
-			{
-				if (last_message != 3)
-				{
-					last_message = 3;
-					logerror("MEDIUM RESOLUTION\n");
-				}
-			}
-
-			if (last_mode != (data & GDC_MODE_VECTOR)) // 0x02
-			{
-				last_mode = data & GDC_MODE_VECTOR;
-				if (data & GDC_MODE_VECTOR)
-					logerror(" VECTOR MODE ");
-				else
-					logerror(" WORD MODE ");
-			}
-
-			if (last_readback != (data & GDC_MODE_ENABLE_WRITES)) // 0x10
-			{
-				last_readback = data & GDC_MODE_ENABLE_WRITES;
-				if (data & GDC_MODE_ENABLE_WRITES) // 0x10
-					logerror(" READBACK: OFF - ENABLE_WRITES ");
-				else    // READBACK PLANE 00..02 - mask in bits 2+3:
-					logerror(" READBACK MODE; plane = %02x ", m_gdc_mode_register & GDC_MODE_READBACK_PLANE_MASK); // unsure if PLANE is set... already?!
-			}
-
-			if (last_scroll_index != m_gdc_scroll_index)
-			{
-				last_scroll_index = m_gdc_scroll_index;
-				if (data & GDC_MODE_READONLY_SCROLL_MAP) // 0x20
-				   logerror(" SCROLL MAP READ_ONLY. Index : %02x ", m_gdc_scroll_index);
-				else
-				   logerror(" SCROLL MAP IS WRITABLE. Index : %02x ", m_gdc_scroll_index);
-			}
-
-			if (!(data & GDC_MODE_ENABLE_VSYNC_IRQ)) // 0x40
-				lower_8088_irq(IRQ_GRF_INTR_L); // also clears the interrupt
-
-			// case 0x80 :  If this bit is a 1 red and blue outputs are enabled. If this bit is a 0 red and blue outputs are disabled (page 20 of AA-AE36A)
-			break;
-		} // GDC_SELECT_MODE_REGISTER
-
-		logerror("\n* UNIMPLEMENTED CASE. MODE = %02x / m_gdc_indirect_register = %02x\n",m_gdc_mode_register, m_gdc_indirect_register);
-		break;
-
-	case 2:
-		//  52h   Data written to this port is loaded into the Write Buffer
-		//        While the CPU accesses the Write Buffer as sixteen 8-bit bytes,
-		//        the GDC accesses the buffer as eight 16-bit words.
-		//        A 16-bit Write Mask gives the GDC control over individual bits of a word.
-		// --------------------  WRITE BUFFER USED IN WORD MODE ONLY !
-		// "OUTPUT WRITE BUFFER IS THE INVERSE OF THE INPUT" (quote from 4-3 of the PDF)
-		//  BITSWAP SEEMS NECESSARY (see digits in DOODLE)... !
-		m_gdc_write_buffer[m_gdc_write_buffer_index++] = ~bitswap<8>(data, 0, 1, 2, 3, 4, 5, 6, 7);
-		m_gdc_write_buffer_index &= 0xf; // write up to 16 bytes to port 52h.
-		break;
-
-	case 3: //  53h   Indirect Register; address selection for indirect addressing. See 51h.
-		m_gdc_indirect_register = data ^ 0xff;
-
-		// Index to WRITE_BUFFER is reset via dummy write to port 51h (not here!).
-
-		if (m_gdc_indirect_register & GDC_SELECT_COLOR_MAP) // 0x20
-			m_gdc_color_map_index = 0;                      // (also clears the index counter)
-		// NEXT: 32 BYTE COLOR MAP, LOADED TO $51
-
-		//if (m_gdc_indirect_register & GDC_SELECT_MODE_REGISTER) // 0x40
-		//      logerror(" *** SELECT MODE REGISTER");
-
-		if (m_gdc_indirect_register & GDC_SELECT_SCROLL_MAP) // 0x80
-		{
-			if (last_scroll_index != m_gdc_scroll_index)
-			{
-				last_scroll_index =  m_gdc_scroll_index;
-				logerror(" *** SCROLL INDEX COUNTER RESET, old value = %d", m_gdc_scroll_index);
-			}
-			m_gdc_scroll_index = 0;                         // (also clears the index counter)
-		}  // NEXT: LOAD 256 BYTE SCROLL MAP INTO $51
-		break;
-
-	// --------- WRITE MASK (2 x 8 = 16 bits) USED IN WORD MODE ONLY !
-	// There is no specific order for the WRITE_MASK (according to txt/code samples in DEC's PDF).
-	// NOTE: LOW <-> HI JUXTAPOSITION!
-	case 4: // 54h   Write Mask LOW
-		m_gdc_write_mask = ( bitswap<8>(data, 0, 1, 2, 3, 4, 5, 6, 7) << 8 )  | ( m_gdc_write_mask & 0x00FF );
-		break;
-	case 5: // 55h   Write Mask HIGH
-		m_gdc_write_mask = ( m_gdc_write_mask & 0xFF00 ) | bitswap<8>(data, 0, 1, 2, 3, 4, 5, 6, 7);
-		break;
-
-	case 6:
-	case 7:
-		m_hgdc->write(offset & 0x01, data);
-		break;
-	} // switch
-
-}
-
 
 /* F4 Character Displayer */
 static const gfx_layout rainbow_charlayout =
@@ -3146,12 +2474,6 @@ static const gfx_layout rainbow_charlayout =
 static GFXDECODE_START(gfx_rainbow)
 	GFXDECODE_ENTRY("chargen", 0x0000, rainbow_charlayout, 0, 1)
 GFXDECODE_END
-
-// Allocate 512 K (4 x 64 K x 16 bit) of memory (GDC):
-void rainbow_base_state::upd7220_map(address_map &map)
-{
-	map(0x00000, 0x3ffff).rw(FUNC(rainbow_base_state::vram_r), FUNC(rainbow_base_state::vram_w)).share("vram");
-}
 
 void rainbow_base_state::rainbow_base(machine_config &config)
 {
@@ -3179,28 +2501,11 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_crtc->ram_rd_callback().set(FUNC(rainbow_base_state::read_video_ram_r));
 	m_crtc->vert_freq_intr_wr_callback().set(FUNC(rainbow_base_state::video_interrupt));
 
-	// *************************** COLOR GRAPHICS (OPTION) **************************************
-	// While the OSC frequency is confirmed, the divider is not (refresh rate is ~60 Hz with 32).
-	UPD7220(config, m_hgdc, 31188000 / 32); // Duell schematics shows a 31.188 Mhz oscillator (confirmed by RFKA).
-	m_hgdc->vsync_wr_callback().set(FUNC(rainbow_base_state::GDC_vblank_irq)); // "The vsync callback line needs to be below the 7220 DEVICE_ADD line."
-
-	m_hgdc->set_addrmap(0, &rainbow_base_state::upd7220_map);
-	m_hgdc->set_display_pixels(FUNC(rainbow_base_state::hgdc_display_pixels));
-	m_hgdc->set_screen(m_screen2); // set_screen needs to be added after 7220 device in the machine config, not after the screen.
-
-	PALETTE(config, m_palette2).set_entries(32);
-
-	SCREEN(config, m_screen2);
-	m_screen2->set_video_attributes(VIDEO_UPDATE_AFTER_VBLANK | VIDEO_ALWAYS_UPDATE);
-
-	// VR241 color monitor is specified for 20 MHz bandwidth ( 60 Hz / 15.72 kHz horizontal rate )
-	// - sufficient for 800 x 240 non-interlaced at 60 Hz (non interlaced).
-	//m_screen2->set_raw(31188000 / 2 , 992, 0, 800, 262, 0, 240);
-
-	// Alternate configuration:
-	m_screen2->set_raw(31188000 / 4 , 496, 0, 400, 262, 0, 240);
-
-	m_screen2->set_screen_update("upd7220", FUNC(upd7220_device::screen_update));
+	// color/graphics option connector (J7)
+	RAINBOW_GRAPHICS_SLOT(config, m_graphics, rainbow_graphics_cards, nullptr);
+	m_graphics->irq_callback().set(FUNC(rainbow_base_state::graphics_irq));
+	m_graphics->monitor_config_callback().set_ioport(m_monitor_config);
+	m_graphics->mono_type_callback().set_ioport(m_mono_type);
 
 	FD1793(config, m_fdc, 24.0734_MHz_XTAL / 24); // no separate 1 Mhz quartz
 	FLOPPY_CONNECTOR(config, FD1793_TAG ":0", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
