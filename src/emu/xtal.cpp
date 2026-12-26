@@ -436,6 +436,7 @@ const double XTAL::known_xtals[] = {
 	 30'240'000, // 30.24_MHz_XTAL         Macintosh IIci RBV, 12- or 13-inch display
 	 30'476'180, // 30.47618_MHz_XTAL      Taito F3, JC, Under Fire
 	 30'800'000, // 30.8_MHz_XTAL          15IE-00-013
+	 31'188'000, // 31.188_MHz_XTAL        DEC Rainbow 100 Color/Graphics Option
 	 31'279'500, // 31.2795_MHz_XTAL       Wyse WY-30+
 	 31'334'400, // 31.3344_MHz_XTAL       Macintosh II
 	 31'684'000, // 31.684_MHz_XTAL        TeleVideo TVI-955 132-column display clock

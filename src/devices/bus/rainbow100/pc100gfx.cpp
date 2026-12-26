@@ -38,23 +38,17 @@ SCREEN 1 vs. SCREEN 2 IN EMULATION
    The type of monochrome monitor (VR-210 A, B or C) is selectable via another DIP (coarsly simulates a phosphor color).
 
 BUGS
-- GDC diagnostic disk fails on 3 of 13 tests (tests 4, 6 and 12).
+- GDC diagnostic disk fails on 2 of 13 tests (tests 4 and 6).
 
 Details
-a. (Rainbow driver) : interaction between DEC's external hardware and the NEC 7220 isn't fully understood (see page 173 of AA-AE36A)
-   It is also unclear what port $50 actually does when it 'synchronizes R-M-W cycles'.
-   For now, we provide sane defaults for both vector and bitmap units without disturbing display mode(s) or the NEC 7220.
-b. the Hblank / Vblank ratio is plainly wrong (quick test / subtest #6),
-c. IRQs are flagged as 'erratic' (quick test / subtest #12).
-d. (7220) : incorrect fifo stati are handed out (GDC reports FIFO_EMPTY instead of _FULL when quick test #4 floods the queue)
+a. (7220) : one Hblank pulse too few between two Vsync pulses (subtest #6)
+b. (7220) : incorrect fifo stati are handed out (GDC reports FIFO_EMPTY instead of _FULL when quick test #4 floods the queue)
 
 UNIMPLEMENTED:
 - Rainbow 100 A palette quirks (2 bit palette... applies to certain modes only)
 
-UNKNOWN IMPLEMENTATION DETAILS:
-1. UNVERIFIED DIVIDERS (31.188 Mhz / 32) is at least close to 1 Mhz (as on the VT240, which uses a very similar design)
-
-2. UPD7220 / CORE oddities
+- The GDC writes back every word it reads with RDAT. The core only reads, so data in planes that are
+  not inhibited during readback is not overwritten.
 
 To obtain pixel exact graphics use 'Graphics Only' in Video Options and cmd.line switches -nowindow -aspect1 auto -nokeepaspect
 (Over-Under or Side-by-Side modes always distorted on my 1600 x 900 laptop)
@@ -87,8 +81,8 @@ namespace {
 #define GDC_MODE_HIGHRES        0x01
 #define GDC_MODE_VECTOR         0x02
 
-// ( " ) READBACK OPERATION  (if ENABLE_WRITES = 0):
-#define GDC_MODE_ENABLE_WRITES       0x10
+// ( " ) READBACK OPERATION  (if DISABLE_READBACK = 0):
+#define GDC_MODE_DISABLE_READBACK    0x10
 #define GDC_MODE_READONLY_SCROLL_MAP 0x20
 
 // ( " )  READBACK OPERATION  (plane select = bit mask in bits 2 + 3 of MODE register):
@@ -132,7 +126,8 @@ private:
 
 	u16 vram_addr(offs_t offset, unsigned plane) const;
 
-	void soft_reset();
+	void resync();
+	void mode_w(u8 data);
 	void load_pattern(u8 data);
 	u16 next_pattern();
 
@@ -140,6 +135,8 @@ private:
 
 	// VIDEO LEVELS:  0 is 100 % output; F is 0 % output. Range of 0...255.
 	// FULL RANGE video levels for 100-B model, taken from page 46 of PDF
+	static constexpr XTAL OSC = XTAL(31'188'000); // E31, read from the board
+
 	static constexpr u8 video_levels[16] = { 255, 217, 201, 186, 171, 156, 140, 125, 110, 97, 79, 66, 54, 31, 18, 0 };
 
 	required_device<upd7220_device> m_hgdc;
@@ -191,9 +188,17 @@ void pc100_graphics_device::device_start()
 
 	std::fill(std::begin(m_write_buffer), std::end(m_write_buffer), 0);
 	std::fill(std::begin(m_color_map), std::end(m_color_map), 0);
-	std::fill(std::begin(m_scroll_buffer), std::end(m_scroll_buffer), 0);
+	for (int i = 0; i < 256; i++)
+		m_scroll_buffer[i] = i;
 
 	m_mode_register = 0;
+	m_indirect_register = 0;
+	m_scroll_index = 0;
+	m_color_map_index = 0;
+	m_write_buffer_index = 0;
+	m_write_mask = 0;
+	m_alu_ps_register = 0;
+	m_fg_bg = 0xf0;
 	m_vpat = 0xff;
 	m_patmult = m_patcnt = 1;
 	m_monitor_suggested = rainbow_graphics_slot_device::MONITOR_COLOR;
@@ -218,10 +223,9 @@ void pc100_graphics_device::device_start()
 
 void pc100_graphics_device::device_reset()
 {
-	soft_reset();
-
-	std::fill(std::begin(m_color_map), std::end(m_color_map), 0);
-	m_color_map_index = 0;
+	// a system reset clears only the mode register
+	mode_w(0);
+	m_monitor_suggested = monitor_config();
 }
 
 u8 pc100_graphics_device::monitor() const
@@ -232,27 +236,24 @@ u8 pc100_graphics_device::monitor() const
 }
 
 
-// It * should be * OK to RESET the SCROLL_BUFFER and the COLOR_MAP (at least with WELL WRITTEN programs)
-
-// Situation less clear for vector mode (some programs work extensively * before * the option reset)
-
-// used on machine reset and by writes to port 50h
-void pc100_graphics_device::soft_reset()
+// Any write to port 50h restarts the state machine of the memory cycles in step with the GDC.
+// The same pulse clears the video output and interrupt enable bits (E7).
+void pc100_graphics_device::resync()
 {
-	irq_w(0);
-	m_monitor_suggested = monitor_config();
-	m_indirect_register = 0;
-	m_color_map_index = 0;
-	for (int i = 0; i < 256; i++)
-		m_scroll_buffer[i] = i;
-	m_scroll_index = 0;
-	m_write_buffer_index = 0;
-	m_write_mask = 0x00;
-	m_alu_ps_register = 0x00;
-	m_fg_bg = 0xf0;
-	m_mode_register &= GDC_MODE_VECTOR | GDC_MODE_HIGHRES | GDC_MODE_ENABLE_WRITES | GDC_MODE_READONLY_SCROLL_MAP;
-	m_mode_register |= GDC_MODE_ENABLE_VIDEO;
-	logerror("** OPTION GRFX. RESET **\n");
+	mode_w(m_mode_register & ~(GDC_MODE_ENABLE_VIDEO | GDC_MODE_ENABLE_VSYNC_IRQ));
+}
+
+void pc100_graphics_device::mode_w(u8 data)
+{
+	m_mode_register = data;
+
+	// the interrupt flip-flop (E38) is held clear while the interrupt is disabled
+	if (!(data & GDC_MODE_ENABLE_VSYNC_IRQ))
+		irq_w(0);
+
+	u32 const gdc_clock = (OSC / ((data & GDC_MODE_HIGHRES) ? 16 : 32)).value();
+	if (m_hgdc->unscaled_clock() != gdc_clock)
+		m_hgdc->set_unscaled_clock(gdc_clock);
 }
 
 
@@ -292,11 +293,9 @@ UPD7220_DISPLAY_PIXELS_MEMBER( pc100_graphics_device::hgdc_display_pixels )
 // VERIFY: SCROLL_MAP & COLOR_MAP are updated at the next VSYNC (not immediately)... Are there more registers?
 void pc100_graphics_device::vblank_irq(int state)
 {
-	// VERIFICATION NEEDED: IRQ raised before or after new palette loaded...?
-	if (m_mode_register & GDC_MODE_ENABLE_VSYNC_IRQ) // 0x40
+	// the flip-flop is set by the rising edge and stays set until the interrupt is disabled
+	if (state && (m_mode_register & GDC_MODE_ENABLE_VSYNC_IRQ))
 		irq_w(1);
-	else
-		irq_w(0);
 
 	m_monitor_suggested = monitor_config();
 	if (m_monitor_suggested < 1 || m_monitor_suggested > 3)
@@ -397,11 +396,11 @@ u16 pc100_graphics_device::vram_addr(offs_t offset, unsigned plane) const
 
 // Bit 0 of a word is the leftmost pixel, in the video RAM array as well as on the GDC's bus.
 // The board connects the RAMs to the GDC in reverse order for reading, so each byte comes back
-// mirrored, with the leftmost pixel in bit 7 as the CPU wrote it.  While writes are enabled
+// mirrored, with the leftmost pixel in bit 7 as the CPU wrote it.  While readback is disabled
 // nothing drives the bus.
 u16 pc100_graphics_device::vram_r(offs_t offset)
 {
-	if (m_mode_register & GDC_MODE_ENABLE_WRITES)
+	if (m_mode_register & GDC_MODE_DISABLE_READBACK)
 		return 0xffff;
 
 	u16 const data = m_video_ram[vram_addr(offset, BIT(m_mode_register, 2, 2))];
@@ -425,10 +424,13 @@ void pc100_graphics_device::vram_w(offs_t offset, u16 data)
 		m_write_buffer_index = (m_write_buffer_index + 2) & 0x0f;
 	}
 
-	if (!(m_mode_register & GDC_MODE_ENABLE_WRITES))
-		return;
+	// In vector mode only the byte with the selected pixel is written (E83 looks at the lower one).
+	// The mode register has no say in this: without inhibited planes the GDC also writes while
+	// readback is enabled, as the manual warns.
+	u16 protect = vector ? data : m_write_mask;
+	if (vector && (data & 0x00ff) != 0x00ff)
+		protect |= 0xff00;
 
-	u16 const protect = vector ? data : m_write_mask;
 	unsigned const planes = (m_mode_register & GDC_MODE_HIGHRES) ? 2 : 4;
 	for (unsigned i = 0; i < planes; i++)
 	{
@@ -518,16 +520,8 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 {
 	switch (offset)
 	{
-	case 0: // Mode register must be reloaded following any write to port 50 (software reset).
-		// FIXME: "Any write to this port also resynchronizes the
-		//        read/modify/write memory cycles of the Graphics Option to those of the GDC." (?)
-
-		if (data & 1) // PDF QV069 suggests 1 -> 0 -> 1. Most programs just set bit 0 (PACMAN).
-		{
-			// Graphics option software reset (separate from GDC reset...)
-			soft_reset();
-			load_pattern(0xff);
-		}
+	case 0: // the data is ignored
+		resync();
 		break;
 
 	case 1: //  51h = DATA loaded into (a register previously addressed by a write to 53h)
@@ -603,7 +597,7 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 
 		if (m_indirect_register & GDC_SELECT_MODE_REGISTER) // 0x40
 		{
-			m_mode_register =  data; // Neither bitswap nor negated (and also not both)...
+			mode_w(data);
 
 			if (data & GDC_MODE_HIGHRES) // 0x01
 			{
@@ -631,11 +625,11 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 					logerror(" WORD MODE ");
 			}
 
-			if (m_last_readback != (data & GDC_MODE_ENABLE_WRITES)) // 0x10
+			if (m_last_readback != (data & GDC_MODE_DISABLE_READBACK)) // 0x10
 			{
-				m_last_readback = data & GDC_MODE_ENABLE_WRITES;
-				if (data & GDC_MODE_ENABLE_WRITES) // 0x10
-					logerror(" READBACK: OFF - ENABLE_WRITES ");
+				m_last_readback = data & GDC_MODE_DISABLE_READBACK;
+				if (data & GDC_MODE_DISABLE_READBACK) // 0x10
+					logerror(" READBACK: OFF ");
 				else    // READBACK PLANE 00..02 - mask in bits 2+3:
 					logerror(" READBACK MODE; plane = %02x ", m_mode_register & GDC_MODE_READBACK_PLANE_MASK); // unsure if PLANE is set... already?!
 			}
@@ -648,9 +642,6 @@ void pc100_graphics_device::write(offs_t offset, u8 data)
 				else
 				   logerror(" SCROLL MAP IS WRITABLE. Index : %02x ", m_scroll_index);
 			}
-
-			if (!(data & GDC_MODE_ENABLE_VSYNC_IRQ)) // 0x40
-				irq_w(0); // also clears the interrupt
 
 			// case 0x80 :  If this bit is a 1 red and blue outputs are enabled. If this bit is a 0 red and blue outputs are disabled (page 20 of AA-AE36A)
 			break;
@@ -734,8 +725,7 @@ tiny_rom_entry const *pc100_graphics_device::device_rom_region() const
 
 void pc100_graphics_device::device_add_mconfig(machine_config &config)
 {
-	// While the OSC frequency is confirmed, the divider is not (refresh rate is ~60 Hz with 32).
-	UPD7220(config, m_hgdc, 31188000 / 32); // Duell schematics shows a 31.188 Mhz oscillator (confirmed by RFKA).
+	UPD7220(config, m_hgdc, OSC / 32); // divided by 16 in high resolution
 	m_hgdc->vsync_wr_callback().set(FUNC(pc100_graphics_device::vblank_irq));
 	m_hgdc->set_addrmap(0, &pc100_graphics_device::upd7220_map);
 	m_hgdc->set_display_pixels(FUNC(pc100_graphics_device::hgdc_display_pixels));
@@ -746,12 +736,8 @@ void pc100_graphics_device::device_add_mconfig(machine_config &config)
 	SCREEN(config, m_screen);
 	m_screen->set_video_attributes(VIDEO_UPDATE_AFTER_VBLANK | VIDEO_ALWAYS_UPDATE);
 
-	// VR241 color monitor is specified for 20 MHz bandwidth ( 60 Hz / 15.72 kHz horizontal rate )
-	// - sufficient for 800 x 240 non-interlaced at 60 Hz (non interlaced).
-	//m_screen->set_raw(31188000 / 2 , 992, 0, 800, 262, 0, 240);
-
-	// Alternate configuration:
-	m_screen->set_raw(31188000 / 4 , 496, 0, 400, 262, 0, 240);
+	// both resolutions have a line rate of 15.72 kHz and a frame rate of 60 Hz; the GDC sets up the screen
+	m_screen->set_raw(OSC / 4, 496, 0, 400, 262, 0, 240);
 
 	m_screen->set_screen_update("upd7220", FUNC(upd7220_device::screen_update));
 }
