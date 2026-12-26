@@ -1307,7 +1307,7 @@ void rainbow_modela_state::rtc_w(offs_t offset, uint8_t data)
 		m_rtc->write(offset & 0x01);
 	}
 
-	m_p_vol_ram[offset] = data;  // Poke value into VOL_RAM.
+	m_p_vol_ram[0xfe + offset] = data;  // Poke value into VOL_RAM.
 }
 
 // ------------------------ClikClok (for 100-B; DS1315)  ------------------------------------------------
@@ -2586,7 +2586,8 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 
 	TIMER(config, "motor").configure_periodic(FUNC(rainbow_base_state::hd_motor_tick), attotime::from_hz(60));
 
-	NVRAM(config, "nvram", nvram_device::DEFAULT_ALL_0);
+	// all zeros would pass the CRC check, and the firmware would not store its defaults
+	NVRAM(config, "nvram", nvram_device::DEFAULT_ALL_1);
 }
 
 void rainbow_modela_state::rainbow_modela(machine_config &config)
