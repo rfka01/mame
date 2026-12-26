@@ -66,6 +66,10 @@ public:
 	void set_force_ready(bool force_ready);
 	void set_disable_motor_control(bool _disable_motor_control);
 
+	// RAW READ from another source than the drive, one flux transition per assertion
+	void set_raw_read_external(bool external);
+	void raw_read_w(int state);
+
 	void cmd_w(uint8_t val);
 	uint8_t status_r();
 
@@ -127,6 +131,7 @@ protected:
 	virtual void pll_commit(floppy_image_device *floppy, const attotime &tm) = 0;
 	virtual void pll_stop_writing(floppy_image_device *floppy, const attotime &tm) = 0;
 	virtual int pll_get_next_bit(attotime &tm, floppy_image_device *floppy, const attotime &limit) = 0;
+	virtual int pll_get_next_bit_external(attotime &tm, const attotime &edge, const attotime &limit) = 0;
 	virtual bool pll_write_next_bit(bool bit, attotime &tm, floppy_image_device *floppy, const attotime &limit) = 0;
 	virtual void pll_save_checkpoint() = 0;
 	virtual void pll_retrieve_checkpoint() = 0;
@@ -295,6 +300,8 @@ private:
 
 	bool dden, status_type_1, intrq, drq, hld, hlt, enp, mr;
 	bool force_ready, disable_motor_control;
+	bool raw_read_external, raw_read_state;
+	attotime raw_read_time;
 	int main_state, sub_state;
 	uint8_t command, track, sector, data, status, intrq_cond;
 	int last_dir;
@@ -389,6 +396,7 @@ protected:
 	virtual void pll_commit(floppy_image_device *floppy, const attotime &tm) override;
 	virtual void pll_stop_writing(floppy_image_device *floppy, const attotime &tm) override;
 	virtual int pll_get_next_bit(attotime &tm, floppy_image_device *floppy, const attotime &limit) override;
+	virtual int pll_get_next_bit_external(attotime &tm, const attotime &edge, const attotime &limit) override;
 	virtual bool pll_write_next_bit(bool bit, attotime &tm, floppy_image_device *floppy, const attotime &limit) override;
 	virtual void pll_save_checkpoint() override;
 	virtual void pll_retrieve_checkpoint() override;
@@ -410,6 +418,7 @@ protected:
 	virtual void pll_commit(floppy_image_device *floppy, const attotime &tm) override;
 	virtual void pll_stop_writing(floppy_image_device *floppy, const attotime &tm) override;
 	virtual int pll_get_next_bit(attotime &tm, floppy_image_device *floppy, const attotime &limit) override;
+	virtual int pll_get_next_bit_external(attotime &tm, const attotime &edge, const attotime &limit) override;
 	virtual bool pll_write_next_bit(bool bit, attotime &tm, floppy_image_device *floppy, const attotime &limit) override;
 	virtual void pll_save_checkpoint() override;
 	virtual void pll_retrieve_checkpoint() override;
@@ -429,6 +438,7 @@ private:
 		void set_clock(const attotime &period);
 		void reset(const attotime &when);
 		int get_next_bit(attotime &tm, floppy_image_device *floppy, const attotime &limit);
+		int feed_read_data(attotime &tm, const attotime &when, const attotime &limit);
 		bool write_next_bit(bool bit, attotime &tm, floppy_image_device *floppy, const attotime &limit);
 		void start_writing(const attotime &tm, floppy_image_device *floppy);
 		void commit(floppy_image_device *floppy, const attotime &tm);

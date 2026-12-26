@@ -156,6 +156,9 @@ wd_fdc_device_base::wd_fdc_device_base(const machine_config &mconfig, device_typ
 {
 	force_ready = false;
 	disable_motor_control = false;
+	raw_read_external = false;
+	raw_read_state = false;
+	raw_read_time = attotime::never;
 	spinup_on_interrupt = false;
 	extended_ddam = false;
 	hlt = true; // assume tied to VCC
@@ -169,6 +172,30 @@ void wd_fdc_device_base::set_force_ready(bool _force_ready)
 void wd_fdc_device_base::set_disable_motor_control(bool _disable_motor_control)
 {
 	disable_motor_control = _disable_motor_control;
+}
+
+void wd_fdc_device_base::set_raw_read_external(bool external)
+{
+	if(raw_read_external == external)
+		return;
+
+	live_sync();
+	raw_read_external = external;
+	raw_read_time = attotime::never;
+	live_run();
+}
+
+void wd_fdc_device_base::raw_read_w(int state)
+{
+	bool const transition = state && !raw_read_state;
+	raw_read_state = bool(state);
+
+	if(transition && raw_read_external) {
+		// the live part is ahead of the time and did not know about this transition
+		live_sync();
+		raw_read_time = machine().time();
+		live_run();
+	}
 }
 
 void wd_fdc_device_base::device_start()
@@ -220,6 +247,9 @@ void wd_fdc_device_base::device_start()
 	save_item(NAME(delay_int));
 	save_item(NAME(delay_cmd));
 	save_item(NAME(force_ready));
+	save_item(NAME(raw_read_external));
+	save_item(NAME(raw_read_state));
+	save_item(NAME(raw_read_time));
 
 	save_item(NAME(cur_live.tm));
 	save_item(NAME(cur_live.state));
@@ -1760,7 +1790,9 @@ void wd_fdc_device_base::live_abort()
 
 bool wd_fdc_device_base::read_one_bit(const attotime &limit)
 {
-	int bit = pll_get_next_bit(cur_live.tm, floppy, limit);
+	int bit = raw_read_external
+			? pll_get_next_bit_external(cur_live.tm, raw_read_time, limit)
+			: pll_get_next_bit(cur_live.tm, floppy, limit);
 	if(bit < 0)
 		return true;
 	cur_live.shift_reg = (cur_live.shift_reg << 1) | bit;
@@ -1844,7 +1876,11 @@ void wd_fdc_device_base::live_run(attotime limit)
 		return;
 
 	if(limit == attotime::never) {
-		if(floppy)
+		if(raw_read_external) {
+			// what comes is not known, do not go far
+			limit = machine().time() + attotime::from_usec(100);
+			t_gen->adjust(attotime::from_usec(100));
+		} else if(floppy)
 			limit = floppy->time_next_index();
 		if(limit == attotime::never) {
 			// Happens when there's no disk or if the wd is not
@@ -2606,6 +2642,11 @@ int wd_fdc_analog_device_base::pll_get_next_bit(attotime &tm, floppy_image_devic
 	return cur_pll.get_next_bit(tm, floppy, limit);
 }
 
+int wd_fdc_analog_device_base::pll_get_next_bit_external(attotime &tm, const attotime &edge, const attotime &limit)
+{
+	return cur_pll.feed_read_data(tm, (edge >= cur_pll.ctime) ? edge : attotime::never, limit);
+}
+
 bool wd_fdc_analog_device_base::pll_write_next_bit(bool bit, attotime &tm, floppy_image_device *floppy, const attotime &limit)
 {
 	return cur_pll.write_next_bit(bit, tm, floppy, limit);
@@ -2679,6 +2720,11 @@ int wd_fdc_digital_device_base::pll_get_next_bit(attotime &tm, floppy_image_devi
 	return cur_pll.get_next_bit(tm, floppy, limit);
 }
 
+int wd_fdc_digital_device_base::pll_get_next_bit_external(attotime &tm, const attotime &edge, const attotime &limit)
+{
+	return cur_pll.feed_read_data(tm, (edge >= cur_pll.ctime) ? edge : attotime::never, limit);
+}
+
 bool wd_fdc_digital_device_base::pll_write_next_bit(bool bit, attotime &tm, floppy_image_device *floppy, const attotime &limit)
 {
 	return cur_pll.write_next_bit(bit, tm, floppy, limit);
@@ -2716,8 +2762,11 @@ void wd_fdc_digital_device_base::digital_pll_t::reset(const attotime &when)
 
 int wd_fdc_digital_device_base::digital_pll_t::get_next_bit(attotime &tm, floppy_image_device *floppy, const attotime &limit)
 {
-	attotime when = floppy ? floppy->get_next_transition(ctime) : attotime::never;
+	return feed_read_data(tm, floppy ? floppy->get_next_transition(ctime) : attotime::never, limit);
+}
 
+int wd_fdc_digital_device_base::digital_pll_t::feed_read_data(attotime &tm, const attotime &when, const attotime &limit)
+{
 	/*
 	    if(!when.is_never())
 	        LOGTRANSITION("transition_time=%s\n", when.to_string());
