@@ -124,6 +124,11 @@ void vt100_video_device::device_start()
 	save_item(NAME(m_fill_lines));
 	save_item(NAME(m_is_50hz));
 	save_item(NAME(m_interlaced));
+	save_item(NAME(m_scroll_latch_valid));
+	save_item(NAME(m_notify_vblank));
+	save_item(NAME(m_last_vblank));
+	save_item(NAME(m_last_scroll));
+	save_item(NAME(m_linedoubler));
 }
 
 //-------------------------------------------------
@@ -754,17 +759,16 @@ void rainbow_video_device::video_update(bitmap_ind16 &bitmap, const rectangle &c
 
 void rainbow_video_device::notify_vblank(bool v)
 {
-	static bool v_last;
 	m_notify_vblank = v;
 
 	if (m_scroll_latch_valid)
 	{
 		// Line linking / unlinking is done during VBI (see 4.7.4 and up in VT manual).
-		if ((v == false) && (v_last == true))
+		if ((v == false) && (m_last_vblank == true))
 			m_last_scroll = m_scroll_latch;
 	}
 
-	v_last = v;
+	m_last_vblank = v;
 }
 
 void rainbow_video_device::palette_select(int choice)

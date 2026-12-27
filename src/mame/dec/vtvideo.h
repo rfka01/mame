@@ -83,6 +83,7 @@ protected:
 	required_device<palette_device> m_palette;
 
 	bool m_notify_vblank = false;
+	bool m_last_vblank = false;
 	int m_last_scroll = 0;
 
 	bool m_linedoubler = false;
