@@ -237,10 +237,38 @@ inline void upd7220_device::fifo_clear()
 	}
 
 	m_fifo_ptr = -1;
+	m_fifo_busy = attotime::zero;
 
 	m_sr &= ~UPD7220_SR_DATA_READY;
 	m_sr |= UPD7220_SR_FIFO_EMPTY;
 	m_sr &= ~UPD7220_SR_FIFO_FULL;
+}
+
+
+//-------------------------------------------------
+//  fifo_occupy / fifo_pending - the command
+//  processor takes at most one byte every four
+//  clocks from the FIFO. Bytes are executed as
+//  soon as they are written, only the status
+//  register shows them waiting.
+//-------------------------------------------------
+
+inline void upd7220_device::fifo_occupy()
+{
+	attotime const now = machine().time();
+	attotime const byte = clocks_to_attotime(4);
+
+	// a byte written to a full FIFO would be lost on the chip, it is executed here
+	m_fifo_busy = std::min(std::max(m_fifo_busy, now) + byte, now + (byte * 16));
+}
+
+inline int upd7220_device::fifo_pending() const
+{
+	attotime const now = machine().time();
+	if (m_fifo_busy <= now)
+		return 0;
+
+	return std::min<u64>((attotime_to_clocks(m_fifo_busy - now) + 3) / 4, 16);
 }
 
 
@@ -784,6 +812,7 @@ void upd7220_device::device_start()
 	save_item(NAME(m_fifo_flag));
 	save_item(NAME(m_fifo_ptr));
 	save_item(NAME(m_fifo_dir));
+	save_item(NAME(m_fifo_busy));
 	save_item(NAME(m_bitmap_mod));
 	save_item(NAME(m_screen_clock));
 	save_item(NAME(m_dma_type));
@@ -1643,6 +1672,12 @@ uint8_t upd7220_device::read(offs_t offset)
 		/* status register */
 		data = m_sr;
 
+		int const pending = fifo_pending();
+		if (pending > 0)
+			data &= ~UPD7220_SR_FIFO_EMPTY;
+		if (pending == 16)
+			data |= UPD7220_SR_FIFO_FULL;
+
 		/* TODO: timing of these */
 		m_sr &= ~UPD7220_SR_DRAWING_IN_PROGRESS;
 	}
@@ -1670,6 +1705,7 @@ void upd7220_device::write(offs_t offset, uint8_t data)
 		queue(data, 0);
 	}
 
+	fifo_occupy();
 	process_fifo();
 }
 

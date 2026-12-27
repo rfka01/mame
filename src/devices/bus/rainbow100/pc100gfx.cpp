@@ -37,11 +37,7 @@ SCREEN 1 vs. SCREEN 2 IN EMULATION
    If you select MONO_MONITOR via DIP, output from GDC will appear on screen 2 in 16 shades of grey.
    The type of monochrome monitor (VR-210 A, B or C) is selectable via another DIP (coarsly simulates a phosphor color).
 
-BUGS
-- GDC diagnostic disk fails on 1 of 13 tests (test 4).
-
-Details
-(7220) : incorrect fifo stati are handed out (GDC reports FIFO_EMPTY instead of _FULL when quick test #4 floods the queue)
+The 13 tests of the GDC diagnostic disk pass.
 
 UNIMPLEMENTED:
 - Rainbow 100 A palette quirks (2 bit palette... applies to certain modes only)

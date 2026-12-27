@@ -119,6 +119,8 @@ private:
 	inline void writeword(offs_t address, uint16_t data);
 	inline void fifo_clear();
 	inline int fifo_param_count();
+	inline void fifo_occupy();
+	inline int fifo_pending() const;
 	inline void fifo_set_direction(int dir);
 	inline void queue(uint8_t data, int flag);
 	inline void dequeue(uint8_t *data, int *flag);
@@ -183,6 +185,7 @@ private:
 	int m_fifo_flag[16];              // FIFO flag queue
 	int m_fifo_ptr;                   // FIFO pointer
 	int m_fifo_dir;                   // FIFO direction
+	attotime m_fifo_busy;             // time at which the bytes written so far have left the FIFO
 
 	uint8_t m_mode;                   // mode of operation
 
