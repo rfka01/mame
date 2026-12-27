@@ -190,6 +190,15 @@ void wd2010_device::device_start()
 	m_deassert_read_timer = timer_alloc(FUNC(wd2010_device::deassert_read), this);
 	m_next_sector_timer =  timer_alloc(FUNC(wd2010_device::next_sector), this);
 	m_present_cylinder = 0; // start somewhere
+
+	std::fill(std::begin(m_task_file), std::end(m_task_file), 0);
+	is_buffer_ready = false;
+
+	save_item(NAME(m_status));
+	save_item(NAME(m_error));
+	save_item(NAME(m_task_file));
+	save_item(NAME(is_buffer_ready));
+	save_item(NAME(m_present_cylinder));
 }
 
 
