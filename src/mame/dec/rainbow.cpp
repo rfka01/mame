@@ -40,8 +40,7 @@ To create a DEC RD50/ST506 compatible image (153 cylinders, 4 heads, 16 sectors,
 >chdman createhd -c none -chs 153,4,16 -ss 512 -o RD50_ST506.chd
 NOTE: use -c none parameter for no compression. No more than 8 heads or 1024 cylinders.
 
-Some BUGS remain: BIOS autoboot doesnt work at all. It is not possible to boot from a properly formatted
- winchester with "W" (CPU crash). So there's an issue with the secondary boot loader (for hard disks)...
+Some BUGS remain: BIOS autoboot doesnt work at all. Booting from a properly formatted winchester with "W" works.
 
 CTRL-SETUP (soft reboot) always triggers ERROR 19 (64 K RAM err.). One explanation is that ZFLIP/ZRESET is
 handled wrongly, so shared mem. just below $8000 is tainted by Z80 stack data. A reentrance problem?
@@ -600,6 +599,8 @@ protected:
 
 	int m_bdl_irq;
 	int m_hdc_buf_offset;
+	bool m_hdc_buf_hold;
+	attotime m_hdc_buf_ready_time;
 
 	bool m_hdc_index_latch;
 	bool m_hdc_step_latch;
@@ -1557,6 +1558,7 @@ void rainbow_base_state::hdc_reset()
 	update_bundle_irq(); // reset INTRQ
 
 	m_hdc_buf_offset = 0;
+	m_hdc_buf_hold = false;
 	m_hdc_direction = 0;
 
 	m_hdc->buffer_ready(false);
@@ -1789,6 +1791,18 @@ uint8_t rainbow_base_state::hd_status_60_r()
 	int data = m_hdc_buffer[m_hdc_buf_offset];
 	//logerror("HARD DISK DISK BUFFER: READ offset %04x | data = %02x\n", m_hdc_buf_offset, data); // ! DO NOT CHANGE ORDER !
 
+	// SET BUFFER READY ends a READ SECTOR command, and the WD1010 resets the buffer counter then.
+	// The boot ROM shows that this takes a while: 60 us after SET BUFFER READY it checks the first
+	// byte (0x90, at F4000 + 08A0), and then reads all 512 bytes to 0000:1000. The code there relies
+	// on its own offsets, so the second read has to return the first byte again. The loader on the
+	// hard disk waits for 480 us, and gets the first byte only once. The exact time is not known.
+	if (m_hdc_buf_hold)
+	{
+		m_hdc_buf_hold = false;
+		if ((machine().time() - m_hdc_buf_ready_time) < attotime::from_usec(200))
+			return data;
+	}
+
 	m_hdc_buf_offset += 1;
 	if (m_hdc_buf_offset >= 1024) // 1 K enforced by controller
 	{
@@ -1896,6 +1910,8 @@ void rainbow_base_state::hd_status_68_w(uint8_t data)
 		switch_off_timer->adjust(attotime::from_msec(500));
 
 		m_hdc->buffer_ready(true);
+		m_hdc_buf_hold = true;
+		m_hdc_buf_ready_time = machine().time();
 	}
 }
 
@@ -2008,6 +2024,7 @@ void rainbow_base_state::hdc_bdrq(int state)
 	if (state == 1 && old_state == 0)
 	{
 		hdc_buffer_counter_reset();
+		m_hdc_buf_hold = false;
 
 		m_bdl_irq = state;
 		update_bundle_irq(); // TRIGGER AN INTERRUPT
