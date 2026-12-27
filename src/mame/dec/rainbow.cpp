@@ -51,6 +51,7 @@ Occassionally, ERROR 13 -keyboard stuck- appears (for reasons yet unknown).
 COLOR GRAPHICS OPTION: see bus/rainbow100/pc100gfx.cpp
 RD51 HARD DISK CONTROLLER: see bus/rainbow100/rd51.cpp
 CORVUS HARD DISKS: see bus/rainbow100/corvus.cpp
+CLIKCLOK REAL TIME CLOCK: see bus/rainbow100/clikclok.cpp
 
 
 CURRENTY UNEMULATED
@@ -247,6 +248,7 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 
 #include "machine/z80sio.h"
 #include "bus/rainbow100/bundle.h"
+#include "bus/rainbow100/clock.h"
 #include "bus/rainbow100/graphics.h"
 #include "bus/rs232/rs232.h"
 #include "machine/clock.h"
@@ -260,7 +262,6 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 #include "machine/timer.h"
 #include "machine/ram.h"
 
-#include "machine/ds1215.h"
 #include "emupal.h"
 #include "screen.h"
 
@@ -268,19 +269,6 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 
 
 namespace {
-
-#define RTC_ENABLED
-// Tested drivers (from Suitable Solutions distribution disk and Latrobe archive), preferred first -
-// File.........Version / author ------------------- YY/YYYY ----- Read only RTC_BASE ---- Platform
-// RBCLIK21.COM Author: Vincent Esser. With source.. 4 digits (Y2K)..Y.......$fc000/fe000..100-B (default cfg.)
-// CLIKA.COM .. V1.03A (C) 1987 Suitable Solutions.. 2 digits........N (*)...$ed000........100-A
-// CLIKCLOK.COM V1.01 (C) 1986,87 Suitable Solutions 2 digits........N (*)...$fc000/fe000..100-B (default   " )
-// CLIKF4.COM . V1.0  (C) 1986 Suitable Solutions... 2 digits........N (*)...$f4000........100-B (alternate " )
-// (*)   Time or date changes are not persistent in emulation. To prove the setter works, changes are logged.
-
-// (Y2K) DS1315 unit only holds 2 digits, so Vincent Esser's freeware employs a windowing technique.
-//       While Suitable's DOS 3.10 accepts dates > 2000, don't take that for granted with software from the 80s.
-//  Model B can have an RTC mapped at 0xF4000 instead - ClikClok V1.0 / CLIKF4.COM
 
 // ----------------------------------------------------------------------------------------------
 // Power good signal from the PSU (AC_OK), a guess:
@@ -306,7 +294,6 @@ public:
 		m_inp4(*this, "W18"),
 		m_mono_type(*this, "MONO_MONITOR_TYPE"),
 		m_inp10(*this, "J17"),
-		m_inp11(*this, "CLIKCLOK"),
 		m_monitor_config(*this, "MONITOR_CONFIGURATION"),
 
 		m_crtc(*this, "vt100_video"),
@@ -333,6 +320,7 @@ public:
 		m_p_nvram(*this, "nvram"),
 
 		m_bundle(*this, "bundle"),
+		m_clock(*this, "clock"),
 		m_graphics(*this, "graphics"),
 
 		m_digits(*this, "digit%u", 0U),
@@ -399,9 +387,6 @@ protected:
 	void kbd_rxready_w(int state);
 	void kbd_txready_w(int state);
 
-	uint8_t rtc_reset();
-	uint8_t rtc_enable();
-
 	void mpsc_irq(int state);
 	void comm_bitrate_w(uint8_t data);
 	void printer_bitrate_w(uint8_t data);
@@ -454,7 +439,6 @@ protected:
 	required_ioport m_inp4;
 	required_ioport m_mono_type;
 	required_ioport m_inp10;
-	required_ioport m_inp11;
 	required_ioport m_monitor_config;
 	required_device<rainbow_video_device> m_crtc;
 	required_device<cpu_device> m_i8088;
@@ -477,6 +461,7 @@ protected:
 	required_shared_ptr<uint8_t> m_p_nvram;
 
 	required_device<rainbow_bundle_slot_device> m_bundle;
+	required_device<rainbow_clock_slot_device> m_clock;
 	required_device<rainbow_graphics_slot_device> m_graphics;
 
 	output_finder<2> m_digits;
@@ -545,51 +530,47 @@ class rainbow_modela_state : public rainbow_base_state
 {
 public:
 	rainbow_modela_state(const machine_config &mconfig, device_type type, const char *tag) :
-		rainbow_base_state(mconfig, type, tag),
-		m_rtc(*this, "rtc")
+		rainbow_base_state(mconfig, type, tag)
 	{
 	}
 
 	void rainbow_modela(machine_config &config);
 
 private:
+	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
 
 	void rainbow8088_map(address_map &map) ATTR_COLD;
 	void rainbow8088_io(address_map &map) ATTR_COLD;
 
 	void ext_ram_w(offs_t offset, uint8_t data);
-	uint8_t rtc_r(offs_t offset);
-	void rtc_w(offs_t offset, uint8_t data);
+	uint8_t vol_ram_r(offs_t offset);
+	void vol_ram_w(offs_t offset, uint8_t data);
 	void irq_hi_w(int state);
 	uint8_t system_parameter_r();
-
-	required_device<ds1215_device> m_rtc;
 };
 
 class rainbow_modelb_state : public rainbow_base_state
 {
 public:
 	rainbow_modelb_state(const machine_config &mconfig, device_type type, const char *tag) :
-		rainbow_base_state(mconfig, type, tag),
-		m_rtc(*this, "rtc")
+		rainbow_base_state(mconfig, type, tag)
 	{
 	}
 
 	void rainbow_modelb(machine_config &config);
 
 private:
+	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
 
 	void rainbow8088_map(address_map &map) ATTR_COLD;
 	void rainbow8088_io(address_map &map) ATTR_COLD;
 
 	void ext_ram_w(offs_t offset, uint8_t data);
-	uint8_t rtc_r(offs_t offset);
+	uint8_t rom_r(offs_t offset);
 	void irq_hi_w(int state);
 	uint8_t system_parameter_r();
-
-	required_device<ds1216e_device> m_rtc;
 };
 
 void rainbow_base_state::floppy_formats(format_registration &fr)
@@ -684,13 +665,6 @@ void rainbow_modela_state::rainbow8088_map(address_map &map)
 {
 	rainbow8088_base_map(map);
 	map(0x00000, 0xcffff).rw(FUNC(rainbow_modela_state::ext_ram_r), FUNC(rainbow_modela_state::ext_ram_w));
-
-#ifdef RTC_ENABLED
-	// *********************************** / DS1315 'PHANTOM CLOCK' IMPLEMENTATION FOR 'DEC-100-A' ***************************************
-	map(0xed000, 0xed000).r(FUNC(rainbow_modela_state::rtc_r));
-	map(0xed0fe, 0xed0ff).w(FUNC(rainbow_modela_state::rtc_w));
-	// *********************************** / DS1315 'PHANTOM CLOCK' IMPLEMENTATION FOR 'DEC-100-A' ***************************************
-#endif
 }
 
 // DEC-100-B probes until a 'flaky' area is found (BOOT ROM around F400:0E04).
@@ -699,13 +673,6 @@ void rainbow_modelb_state::rainbow8088_map(address_map &map)
 {
 	rainbow8088_base_map(map);
 	map(0x00000, 0xdffff).rw(FUNC(rainbow_modelb_state::ext_ram_r), FUNC(rainbow_modelb_state::ext_ram_w));
-
-#ifdef RTC_ENABLED
-	// *********************************** / DS1315 'PHANTOM CLOCK' IMPLEMENTATION FOR 'DEC-100-B' ***************************************
-	// No address space needed ( -> IRQs must be disabled to block ROM accesses during reads ).
-	map(0xfc000, 0xfe104).r(FUNC(rainbow_modelb_state::rtc_r));
-	// *********************************** / DS1315 'PHANTOM CLOCK' IMPLEMENTATION FOR 'DEC-100-B' ***************************************
-#endif
 }
 
 void rainbow_base_state::rainbow8088_base_io(address_map &map)
@@ -817,11 +784,6 @@ static INPUT_PORTS_START(rainbow100b_in)
 	PORT_DIPSETTING(0x03, "AMBER (VR201-C)")
 
 	// FLOPPY, BUNDLE, GRAPHICS affect 'system_parameter_r':
-
-	PORT_START("CLIKCLOK") // DS1315 RTC
-	PORT_DIPNAME(0x01, 0x00, "REAL TIME CLOCK (CLIKCLOK)") PORT_TOGGLE
-	PORT_DIPSETTING(0x00, DEF_STR(Off))
-	PORT_DIPSETTING(0x01, DEF_STR(On))
 
 	// W13 - W18 are used for factory tests and affect the boot process -
 	PORT_START("W13")
@@ -1295,61 +1257,41 @@ void rainbow_modelb_state::ext_ram_w(offs_t offset, uint8_t data)
 			m_i8088->pulse_input_line(INPUT_LINE_NMI, attotime::zero);
 }
 
-// ------------------------ClikClok (for 100-A; DS1315) ------------------------------------------
-// Version for 100-A plugs into NVRAM chip socket. There is a socket on the ClikClok for the NVRAM
-
-// Requires a short program from the Suitable Solutions ClikClok distribution disk (CLIKA.COM)
-// - also needed to set time/date (*).                   Reads $ed000, writes ed0fe/ed0ff.
-void rainbow_modela_state::rtc_w(offs_t offset, uint8_t data)
+// A clock add-on sits between the system module and the NVRAM (100-A) or the upper firmware ROM (100-B)
+void rainbow_modela_state::machine_start()
 {
-	if (m_inp11->read() == 0x01) // if enabled...
-	{
-		if (m_rtc->ceo_r())
-		{
-			m_rtc->write(offset & 0x01);
+	rainbow_base_state::machine_start();
 
-			return;
-		}
-
-		m_rtc->write(offset & 0x01);
-	}
-
-	m_p_vol_ram[0xfe + offset] = data;  // Poke value into VOL_RAM.
+	if (m_clock->present())
+		m_i8088->space(AS_PROGRAM).install_readwrite_handler(0xed000, 0xed0ff,
+				emu::rw_delegate(*this, FUNC(rainbow_modela_state::vol_ram_r)),
+				emu::rw_delegate(*this, FUNC(rainbow_modela_state::vol_ram_w)));
 }
 
-// ------------------------ClikClok (for 100-B; DS1315)  ------------------------------------------------
-// Add-on hardware, occupies one of the EPROM sockets of the 100-B. TODO: check address decoders on board
-// Requires CLIKCLOK.COM or RBCLIK21.COM (freeware from Latrobe).                       Uses FC000/FE000.
-uint8_t rainbow_modela_state::rtc_r(offs_t offset)
+uint8_t rainbow_modela_state::vol_ram_r(offs_t offset)
 {
-	if (m_inp11->read() == 0x01) // if enabled...
-	{
-		if (offset == 0x00) // read time/date from 0xED000 (ClikClok for 100-A)
-		{
-			if (m_rtc->ceo_r())
-				return m_rtc->read();
-			else
-				m_rtc->read();
-		}
-	}
-
-	return m_p_vol_ram[offset];  // return volatile RAM
+	return m_clock->read(offset, m_p_vol_ram[offset]);
 }
 
-uint8_t rainbow_modelb_state::rtc_r(offs_t offset)
+void rainbow_modela_state::vol_ram_w(offs_t offset, uint8_t data)
 {
-	if (m_inp11->read() == 0x01) // if enabled...
-	{
-		if (m_rtc->ceo_r())
-			return m_rtc->read(offset);
-		else
-			m_rtc->read(offset);
-	}
-
-	uint8_t *rom = memregion("maincpu")->base();
-	return rom[0xfc000 + offset];  // return ROM
+	if (m_clock->write(offset, data))
+		m_p_vol_ram[offset] = data;
 }
-// ------------------------/ ClikClok (for model B; DS1315)  -------------------------------
+
+void rainbow_modelb_state::machine_start()
+{
+	rainbow_base_state::machine_start();
+
+	if (m_clock->present())
+		m_i8088->space(AS_PROGRAM).install_read_handler(0xf8000, 0xfffff,
+				emu::rw_delegate(*this, FUNC(rainbow_modelb_state::rom_r)));
+}
+
+uint8_t rainbow_modelb_state::rom_r(offs_t offset)
+{
+	return m_clock->read(offset & 0x3fff, memregion("maincpu")->base()[0xf8000 + offset]);
+}
 
 
 // Interrupt request from the RD51 controller or the extended communications option
@@ -2063,7 +2005,7 @@ void rainbow_modela_state::rainbow_modela(machine_config &config)
 	RAM(config, m_ram).set_default_size("64K").set_extra_options("64K,128K,192K,256K,320K,384K,448K,512K,576K,640K,704K,768K");
 	m_kbd8251->dtr_handler().set(FUNC(rainbow_modela_state::irq_hi_w));
 
-	DS1215(config, m_rtc); // DS1315 (ClikClok for DEC-100 B)   * OPTIONAL *
+	RAINBOW_CLOCK_SLOT(config, m_clock, rainbow100a_clock_cards, nullptr);
 }
 
 void rainbow_modelb_state::rainbow_modelb(machine_config &config)
@@ -2074,7 +2016,7 @@ void rainbow_modelb_state::rainbow_modelb(machine_config &config)
 	RAM(config, m_ram).set_default_size("128K").set_extra_options("128K,192K,256K,320K,384K,448K,512K,576K,640K,704K,768K,832K,896K");
 	m_kbd8251->dtr_handler().set(FUNC(rainbow_modelb_state::irq_hi_w));
 
-	DS1216E(config, m_rtc); // DS1315 (ClikClok for DEC-100 B)   * OPTIONAL *
+	RAINBOW_CLOCK_SLOT(config, m_clock, rainbow100b_clock_cards, nullptr);
 }
 
 //----------------------------------------------------------------------------------------

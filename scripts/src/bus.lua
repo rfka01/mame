@@ -5316,6 +5316,7 @@ end
 ---------------------------------------------------
 --
 --@src/devices/bus/rainbow100/bundle.h,BUSES["RAINBOW100"] = true
+--@src/devices/bus/rainbow100/clock.h,BUSES["RAINBOW100"] = true
 --@src/devices/bus/rainbow100/graphics.h,BUSES["RAINBOW100"] = true
 ---------------------------------------------------
 
@@ -5323,6 +5324,10 @@ if BUSES["RAINBOW100"] then
 	files {
 		MAME_DIR .. "src/devices/bus/rainbow100/bundle.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/bundle.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/clikclok.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/clikclok.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/clock.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/clock.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/corvus.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/corvus.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.cpp",
