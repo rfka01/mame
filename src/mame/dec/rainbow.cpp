@@ -334,6 +334,7 @@ public:
 protected:
 	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
+	virtual void device_post_load() override ATTR_COLD;
 
 	TIMER_CALLBACK_MEMBER(command_tick);
 	TIMER_CALLBACK_MEMBER(watchdog_tick);
@@ -613,6 +614,7 @@ void rainbow_base_state::machine_start()
 	save_item(NAME(m_hld));
 
 	m_screen_blank = false;
+	m_onboard_video_selected = true;
 
 	auto *printer_port = subdevice<rs232_port_device>("printer");
 	printer_port->write_dtr(0);
@@ -636,6 +638,25 @@ void rainbow_base_state::machine_start()
 	save_item(NAME(m_irq_high));
 	save_item(NAME(m_irq_mask));
 	save_item(NAME(m_i8088_int_vector));
+	save_item(NAME(m_mpsc_irq));
+	save_item(NAME(m_onboard_video_selected));
+	save_item(NAME(m_screen_blank));
+	save_item(NAME(m_int88));
+	save_item(NAME(m_intz80));
+	save_item(NAME(m_z80_halted));
+	save_item(NAME(m_z80_diskcontrol));
+	save_item(NAME(m_diagnostic));
+	save_item(NAME(m_present_drive));
+	save_item(NAME(m_power_good));
+}
+
+void rainbow_base_state::device_post_load()
+{
+	driver_device::device_post_load();
+
+	// the floppy controller does not save which drive is connected to it
+	m_floppy = (m_present_drive != INVALID_DRIVE) ? m_floppies[m_present_drive]->get_device() : nullptr;
+	m_fdc->set_floppy(m_floppy);
 }
 
 
