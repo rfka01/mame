@@ -13,8 +13,9 @@
                bit 1   DIRC   0 = controller to host, 1 = host to controller
 
     The register layout is taken from the drivers on the Corvus Constellation
-    II disks for the Rainbow.  CLINK86F waits until both bits are clear before
-    it reads an answer, but only checks bit 0 before it writes.
+    II disks for the Rainbow and from the source of the older CP/M 1.x driver
+    (CLINK86.A86 in drcdutil.td0).  Both wait until the two bits are clear
+    before they read an answer, but only check bit 0 before they write.
 
     Usage: -bundle corvus -hard1 corvus11.chd
 
@@ -31,6 +32,16 @@
        password is HAI.  Choose I (initialize) and accept all defaults.
     4) From now on CLINK86F and LOGON with the name DRBCPUSER mount the CP/M
        volume as drive E.
+
+    To set up the 11 MB drive for CP/M 1.0 with drcdutil.td0:
+    1) Boot CP/M 1.0 with drcdutil in drive A and a copy of the CP/M disk in
+       drive B, and enter B:SUBMIT A:HINSTALL.  The last PIP command does not
+       work because it lacks the drive; use PIP B:PRMTVPVT.SYS=A:HPRMTVPV.SYS
+    2) The drive must have been formatted.  Boot the new CP/M disk and start
+       PUTGET.  Choose F (fill), drive 1, byte E5, and write 64 sectors at 2320
+       and 64 sectors at 48592.  This clears the two directories.
+    3) CLINK2TN mounts the two volumes as drives E and F.  It is needed after
+       each start.  CLINK2FV and CLINK2TW are for 6 MB and 20 MB drives.
 
     TODO:
     - No picture or schematic of the card has been found.  The ports are those
