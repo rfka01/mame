@@ -5315,15 +5315,20 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/bus/rainbow100/bundle.h,BUSES["RAINBOW100"] = true
 --@src/devices/bus/rainbow100/graphics.h,BUSES["RAINBOW100"] = true
 ---------------------------------------------------
 
 if BUSES["RAINBOW100"] then
 	files {
+		MAME_DIR .. "src/devices/bus/rainbow100/bundle.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/bundle.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/pc100gfx.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/pc100gfx.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/rd51.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/rd51.h",
 	}
 end
 

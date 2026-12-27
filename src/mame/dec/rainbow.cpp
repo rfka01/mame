@@ -85,6 +85,7 @@ Parameters for initialization can be taken from Chapter 2 of the Disk System Ins
 
 
 COLOR GRAPHICS OPTION: see bus/rainbow100/pc100gfx.cpp
+RD51 HARD DISK CONTROLLER: see bus/rainbow100/rd51.cpp
 
 
 CURRENTY UNEMULATED
@@ -278,10 +279,10 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 #include "imagedev/floppy.h"
 
 #include "imagedev/harddriv.h"
-#include "machine/wd2010.h"
 #include "machine/corvushd.h"
 
 #include "machine/z80sio.h"
+#include "bus/rainbow100/bundle.h"
 #include "bus/rainbow100/graphics.h"
 #include "bus/rs232/rs232.h"
 #include "machine/clock.h"
@@ -303,10 +304,6 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 
 
 namespace {
-
-#define RD51_MAX_HEAD 8
-#define RD51_MAX_CYLINDER 1024
-#define RD51_SECTORS_PER_TRACK 17
 
 #define RTC_ENABLED
 // Tested drivers (from Suitable Solutions distribution disk and Latrobe archive), preferred first -
@@ -343,8 +340,7 @@ public:
 		m_inp2(*this, "W14"),
 		m_inp3(*this, "W15"),
 		m_inp4(*this, "W18"),
-		m_inp5(*this, "DEC_HARD_DISK"), // DO NOT CHANGE ORDER
-		m_inp6(*this, "CORVUS_HARD_DISKS"), // DO NOT CHANGE ORDER
+		m_inp6(*this, "CORVUS_HARD_DISKS"),
 		m_mono_type(*this, "MONO_MONITOR_TYPE"),
 		m_inp10(*this, "J17"),
 		m_inp11(*this, "CLIKCLOK"),
@@ -358,7 +354,6 @@ public:
 
 		m_fdc(*this, FD1793_TAG),
 		m_floppies(*this, FD1793_TAG ":%u", 0U),
-		m_hdc(*this, "hdc"),
 		m_corvus_hdc(*this, "corvus"),
 
 		m_mpsc(*this, "mpsc"),
@@ -375,6 +370,7 @@ public:
 		m_p_vol_ram(*this, "vol_ram"),
 		m_p_nvram(*this, "nvram"),
 
+		m_bundle(*this, "bundle"),
 		m_graphics(*this, "graphics"),
 
 		m_digits(*this, "digit%u", 0U),
@@ -419,29 +415,8 @@ protected:
 	uint8_t share_z80_m1_r(offs_t offset);
 	void share_z80_w(offs_t offset, uint8_t data);
 
-	// 'RD51' MFM CONTROLLER (WD1010) *************************************
-	uint8_t hd_csr_r();
-	void hd_csr_w(uint8_t data);
-	uint8_t hd_status_60_r(); // TRI STATE DATA PORT (R/W)
-	void hd_status_60_w(uint8_t data);
-
-	uint8_t hd_status_68_r(); // EXTRA REGISTER 0x68 (R/W 8088)
-	void hd_status_68_w(uint8_t data);
-
-	uint8_t hd_status_69_r(); // EXTRA REGISTER 0x69 (R/- 8088)
-
 	void bundle_irq(int state);
-	void hdc_bdrq(int state);  // BUFFER DATA REQUEST (FROM WD)
-	void hdc_bcr(int state);   // BUFFER COUNTER RESET (FROM WD)
-
-	void hdc_step(int state);
-	void hdc_direction(int state);
-
-	void hdc_read_sector(int state);
-	void hdc_write_sector(int state);
-
-	int hdc_drive_ready();
-	int hdc_write_fault();
+	void bundle_activity(int state);
 
 	uint8_t corvus_status_r();
 
@@ -487,7 +462,7 @@ protected:
 	IRQ_CALLBACK_MEMBER(irq_callback);
 	IRQ_CALLBACK_MEMBER(z80_acknowledge_irq);
 
-	TIMER_DEVICE_CALLBACK_MEMBER(hd_motor_tick);
+	TIMER_DEVICE_CALLBACK_MEMBER(motor_tick);
 
 	static void floppy_formats(format_registration &fr);
 
@@ -515,7 +490,6 @@ protected:
 	required_ioport m_inp2;
 	required_ioport m_inp3;
 	required_ioport m_inp4;
-	required_ioport m_inp5;
 	required_ioport m_inp6;
 	required_ioport m_mono_type;
 	required_ioport m_inp10;
@@ -528,8 +502,6 @@ protected:
 
 	required_device<fd1793_device> m_fdc;
 	required_device_array<floppy_connector, 4> m_floppies;
-	optional_device<wd2010_device> m_hdc;
-
 	required_device<corvus_hdc_device> m_corvus_hdc;
 
 	required_device<upd7201_device> m_mpsc;
@@ -544,6 +516,7 @@ protected:
 	required_shared_ptr<uint8_t> m_p_vol_ram;
 	required_shared_ptr<uint8_t> m_p_nvram;
 
+	required_device<rainbow_bundle_slot_device> m_bundle;
 	required_device<rainbow_graphics_slot_device> m_graphics;
 
 	output_finder<2> m_digits;
@@ -562,15 +535,6 @@ protected:
 	uint8_t m_prt_txd = 1, m_prt_rcv = 1;
 	uint8_t m_kbd_txd = 1, m_kbd_rcv = 1;
 	void update_8088_irqs();
-
-	void update_bundle_irq(); // RD51 or COMM.OPTION!
-	int do_write_sector();
-	void hdc_buffer_counter_reset();
-	void hdc_csr_access();
-	TIMER_CALLBACK_MEMBER(hdc_brdy_tick);
-	void hdc_reset();
-
-	harddisk_image_device *rainbow_hdc_file(int ref);
 
 	bool m_onboard_video_selected;   // (internal switch, on board video to mono out)
 	bool m_screen_blank;
@@ -600,21 +564,6 @@ protected:
 	uint8_t m_irq_high;
 	uint8_t m_i8088_int_vector;
 	uint32_t m_irq_mask;
-
-	int m_bdl_irq;
-	int m_hdc_buf_offset;
-	bool m_hdc_drq_latch;
-	emu_timer *m_hdc_brdy_timer;
-
-	bool m_hdc_index_latch;
-	bool m_hdc_step_latch;
-	int m_hdc_direction;
-	bool m_hdc_write_gate;
-
-	bool m_hdc_drive_ready;
-	bool m_hdc_write_fault;
-
-	uint8_t m_hdc_buffer[2048];
 
 	bool m_power_good;
 	emu_timer   *cmd_timer;
@@ -712,8 +661,6 @@ void rainbow_base_state::machine_start()
 
 	switch_off_timer = timer_alloc(FUNC(rainbow_base_state::switch_off_tick), this);
 	switch_off_timer->adjust(attotime::from_msec(10));
-
-	m_hdc_brdy_timer = timer_alloc(FUNC(rainbow_base_state::hdc_brdy_tick), this);
 
 	m_head_load_timer = timer_alloc(FUNC(rainbow_base_state::head_load_tick), this);
 	m_floppy = nullptr;
@@ -852,40 +799,7 @@ void rainbow_base_state::rainbow8088_base_io(address_map &map)
 	// 0x60 -> 0x6f ***** EXTENDED COMM. OPTION / Option Select 2.
 	// ===========================================================
 	// 0x60 -> 0x6f ***** RD51 HD. CONTROLLER   / Option Select 2.
-	map(0x60, 0x67).rw(m_hdc, FUNC(wd2010_device::read), FUNC(wd2010_device::write)).mirror(0x100);
-	map(0x68, 0x68).rw(FUNC(rainbow_base_state::hd_status_68_r), FUNC(rainbow_base_state::hd_status_68_w));
-	map(0x69, 0x69).r(FUNC(rainbow_base_state::hd_status_69_r));
-	// ===========================================================
-	// THE RD51 CONTROLLER: WD1010AL - 00 (WDC '83)
-	// + 2 K x 8 SRAM (SY2128-4 or Japan 8328) 21-17872-01
-	// + 74(L)Sxxx glue logic (drive/head select, buffers etc.)
-	// + 10 Mhz Quartz (/2)
-	// SERVICE JUMPERS (not to be removed for normal operation):
-	//   JUMPER "W1" : bridge between 10 Mhz master clock and board
-	//   JUMPER "W2" : bridges SYNC within Read Data Circuit
-	//   JUMPER "W3" : bridges 'drive read data' (from hard disk)
-	// Later RD51 boards (> '83 week 28 ?) have no jumpers at all.
-	// ===========================================================
-	// DEC RD TYPE (MByte) CYL ---- HEADS ---- MODEL (typical)
-	// DEC RD50 (5 Mbyte): 153 cyl. 4 heads -- ST506
-	// DEC RD51(10 Mbyte); 306 cyl. 4 heads -- ST412
-	// DEC RD31(20 Mbyte); 615 cyl. 4 heads -- ST225
-	// DEC RD52(32 Mbyte); 512 cyl. 8 heads -- Q540  [!]
-	// DEC RD32(40 Mbyte); 820 cyl. 6 heads -- ST251 [!]
-	// DEC RD53(67 Mbyte); 1024 cyl.8 heads -- 1325  [!]
-	// [!] More than 4 heads. Prepare with WUTIL and / or DSKPREP.
-
-	// SIZE RESTRICTIONS
-	// * HARDWARE:
-	//      WD1010 controller has a built-in limit of 8 heads / 1024 cylinders.
-	// * BOOT LOADERS:
-	//   - the DEC boot loader (and FDISK from DOS 3.10) initially allowed a maximum hard disc size of 20 MB.
-	//   - the custom boot loader that comes with 'WUTIL 3.2' allows 117 MB and 8 surfaces.
-	// * SOFTWARE:
-	//   - MS-DOS 2 allows a maximum partition size of 16 MB (sizes > 15 MB are incompatible to DOS 3)
-	//     [ no more than 4 partitions of 8 MB size on one hard disk possible ]
-	//   - MS-DOS 3 - and Concurrent CPM - have a global 32 MB (1024 cylinder) limit
-	//   - a CP/M-86-80 partition can have up to 8 MB (all CP/M partitions together must not exceed 10 MB)
+	map(0x60, 0x6f).mirror(0x100).rw(m_bundle, FUNC(rainbow_bundle_slot_device::sel2_r), FUNC(rainbow_bundle_slot_device::sel2_w));
 	// ===========================================================
 	// 0x70 -> 0x7f ***** Option Select 4
 	// ===========================================================
@@ -945,12 +859,6 @@ static INPUT_PORTS_START(rainbow100b_in)
 
 	// FLOPPY, BUNDLE, GRAPHICS affect 'system_parameter_r':
 
-	// EXT.COMM.card -or- RD51 HD. controller (marketed later).
-	PORT_START("DEC_HARD_DISK") // BUNDLE_OPTION
-	PORT_DIPNAME(0x01, 0x00, "DEC HARD DISK (#1)") PORT_TOGGLE
-	PORT_DIPSETTING(0x00, DEF_STR(Off))
-	PORT_DIPSETTING(0x01, DEF_STR(On))
-
 	PORT_START("CORVUS_HARD_DISKS")
 	PORT_DIPNAME(0x01, 0x00, "CORVUS HARD DISKS (#2 to #5)") PORT_TOGGLE
 	PORT_DIPSETTING(0x00, DEF_STR(Off))
@@ -1005,44 +913,8 @@ void rainbow_base_state::machine_reset()
 	m_watchdog_enabled = false;
 	update_watchdog();
 
-	//  *********** HARD DISK CONTROLLERS...
+	// *********** CORVUS HARD DISK CONTROLLER
 	address_space &io = m_i8088->space(AS_IO);
-	if (m_inp5->read() == 0x01) // ...PRESENT?
-	{
-		// Install 8088 read / write handler
-		io.unmap_readwrite(0x60, 0x60);
-		io.install_read_handler(0x60, 0x60, read8smo_delegate(*this, FUNC(rainbow_base_state::hd_status_60_r)));
-		io.install_write_handler(0x60, 0x60, write8smo_delegate(*this, FUNC(rainbow_base_state::hd_status_60_w)));
-
-		io.install_read_handler(0x67, 0x67, read8smo_delegate(*this, FUNC(rainbow_base_state::hd_csr_r)));
-		io.install_write_handler(0x67, 0x67, write8smo_delegate(*this, FUNC(rainbow_base_state::hd_csr_w)));
-
-		hdc_reset();
-		m_hdc_drive_ready = true;
-		m_hdc_write_fault = false;
-
-		harddisk_image_device *local_hard_disk;
-		local_hard_disk = rainbow_hdc_file(0); // one hard disk for now.
-
-		m_leds[0] = 0;
-		switch_off_timer->adjust(attotime::from_msec(500));
-
-		if (local_hard_disk)
-		{
-			const auto &info = local_hard_disk->get_info();
-			m_leds[0] = 1;
-
-			uint32_t max_sector = (info.cylinders) * (info.heads) * (info.sectors);
-			popmessage("DEC %u (%3.2f) MB HARD DISK MOUNTED.\nGEOMETRY: %d HEADS (1..%d ARE OK).\n%d CYLINDERS (151 to %d ARE OK).\n%d SECTORS / TRACK (up to %d ARE OK). \n%d BYTES / SECTOR (128 to 1024 ARE OK).\n",
-					   max_sector * info.sectorbytes / 1000000,
-					   (float)max_sector * (float)info.sectorbytes / 1048576.0f,
-					   info.heads, RD51_MAX_HEAD,
-					   info.cylinders, RD51_MAX_CYLINDER,
-					   info.sectors, RD51_SECTORS_PER_TRACK,
-					   info.sectorbytes);
-		}
-	}
-
 	if (m_inp6->read() == 0x00) // Unmap port if Corvus not present
 			io.unmap_readwrite(0x20, 0x20);
 
@@ -1555,517 +1427,19 @@ uint8_t rainbow_base_state::corvus_status_r()
 // ---------------------------------/ Corvus (B/H)  ----------------------------------------
 
 
-// ---------------------------- RD51 HARD DISK CONTROLLER ----------------------------------
-static const int SECTOR_SIZES[4] = { 256, 512, 1024, 128 };
-
-void rainbow_base_state::hdc_reset()
-{
-//  logerror(">> HARD DISC CONTROLLER RESET <<\n");
-	m_hdc->reset();
-
-	m_hdc_brdy_timer->adjust(attotime::never);
-	m_hdc_drq_latch = false;
-	m_bdl_irq = 0;
-	update_bundle_irq(); // reset INTRQ
-
-	m_hdc_buf_offset = 0;
-	m_hdc_direction = 0;
-
-	m_hdc->buffer_ready(false);
-	m_hdc_write_gate = false;
-
-	m_hdc_step_latch = false;
-	m_hdc_index_latch = false;
-}
-
-// Return 'hard_disk_file' object for harddisk 1 (fixed).
-// < nullptr if geometry is insane or other errors occured >
-harddisk_image_device *rainbow_base_state::rainbow_hdc_file(int drv)
-{
-	m_hdc_drive_ready = false;
-
-	if (m_inp5->read() != 0x01) // ...PRESENT?
-		return nullptr;
-
-	if (drv != 0)
-		return nullptr;
-
-	harddisk_image_device *img = dynamic_cast<harddisk_image_device *>(subdevice("decharddisk1"));
-
-	if (!img)
-		return nullptr;
-
-	if (!img->exists())
-		return nullptr;
-
-	const auto &info = img->get_info();
-
-	// MFM ALLOWS UP TO 17 SECTORS / TRACK.
-	// CYLINDERS: 151 (~ 5 MB) to 1024 (max. cylinders on WD1010 controller)
-	if (((info.sectors <= RD51_SECTORS_PER_TRACK)) &&
-		((info.heads >= 1) && (info.heads <= RD51_MAX_HEAD)) &&            // HEADS WITHIN 1...8
-		((info.cylinders > 150) && (info.cylinders <= RD51_MAX_CYLINDER)))
-	{
-		m_hdc_drive_ready = true;
-		return img;  // HAS SANE GEOMETRY
-	}
-	else
-	{
-		uint32_t max_sector = info.cylinders * info.heads * info.sectors;
-		popmessage("DEC %u (%3.2f) MB HARD DISK REJECTED.\nGEOMETRY: %d HEADS (1..%d ARE OK).\n%d CYLINDERS (151 to %d ARE OK).\n%d SECTORS / TRACK (up to %d ARE OK). \n%d BYTES / SECTOR (128 to 1024 ARE OK).\n",
-					max_sector * info.sectorbytes / 1000000,
-					(float)max_sector * (float)info.sectorbytes / 1048576.0f,
-					info.heads, RD51_MAX_HEAD,
-					info.cylinders, RD51_MAX_CYLINDER,
-					info.sectors, RD51_SECTORS_PER_TRACK,
-					info.sectorbytes);
-		logerror("<<< === HARD DISK IMAGE REJECTED = (invalid geometry) === >>>\n");
-		return nullptr;
-	}
-}
-
-// LBA sector from CHS
-static uint32_t get_and_print_lbasector(device_t *device, const hard_disk_file::info &info, uint16_t cylinder, uint8_t head, uint8_t sector_number)
-{
-	// LBA_ADDRESS = (C * HEADS + H) * NUMBER_SECTORS + (S - 1)
-	uint32_t lbasector = (double)cylinder * info.heads; // LBA : ( x 4 )
-	lbasector += head;
-	lbasector *= info.sectors;   // LBA : ( x 16 )
-	lbasector += (sector_number - 1); // + (sector number - 1)
-
-//  device->logerror(" CYLINDER %u - HEAD %u - SECTOR NUMBER %u (LBA-SECTOR %u) ", cylinder, head, sector_number, lbasector);
-	return lbasector;
-}
-
-// READ SECTOR (on BCS 1 -> 0 transition)
-void rainbow_base_state::hdc_read_sector(int state)
-{
-	static int last_state;
-	int read_status = 1;
-
-	if (!m_hdc_write_gate) // do not read when WRITE GATE is on
-	{
-		uint8_t sdh = (m_hdc->read(0x06));
-		int drv = (sdh & (8 + 16)) >> 3; // get DRIVE from SDH register
-
-		if ((state == 0) && (last_state == 1) && (drv == 0))
-		{
-			read_status = 2; //          logerror("\nTRYING TO READ");
-			m_leds[0] = 0;
-			switch_off_timer->adjust(attotime::from_msec(500));
-
-			int hi = (m_hdc->read(0x05)) & 0x07;
-			uint16_t cylinder = (m_hdc->read(0x04)) | (hi << 8);
-			uint8_t sector_number = m_hdc->read(0x03);
-
-			harddisk_image_device *local_hard_disk = rainbow_hdc_file(0); // one hard disk for now.
-
-			if (local_hard_disk)
-			{
-				read_status = 3;
-
-				const auto &info = local_hard_disk->get_info();
-				read_status = 4;
-				m_leds[0] = 1;
-
-				// Pointer to info + C + H + S
-				uint32_t lbasector = get_and_print_lbasector(this, info, cylinder, sdh & 0x07, sector_number);
-
-				if ((cylinder <= info.cylinders) &&                          // filter invalid ranges
-					(SECTOR_SIZES[(sdh >> 5) & 0x03] == info.sectorbytes)    // may not vary in image!
-					)
-				{
-					read_status = 5;
-					if (local_hard_disk->read(lbasector, m_hdc_buffer)) // accepts LBA sector (uint32_t) !
-						read_status = 0; //  logerror("...success!\n");
-				}
-				m_hdc_buf_offset = 0;
-				m_hdc->buffer_ready(true);
-			} // if valid  (..)
-
-			if (read_status != 0)
-			{
-				logerror("...** READ FAILED WITH STATUS %u ** (CYLINDER %u - HEAD %u - SECTOR # %u - SECTOR_SIZE %u ) ***\n",
-					read_status, cylinder, sdh & 0x07, sector_number, SECTOR_SIZES[(sdh >> 5) & 0x03]
-				);
-			}
-
-		} //   (on BCS 1 -> 0)
-
-	} // do not read when WRITE GATE is on
-
-	last_state = state;
-}
-
-
-// WRITE SECTOR
-// ...IF WRITE_GATE (WG) TRANSITS FROM 1 -> 0
-
-// NO PROVISIONS for  sector sizes != 512 or MULTIPLE DRIVES (> 0) !!!
-void rainbow_base_state::hdc_write_sector(int state)
-{
-	int success = 0;
-	static int wg_last;
-
-	if (state == 0)
-		m_hdc_write_gate = false;
-	else
-		m_hdc_write_gate = true;
-
-	int drv = ((m_hdc->read(0x06)) & (8 + 16)) >> 3; // get DRIVE from SDH register
-
-	if (state == 0 && wg_last == 1 && drv == 0)  // Check correct state transition and DRIVE 0 ....
-	{
-		m_leds[0] = 0;  // (1 = OFF ) =HARD DISK ACTIVITY =
-		switch_off_timer->adjust(attotime::from_msec(500));
-
-		if (rainbow_hdc_file(0) != nullptr)
-		{
-			success = do_write_sector();
-			if (success < 88)
-				logerror("! SECTOR WRITE (or FORMAT) FAULT !  ERROR CODE %i.\n", success);
-
-			m_hdc_buf_offset = 0;
-			m_hdc->buffer_ready(false);
-		}
-
-		// CHD WRITE FAILURES  or  UNMOUNTED HARDDSIK TRIGGER A PERMANENT ERROR.
-		if (success < 50)
-			m_hdc_write_fault = true; // reset only by HDC RESET!
-	}
-
-	wg_last = state;  // remember state
-}
-
-
-// Initiated by 'hdc_write_sector' (below)
-// - in turn invoked by a WG: 1 -> 0 transit.
-// STATUS CODES:
-//   0 = DEFAULT ERROR (no HARD DISK FILE ?)
-//   10 = CHD WRITE FAILURE (?)
-
-//  50 = SANITY CHECK FAILED (cylinder limit / <> 512 sectors?)
-
-//  88 = (LOW LEVEL) WRITE/FORMAT (sector_count != 1 IGNORED)
-//  99 = SUCCESS : SECTOR WRITTEN
-
-// * RELIES * ON THE FACT THAT THERE WILL BE NO MULTI SECTOR TRANSFERS (!)
-int rainbow_base_state::do_write_sector()
-{
-	int feedback = 0; // no error
-	m_leds[0] = 0; // ON
-	switch_off_timer->adjust(attotime::from_msec(500));
-
-	harddisk_image_device *local_hard_disk = rainbow_hdc_file(0); // one hard disk for now.
-
-	if (local_hard_disk)
-	{
-		const auto &info = local_hard_disk->get_info();
-		feedback = 10;
-		m_leds[0] = 1; // OFF
-
-		uint8_t sdh = (m_hdc->read(0x06));
-
-		int hi = (m_hdc->read(0x05)) & 0x07;
-		uint16_t cylinder = (m_hdc->read(0x04)) | (hi << 8);
-
-		int sector_number = m_hdc->read(0x03);
-		int sector_count = m_hdc->read(0x02); // (1 = single sector)
-
-		if (!(cylinder <= info.cylinders &&                     // filter invalid cylinders
-			  SECTOR_SIZES[(sdh >> 5) & 0x03] == info.sectorbytes // 512, may not vary
-			  ))
-		{
-			logerror("...*** SANITY CHECK FAILED (CYLINDER %u vs. info.cylinders %u - - SECTOR_SIZE %u vs. info.sectorbytes %u) ***\n",
-					 cylinder, info.cylinders, SECTOR_SIZES[(sdh >> 5) & 0x03], info.sectorbytes);
-			return 50;
-		}
-		// Pointer to info + C + H + S
-		uint32_t lbasector = get_and_print_lbasector(this, info, cylinder, sdh & 0x07, sector_number);
-
-		if (sector_count != 1) // ignore all SECTOR_COUNTS != 1
-			return 88; // logerror(" - ** IGNORED (SECTOR_COUNT !=1) **\n");
-
-		if (local_hard_disk->write(lbasector, m_hdc_buffer))  // accepts LBA sector (uint32_t) !
-			feedback = 99; // success
-		else
-			logerror("...FAILURE **** \n");
-
-	} // IF hard disk present
-	return feedback;
-}
-
-
-uint8_t rainbow_base_state::hd_status_60_r()
-{
-	int data = m_hdc_buffer[m_hdc_buf_offset];
-	//logerror("HARD DISK DISK BUFFER: READ offset %04x | data = %02x\n", m_hdc_buf_offset, data); // ! DO NOT CHANGE ORDER !
-
-	m_hdc_buf_offset = (m_hdc_buf_offset + 1) & 0x7ff; // 11 bit counter
-	return data;
-}
-
-void rainbow_base_state::hd_status_60_w(uint8_t data)
-{
-	//logerror("HARD DISK BUFFER: WRITE offset %04x | data = %02x\n", m_hdc_buf_offset, data);
-
-	m_hdc_buffer[m_hdc_buf_offset] = data;
-	m_hdc_buf_offset = (m_hdc_buf_offset + 1) & 0x7ff;
-}
-
-
-// Secondary Command / Status Registers(68H) is...
-//   (A) a write - only register for commands
-//   (B) a read - only register for status signals
-// Holds the status of the following signals:
-// - 3 hard-wired controller module identification bits.
-// - signals from the WD1010 chip,
-// - disk drive(latched status signals)
-uint8_t rainbow_base_state::hd_status_68_r()
-{
-	// (*) Bits 5-7 : HARD WIRED IDENTIFICATION BITS, bits 5+7 = 1 and bit 6 = 0  (= 101 f?r RD51 module)
-	int data = 0xe0; // 111 gives DRIVE NOT READY (when W is pressed on boot screen)
-	if (m_inp5->read() == 0x01 && rainbow_hdc_file(0) != nullptr)
-		data = 0xa0; // A0 : OK, DRIVE IS READY (!)
-
-	int my_offset = 0x07;
-	int stat = m_hdc->read(my_offset);
-//  logerror("(x68) WD1010 register %04x (STATUS) read, result : %04x\n", my_offset, stat);
-
-	// NOTE: SEEK COMPLETE IS CURRENTLY HARD WIRED / NOT FULLY EMULATED -
-	// Bit 4 : SEEK COMPLETE: This status bit indicates that the disk drive positioned the R/W heads over the desired track on the disk surface.
-
-	// (ALT.TEXT): "Seek Complete - When this signal from the disk drive goes low(0), it indicates that the R /W heads settled on the correct track.
-	// Writing is inhibited until this signal goes low(0).  Seek complete is high(1) during normal seek operation.
-	if (stat & 16) // SEEK COMPLETE (bit 4)?
-		data |= 16;
-
-	// Bit 3 : DIRECTION : This bit indicates the direction the read/write heads in the disk
-	//                     drive will move when the WD1010 chip issues step pulse(s). When high(1), the R / W heads will move toward the spindle.
-	//                     When low (0), the heads will move away from the spindle, towards track O.
-	if (m_hdc_direction)
-		data |= 8;
-
-	// Bit 2 :  LATCHED STEP PULSE: This status bit from the step pulse latch indicates if the WD1010
-	//              chip issued a step pulse since the last time the 8088 processor cleared the step pulse latch.
-	if (m_hdc_step_latch)
-		data |= 4;
-
-	// Bit 1 :  LATCHED INDEX : This status bit from the index latch indicates if the disk drive
-	//                  encountered an index mark since the last time the 8088 processor cleared the index latch.
-	if (m_hdc_index_latch)
-		data |= 2;
-
-	// Bit 0 :  CTRL BUSY : indicates that the WD 1010 chip is accessing the sector buffer. When this bit is set,
-	//          the 8088 cannot access the WD 1010 registers.
-	if (stat & 128) // BUSY (bit 7)?
-		data |= 1;
-
-	return data;
-}
-
-
-// 68 (WRITE): Secondary Command Registers (68H) - -  "write-only register for commands"
-// - see TABLE 4.8 (4-24)
-void rainbow_base_state::hd_status_68_w(uint8_t data)
-{
-	// Bit 4-7 : --- not used / reserved
-
-	// Bit 3 :  CLEAR STEP LATCH : This bit BAD<3>H clears out the step pulse latch. The step pulse
-	//latch is set every time the WD1010 chip issues a step pulse.The output of the step pulse latch is sent to the secondary status register.
-	if (data & 0x08)
-		m_hdc_step_latch = false;
-
-	// Bit 2 :  CLEAR INDEX LATCH : This bit BAD<2>H clears out the index latch. The index latch is
-	//set when the disk drive senses the index position on the disk.The index latch output is sent to the secondary status register.
-	if (data & 0x04)
-		m_hdc_index_latch = false;
-
-	// * Bit 1 :  SOFTWARE INITIALIZE: The BAD<I>H bit sets this bit. This bit, when set, initializes the
-	// controller. The controller cannot be accessed for 7 microseconds(us) after the 8088 issues the software initialize.
-	if (data & 0x02)
-		hdc_reset();
-
-	// * Bit 0 :  SET BUFFER READY : READ SECTOR command: this bit, when set, tells the WDI010 chip that the sector buffer was emptied which would then end the
-	//          command. WRITE SECTOR / FORMAT CMD: bit tells the WD1010 that the sector buffer now contains valid data for transfer to the disk drive.
-
-	// * SET BY BIOS:  2 : (WD1010 IRQ based transfer operation?)  @ 0810
-	//                 1 : see  @ 088D after 'READ_SECTOR_OK'
-	if (data & 0x01)
-	{
-		m_leds[0] = 0;  // 1 = OFF (One of the CPU LEDs as DRIVE LED) = HARD DISK ACTIVITY =
-		switch_off_timer->adjust(attotime::from_msec(500));
-
-		// The WD1010 does not end the command at once.  The boot ROM (F4000 + 088D) ends its READ
-		// SECTOR this way, reads one byte to check it (0x90), and then reads all 512 bytes.  The
-		// interrupt handler reads the status register, which clears the buffer counter.  The boot
-		// sector is only loaded to the right place when the interrupt comes between the check and
-		// the first of the 512 bytes, about 17 to 28 us after this.
-		m_hdc_brdy_timer->adjust(attotime::from_usec(22));
-	}
-}
-
-
-/*
-/ READ ONLY REGISTER (HEX 69)
-
-The drive status register at I/O address 69H is a read-only register
-that monitors the status of control and error signals to/from the disk drive.
-
-0 Drive Select - high (1) indicates that the controller module is selecting the drive.
-
-1-3 Head Select - These 3 bits are the binary head address of the R/W head
-selected for the current read/write operation. The RD51 drive has 4 heads.
-
-4 Write Gate - The WDlOI0 chip asserts this bit high (1) to inform the 8088 of
-data being written on the disk. Signal also enables write current in disk drive.
-
-5 Drive Write Fault - The disk drive asserts this bit high (1) to indicate that a condition
-exists at the drive that may cause improper writing on the disk.
-Inhibits further writing until the error is corrected (.. until RESET?) [Bavarese]
-
-6 Drive Ready - When the disk drive together with SEEK COMPLETE asserts this
-bit high (1), it indicates that the drive is ready to read, write, or
-seek. When this bit is low (0), all reading, writing, and seeking are
-inhibited.
-
-7 Track 0 - The disk drive sets this bit high (1) when the R/W heads are
-positioned over cylinder 0 (the data track furthest away from the spindle).
-*/
-uint8_t rainbow_base_state::hd_status_69_r()
-{
-	int hs = m_hdc->read(0x06) & (1 + 2 + 4); // SDH bits 0-2 = HEAD #
-//  logerror("(x69 READ) %i = HEAD SELECT WD1010\n", hs);
-
-	uint8_t data = (hs << 1);
-
-	// DRIVE SELECT: 2 bits in SDH register of WDx010 could address 4 drives.
-	// External circuit supports 1 drive here (DRIVE 0 selected or deselected)
-	int drv = ((m_hdc->read(0x06) >> 3) & 0x01);  // 0x03 gives error R6 with DIAG.DISK
-	if (drv == 0)
-		data |= 1; //      logerror("(x69 READ) %i = _DRIVE # 0_ SELECT! \n", drv);
-
-	if (m_hdc_write_gate) // WRITE GATE (cached here)
-		data |= 16;
-
-	if (m_hdc_write_fault)
-		data |= 32;
-
-	if (m_hdc_drive_ready)
-		data |= 64;
-
-	// Fake TRACK 0 signal  (normally FROM DRIVE)
-	if ((m_hdc->read(0x04) == 0) && (m_hdc->read(0x05) == 0)) // CYL.LO - CYL.HI
-		data |= 128; //      logerror("(x69 READ) TRACK 00 detected\n");
-
-	return data;
-}
-
-// TREAT SIGNALS FROM / TO CONTROLLER
-void rainbow_base_state::hdc_step(int state)
-{
-	m_hdc_step_latch = true;
-
-	m_leds[0] = 0;  // 1 = OFF (One of the CPU LEDs as DRIVE LED)  = HARD DISK ACTIVITY =
-	switch_off_timer->adjust(attotime::from_msec(500));
-}
-
-void rainbow_base_state::hdc_direction(int state)
-{
-	m_hdc_direction = state; // (0 = OUT)
-}
-
-int rainbow_base_state::hdc_drive_ready()
-{
-	return m_hdc_drive_ready;
-}
-
-int rainbow_base_state::hdc_write_fault()
-{
-	return m_hdc_write_fault;
-}
-
-// Buffer counter reset when BCR goes from 0 -> 1
-void rainbow_base_state::hdc_bcr(int state)
-{
-	static int bcr_state;
-	if (bcr_state == 0 && state == 1)
-		hdc_buffer_counter_reset();
-	bcr_state = state;
-}
-
-void rainbow_base_state::hdc_buffer_counter_reset()
-{
-	m_hdc->buffer_ready(false);
-	m_hdc_buf_offset = 0;
-}
-
-TIMER_CALLBACK_MEMBER(rainbow_base_state::hdc_brdy_tick)
-{
-	m_hdc->buffer_ready(true);
-}
-
-// Every access to the command / status register of the WD1010 clears the sector buffer counter and
-// the DRQ interrupt latch (E40, E48, E51, E57 on the controller board)
-void rainbow_base_state::hdc_csr_access()
-{
-	m_hdc_buf_offset = 0;
-	m_hdc_drq_latch = false;
-	update_bundle_irq();
-}
-
-uint8_t rainbow_base_state::hd_csr_r()
-{
-	uint8_t const data = m_hdc->read(7);
-	if (!machine().side_effects_disabled())
-		hdc_csr_access();
-	return data;
-}
-
-void rainbow_base_state::hd_csr_w(uint8_t data)
-{
-	hdc_csr_access();
-	m_hdc->write(7, data);
-}
-
-// DATA REQUEST - When high (..) initiates data transfers
-// to or from the sector buffer. On a READ, this signal
-// goes high AFTER the sector buffer is filled.
-
-// On a WRITE / FORMAT command, signal goes high when the WD1010
-// chip is READY TO ACCESS the information in the sector buffer.
-void rainbow_base_state::hdc_bdrq(int state)
-{
-	static int old_state;
-//  logerror("BDRQ - BUFFER DATA REQUEST OBTAINED: %u\n", state);
-
-	if (state == 1 && old_state == 0)
-	{
-		m_hdc_drq_latch = true;
-		update_bundle_irq(); // TRIGGER AN INTERRUPT
-	}
-	old_state = state;
-}
-// ---------------------------- / RD51 HARD DISK CONTROLLER ----------------------------------
-
-
-// IRQ service for both RD51 and COMM. OPTION
-void rainbow_base_state::update_bundle_irq()
-{
-	if (m_bdl_irq == 0 && !m_hdc_drq_latch)
-	{
-		lower_8088_irq(IRQ_BDL_INTR_L);
-	}
-	else
-	{
-		raise_8088_irq(IRQ_BDL_INTR_L);
-	}
-}
-
+// Interrupt request from the RD51 controller or the extended communications option
 void rainbow_base_state::bundle_irq(int state)
 {
-	m_bdl_irq = state;
-	update_bundle_irq();
+	if (state)
+		raise_8088_irq(IRQ_BDL_INTR_L);
+	else
+		lower_8088_irq(IRQ_BDL_INTR_L);
+}
+
+void rainbow_base_state::bundle_activity(int state)
+{
+	m_leds[0] = 0; // 1 = OFF (one of the CPU LEDs as drive LED)
+	switch_off_timer->adjust(attotime::from_msec(500));
 }
 
 
@@ -2083,7 +1457,7 @@ uint8_t rainbow_modela_state::system_parameter_r()
 	M : old RAM extension (128 / 192 K ?) detected with OPTION_PRESENT bit, newer models 'by presence'.
 	BIOS uses a separate IRQ vector for RAM board detection (at least on a 100-B).
 	*/
-	return ((m_inp5->read() == 1 ? 0 : 1) |
+	return ((m_bundle->present() ? 0 : 1) |
 			(m_graphics->present() ? 0 : 4) | // Floppy is always present (bit 1 zero)
 			(m_ram->size() > 0x10000 ? 0 : 8) |
 			0xf0); // unverified
@@ -2103,7 +1477,7 @@ uint8_t rainbow_modelb_state::system_parameter_r()
 	M : old RAM extension (128 / 192 K ?) detected with OPTION_PRESENT bit, newer models 'by presence'.
 	BIOS uses a separate IRQ vector for RAM board detection (at least on a 100-B).
 	*/
-	return ((m_inp5->read() == 1 ? 0 : 1) |
+	return ((m_bundle->present() ? 0 : 1) |
 			(m_graphics->present() ? 0 : 4) | // Floppy is always present (bit 1 zero)
 			0xf8); // unverified
 }
@@ -2602,10 +1976,8 @@ void rainbow_base_state::kbd_txready_w(int state)
 	update_kbd_irq();
 }
 
-TIMER_DEVICE_CALLBACK_MEMBER(rainbow_base_state::hd_motor_tick)
+TIMER_DEVICE_CALLBACK_MEMBER(rainbow_base_state::motor_tick)
 {
-	m_hdc_index_latch = true; // HDC drive index signal (not working ?)
-
 	update_drive_ready(); // notice changed diskettes
 }
 
@@ -2683,29 +2055,9 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	//FLOPPY_CONNECTOR(config, FD1793_TAG ":3", rainbow_floppies, "35dd", rainbow_base_state::floppy_formats);
 	SOFTWARE_LIST(config, "flop_list").set_original("rainbow");
 
-	/// ********************************* HARD DISK CONTROLLER *****************************************
-	WD2010(config, m_hdc, 5000000); // 10 Mhz quartz on controller (divided by 2 for WCLK)
-	m_hdc->out_intrq_callback().set(FUNC(rainbow_base_state::bundle_irq)); // FIRST IRQ SOURCE (OR'ed with DRQ)
-	m_hdc->out_bdrq_callback().set(FUNC(rainbow_base_state::hdc_bdrq));  // BUFFER DATA REQUEST
-
-	// SIGNALS -FROM- WD CONTROLLER:
-	m_hdc->out_bcs_callback().set(FUNC(rainbow_base_state::hdc_read_sector)); // Problem: OUT_BCS_CB = WRITE8 ... (!)
-	m_hdc->out_bcr_callback().set(FUNC(rainbow_base_state::hdc_bcr));         // BUFFER COUNTER RESET (pulses)
-
-	m_hdc->out_wg_callback().set(FUNC(rainbow_base_state::hdc_write_sector));   // WRITE GATE
-	m_hdc->out_step_callback().set(FUNC(rainbow_base_state::hdc_step));         // STEP PULSE
-	m_hdc->out_dirin_callback().set(FUNC(rainbow_base_state::hdc_direction));
-
-	// WF + DRDY are actually wired to a routine here:
-	m_hdc->in_wf_callback().set(FUNC(rainbow_base_state::hdc_write_fault));   // WRITE FAULT (fatal until next reset)
-	m_hdc->in_drdy_callback().set(FUNC(rainbow_base_state::hdc_drive_ready)); // DRIVE_READY (VCC = ready)
-
-	// Always set seek complete and track 00 signal (not super clean, but does not affect operation):
-	m_hdc->in_sc_callback().set_constant(1);                             // SEEK COMPLETE (VCC = complete)
-	m_hdc->in_tk000_callback().set_constant(1);                  // TRACK 00 signal (= from drive)
-
-	HARDDISK(config, "decharddisk1");
-	/// ******************************** / HARD DISK CONTROLLER ****************************************
+	RAINBOW_BUNDLE_SLOT(config, m_bundle, rainbow_bundle_cards, nullptr);
+	m_bundle->irq_callback().set(FUNC(rainbow_base_state::bundle_irq));
+	m_bundle->activity_callback().set(FUNC(rainbow_base_state::bundle_activity));
 
 	CORVUS_HDC(config, m_corvus_hdc);
 	HARDDISK(config, "harddisk1", "corvus_hdd");
@@ -2753,7 +2105,7 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	prtbrg.set_stages(8);
 	prtbrg.count_out_cb().set(FUNC(rainbow_base_state::bitrate_counter_w));
 
-	TIMER(config, "motor").configure_periodic(FUNC(rainbow_base_state::hd_motor_tick), attotime::from_hz(60));
+	TIMER(config, "motor").configure_periodic(FUNC(rainbow_base_state::motor_tick), attotime::from_hz(60));
 
 	// all zeros would pass the CRC check, and the firmware would not store its defaults
 	NVRAM(config, "nvram", nvram_device::DEFAULT_ALL_1);
