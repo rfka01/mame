@@ -222,6 +222,8 @@ private:
 		uint16_t m_dm;                // figs param 6:
 	} m_figs;
 
+	uint32_t m_screen_clock;          // clock of the current screen timing
+
 	// timers
 	emu_timer *m_vsync_timer;       // vertical sync timer
 	emu_timer *m_hsync_timer;       // horizontal sync timer

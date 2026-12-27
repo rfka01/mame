@@ -403,11 +403,15 @@ inline void upd7220_device::update_blank_timer(int state)
 
 void upd7220_device::device_clock_changed()
 {
-	recompute_parameters();
+	// also called after loading a state, which already restored the timing for this clock
+	if (clock() != m_screen_clock)
+		recompute_parameters();
 }
 
 inline void upd7220_device::recompute_parameters()
 {
+	m_screen_clock = clock();
+
 	// microbx2 wants horizontal multiplier of x16
 	// pc9801:diremono sets up m_mode to be specifically in character mode, wanting x8 here
 	// TODO: verify compis uhrg video & high reso Hyper 98
@@ -664,6 +668,10 @@ upd7220_device::upd7220_device(const machine_config &mconfig, device_type type, 
 	m_write_vsync(*this),
 	m_write_blank(*this),
 	m_pattern(0),
+	m_dma_type(0),
+	m_dma_mod(0),
+	m_dma_data(0),
+	m_dma_transfer_length(0),
 	m_mask(0),
 	m_pitch(0),
 	m_ead(0),
@@ -695,6 +703,7 @@ upd7220_device::upd7220_device(const machine_config &mconfig, device_type type, 
 	m_gchr(0),
 	m_char_dots(8),
 	m_bitmap_mod(0),
+	m_screen_clock(0),
 	m_space_config("videoram", ENDIANNESS_LITTLE, 16, 18, -1, address_map_constructor(FUNC(upd7220_device::upd7220_vram), this))
 {
 	for (int i = 0; i < 16; i++)
@@ -776,6 +785,11 @@ void upd7220_device::device_start()
 	save_item(NAME(m_fifo_ptr));
 	save_item(NAME(m_fifo_dir));
 	save_item(NAME(m_bitmap_mod));
+	save_item(NAME(m_screen_clock));
+	save_item(NAME(m_dma_type));
+	save_item(NAME(m_dma_mod));
+	save_item(NAME(m_dma_data));
+	save_item(NAME(m_dma_transfer_length));
 	save_item(NAME(m_figs.m_dir));
 	save_item(NAME(m_figs.m_figure_type));
 	save_item(NAME(m_figs.m_dc));
