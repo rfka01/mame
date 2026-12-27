@@ -608,6 +608,15 @@ void rainbow_base_state::machine_start()
 	m_floppy = nullptr;
 	m_present_drive = INVALID_DRIVE;
 	m_z80_diskcontrol = 0;
+
+	// MS-DOS reads PC diskettes with 40 tracks in the RX50. It steps twice from track to track.
+	for (floppy_connector *const connector : m_floppies)
+	{
+		floppy_image_device *const floppy = connector->get_device();
+		if (floppy && (floppy->type() == FLOPPY_525_QD))
+			floppy->set_48tpi_media_support(true);
+	}
+
 	m_head_load = false;
 	m_hld = false;
 	save_item(NAME(m_head_load));

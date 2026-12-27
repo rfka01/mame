@@ -92,6 +92,8 @@ public:
 	void set_sectoring_type(uint32_t sectoring_type);
 	uint32_t get_sectoring_type();
 	void set_media_change_time(const attotime &time) { m_media_change_time = time; }
+	// 96 tpi drives only: put the tracks of 48 tpi media two cylinders apart, for software that steps twice
+	void set_48tpi_media_support(bool state) { m_48tpi_media_support = state; }
 
 	void init_fs(const fs_info *fs, const fs::meta_data &meta);
 
@@ -203,6 +205,7 @@ protected:
 	bool m_motor_always_on;
 	bool m_dskchg_writable;
 	bool m_has_trk00_sensor;
+	bool m_48tpi_media_support;
 	attotime m_media_change_time;
 
 	int m_drive_index;
@@ -235,6 +238,7 @@ protected:
 	uint32_t m_revolution_count;
 	uint32_t m_stopped_position;
 	int m_cyl, m_subcyl;
+	bool m_48tpi_media; /* the image has the tracks of a 48 tpi disk */
 	/* Current floppy zone cache */
 	attotime m_cache_start_time, m_cache_end_time, m_cache_weak_start;
 	attotime m_amplifier_freakout_time, m_amplifier_freakout_delay;
@@ -242,6 +246,8 @@ protected:
 	u32 m_cache_entry;
 	u32 m_cache_weak_id;
 	bool m_cache_weak;
+
+	int media_track() const { return (m_48tpi_media_support && m_48tpi_media) ? (m_cyl >> 1) : m_cyl; }
 
 	bool m_image_dirty, m_track_dirty;
 	// TODO: the pending write state below isn't saved, so a state saved during a write won't resume it

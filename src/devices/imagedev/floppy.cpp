@@ -287,6 +287,7 @@ floppy_image_device::floppy_image_device(const machine_config &mconfig, device_t
 	m_motor_always_on(false),
 	m_dskchg_writable(false),
 	m_has_trk00_sensor(true),
+	m_48tpi_media_support(false),
 	m_media_change_time(attotime::zero),
 	m_dir(0), m_stp(0), m_wtg(0), m_mon(1), m_ss(0), m_ds(-1), m_idx(0), m_wpt(0), m_rdy(0), m_dskchg(0),
 	m_ready(false),
@@ -298,6 +299,7 @@ floppy_image_device::floppy_image_device(const machine_config &mconfig, device_t
 	m_stopped_position(0),
 	m_cyl(0),
 	m_subcyl(0),
+	m_48tpi_media(false),
 	m_amplifier_freakout_time(attotime::from_usec(16)),
 	m_amplifier_freakout_delay(attotime::from_usec(16)),
 	m_image_dirty(false),
@@ -774,6 +776,12 @@ std::pair<std::error_condition, std::string> floppy_image_device::call_load()
 
 	m_output_format = is_readonly() ? nullptr : best_format;
 
+	int tracks = 0, heads = 0;
+	m_image->get_actual_geometry(tracks, heads);
+	u32 const variant = m_image->get_variant();
+	m_48tpi_media = (m_form_factor == floppy_image::FF_525) && (tracks > 0) && (tracks <= 42)
+			&& (variant != floppy_image::SSQD) && (variant != floppy_image::DSQD);
+
 	m_image_dirty = false;
 
 	osd_printf_verbose("%s: Loaded %s, %s\n", tag(), best_format->description(),
@@ -817,6 +825,7 @@ std::pair<std::error_condition, std::string> floppy_image_device::call_create(in
 {
 	m_image = std::make_unique<floppy_image>(m_tracks, m_sides, m_form_factor);
 	m_output_format = nullptr;
+	m_48tpi_media = false;
 
 	// search for a suitable format based on the extension
 	for(const floppy_image_format_t *i : m_fif_list)
@@ -1238,7 +1247,7 @@ void floppy_image_device::cache_fill(const attotime &when)
 {
 	if(m_writing)
 		write_do_flush(when);
-	std::vector<uint32_t> &buf = m_image->get_buffer(m_cyl, m_ss, m_subcyl);
+	std::vector<uint32_t> &buf = m_image->get_buffer(media_track(), m_ss, m_subcyl);
 	uint32_t const cells = buf.size();
 	if(cells <= 1) {
 		m_cache_start_time = attotime::zero;
@@ -1352,7 +1361,7 @@ void floppy_image_device::write_start(const attotime &when)
 		write_do_flush(when);
 
 	m_writing = true;
-	m_write_cyl = m_cyl;
+	m_write_cyl = media_track();
 	m_write_ss = m_ss;
 	m_write_subcyl = m_subcyl;
 	m_write_start_time = when;
@@ -1567,7 +1576,7 @@ void floppy_image_device::set_write_splice(const attotime &when)
 		m_image_dirty = true;
 		attotime base;
 		int splice_pos = find_position(base, when);
-		m_image->set_write_splice_position(m_cyl, m_ss, splice_pos, m_subcyl);
+		m_image->set_write_splice_position(media_track(), m_ss, splice_pos, m_subcyl);
 	}
 }
 
