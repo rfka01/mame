@@ -88,6 +88,11 @@ public:
 	int intrq_r();
 	int drq_r();
 
+	// drive interface outputs, active high
+	int wg_r();
+	int dirc_r();
+	int step_r();
+
 	int hld_r();
 	void hlt_w(int state);
 
@@ -305,6 +310,7 @@ private:
 	int main_state, sub_state;
 	uint8_t command, track, sector, data, status, intrq_cond;
 	int last_dir;
+	attotime last_step;
 
 	int32_t counter, motor_timeout, sector_size;
 

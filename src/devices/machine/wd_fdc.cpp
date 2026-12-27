@@ -159,6 +159,7 @@ wd_fdc_device_base::wd_fdc_device_base(const machine_config &mconfig, device_typ
 	raw_read_external = false;
 	raw_read_state = false;
 	raw_read_time = attotime::never;
+	last_step = attotime::never;
 	spinup_on_interrupt = false;
 	extended_ddam = false;
 	hlt = true; // assume tied to VCC
@@ -231,6 +232,7 @@ void wd_fdc_device_base::device_start()
 	save_item(NAME(counter));
 	save_item(NAME(status_type_1));
 	save_item(NAME(last_dir));
+	save_item(NAME(last_step));
 	if (!disable_mfm)
 		save_item(NAME(dden));
 	save_item(NAME(mr));
@@ -513,6 +515,7 @@ void wd_fdc_device_base::seek_continue()
 				floppy->stp_w(0);
 				floppy->stp_w(1);
 			}
+			last_step = machine().time();
 			// When stepping with update, the track register is updated before seeking.
 			// Important for the sam coupe format code.
 			if(main_state == STEP && (command & 0x10))
@@ -1688,6 +1691,27 @@ int wd_fdc_device_base::intrq_r()
 int wd_fdc_device_base::drq_r()
 {
 	return drq;
+}
+
+// WG: the head is writing
+int wd_fdc_device_base::wg_r()
+{
+	// the state machine may have run ahead of the current time
+	live_sync();
+
+	return (cur_live.state == WRITE_TRACK_DATA) || (cur_live.state == WRITE_BYTE) || (cur_live.state == WRITE_BYTE_DONE);
+}
+
+// DIRC: high when stepping in, towards the spindle
+int wd_fdc_device_base::dirc_r()
+{
+	return !last_dir;
+}
+
+// STEP: 2 us (MFM) or 4 us (FM) pulse for each step, with a 1 MHz clock
+int wd_fdc_device_base::step_r()
+{
+	return !last_step.is_never() && ((machine().time() - last_step) < clocks_to_attotime(dden ? 4 : 2));
 }
 
 int wd_fdc_device_base::hld_r()
