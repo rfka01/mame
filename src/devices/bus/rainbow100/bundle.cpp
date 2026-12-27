@@ -37,6 +37,7 @@
 #include "emu.h"
 #include "bundle.h"
 
+#include "corvus.h"
 #include "rd51.h"
 
 
@@ -59,6 +60,22 @@ rainbow_bundle_slot_device::rainbow_bundle_slot_device(machine_config const &mco
 void rainbow_bundle_slot_device::device_start()
 {
 	m_card = get_card_device();
+}
+
+bool rainbow_bundle_slot_device::present() const
+{
+	return m_card && m_card->present();
+}
+
+u8 rainbow_bundle_slot_device::sel1_r(offs_t offset)
+{
+	return m_card ? m_card->sel1_r(offset) : 0xff;
+}
+
+void rainbow_bundle_slot_device::sel1_w(offs_t offset, u8 data)
+{
+	if (m_card)
+		m_card->sel1_w(offset, data);
 }
 
 u8 rainbow_bundle_slot_device::sel2_r(offs_t offset)
@@ -90,5 +107,6 @@ device_rainbow_bundle_interface::device_rainbow_bundle_interface(machine_config 
 
 void rainbow_bundle_cards(device_slot_interface &device)
 {
+	device.option_add("corvus", RAINBOW_CORVUS);
 	device.option_add("rd51", PC100_RD51);
 }

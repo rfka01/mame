@@ -48,44 +48,9 @@ handled wrongly, so shared mem. just below $8000 is tainted by Z80 stack data. A
 Occassionally, ERROR 13 -keyboard stuck- appears (for reasons yet unknown).
 
 
-CORVUS HARD DISK
-----------------
-Up to 4 Corvus Disks with up to 20 MB each can be emulated (to be mounted as hard disks 2 - 5).
-MS DOS 2.x and CP/M v2.x were once supported, but are untested (in part because no binary drivers have survived).
-
-To get a Corvus 11 drive up and running under CP/M 1.x, you'll need drcdutil.td0 from Donald Maslin's Archive.
-
-First, create a 11 MB hard disk:
->Chdman createhd -c none -chs 306,4,20 -ss 512 -o CORVUS11.chd
-[ -chs 306,2,20 for the 6 MB model and  -chs 306,6,20 for the 20 MB type ]
-
-Then make a copy of your CP/M 86-80 V1.x boot disk. This copy must be patched to make the Corvus hard drive usable!
-With 'drcdutil.td0' mounted in A: and a write enabled (non TeleDisk) image of CPM 1.x in B: type:
-b:>SUBMIT A:hinstall
-
-This replaces the following CP/M files on B:
-   B:Z80CCP.SYS  <- A:HZ80CCP.SYS
-   B:Z80.SYS     <- A:HZ80.SYS
-   B:PRMTVPV.SYS <- A:HPRMTVPV.SYS
-
-Due to a missing drive specification in HINSTALL.SUB, the last PIP must be invoked manually:
-b:>PIP B:PRMTVPVT.SYS=A:HPRMTVPV.SYS[V]
-
-Finally, boot from the newly patched CP/M disk and type CLINK2TN (a step necessary after each cold boot).
-CLINK2TN can only be used together with a Corvus 11 MB hard disk. It needs a patched CP/M 1.x disk and won't run on CP/M 2.x.
-[ use CLINK2FV for the 6 MB model and CLINK2TW for the 20 MB type ]
-
-Two steps are needed to initialize the new disk:
-Step 1: invoke PUTGET, then press "f". Enter "Drive no: 1", "HEX BYTE? e5", "Starting disc address?  2320", "Number of Sectors? 64"
-Step 2: invoke PUTGET, then press "f". Enter "Drive no: 1", "HEX BYTE? e5", "Starting disc address?  48592", "Number of Sectors? 64"
-Done.
-
-Required steps vary with 5 and 20 MB models (look into the *.DOC files in DRCDUTIL.TD0 / CLINK86.A86 / DRIVEL.COM).
-Parameters for initialization can be taken from Chapter 2 of the Disk System Installion Guide for TRS-80 II (same type H drives).
-
-
 COLOR GRAPHICS OPTION: see bus/rainbow100/pc100gfx.cpp
 RD51 HARD DISK CONTROLLER: see bus/rainbow100/rd51.cpp
+CORVUS HARD DISKS: see bus/rainbow100/corvus.cpp
 
 
 CURRENTY UNEMULATED
@@ -279,7 +244,6 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 #include "imagedev/floppy.h"
 
 #include "imagedev/harddriv.h"
-#include "machine/corvushd.h"
 
 #include "machine/z80sio.h"
 #include "bus/rainbow100/bundle.h"
@@ -340,7 +304,6 @@ public:
 		m_inp2(*this, "W14"),
 		m_inp3(*this, "W15"),
 		m_inp4(*this, "W18"),
-		m_inp6(*this, "CORVUS_HARD_DISKS"),
 		m_mono_type(*this, "MONO_MONITOR_TYPE"),
 		m_inp10(*this, "J17"),
 		m_inp11(*this, "CLIKCLOK"),
@@ -354,7 +317,6 @@ public:
 
 		m_fdc(*this, FD1793_TAG),
 		m_floppies(*this, FD1793_TAG ":%u", 0U),
-		m_corvus_hdc(*this, "corvus"),
 
 		m_mpsc(*this, "mpsc"),
 		m_dbrg(*this, "dbrg"),
@@ -419,7 +381,6 @@ protected:
 	void bundle_irq(int state);
 	void bundle_activity(int state);
 
-	uint8_t corvus_status_r();
 
 	uint8_t i8088_latch_r();
 	void i8088_latch_w(uint8_t data);
@@ -491,7 +452,6 @@ protected:
 	required_ioport m_inp2;
 	required_ioport m_inp3;
 	required_ioport m_inp4;
-	required_ioport m_inp6;
 	required_ioport m_mono_type;
 	required_ioport m_inp10;
 	required_ioport m_inp11;
@@ -503,7 +463,6 @@ protected:
 
 	required_device<fd1793_device> m_fdc;
 	required_device_array<floppy_connector, 4> m_floppies;
-	required_device<corvus_hdc_device> m_corvus_hdc;
 
 	required_device<upd7201_device> m_mpsc;
 	required_device<com8116_003_device> m_dbrg;
@@ -776,10 +735,9 @@ void rainbow_base_state::rainbow8088_base_io(address_map &map)
 	// ===========================================================
 	// 0x20 -> 0x2f ***** EXTENDED COMM. OPTION / Option Select 1.
 	// See boot rom @1EA6: 0x27 (<- RESET EXTENDED COMM OPTION  )
+	// 0x20 -> 0x21 ***** CORVUS FLAT CABLE INTERFACE / Option Select 1.
 
-	// Corvus B/H harddisk controller (incompatible with EXT.COMM OPTION):
-	map(0x20, 0x20).rw(m_corvus_hdc, FUNC(corvus_hdc_device::read), FUNC(corvus_hdc_device::write));
-	map(0x21, 0x21).r(FUNC(rainbow_base_state::corvus_status_r));
+	map(0x20, 0x2f).mirror(0x100).rw(m_bundle, FUNC(rainbow_bundle_slot_device::sel1_r), FUNC(rainbow_bundle_slot_device::sel1_w));
 
 	// ===========================================================
 	// 0x30 -> 0x3f ***** Option Select 3
@@ -860,11 +818,6 @@ static INPUT_PORTS_START(rainbow100b_in)
 
 	// FLOPPY, BUNDLE, GRAPHICS affect 'system_parameter_r':
 
-	PORT_START("CORVUS_HARD_DISKS")
-	PORT_DIPNAME(0x01, 0x00, "CORVUS HARD DISKS (#2 to #5)") PORT_TOGGLE
-	PORT_DIPSETTING(0x00, DEF_STR(Off))
-	PORT_DIPSETTING(0x01, DEF_STR(On))
-
 	PORT_START("CLIKCLOK") // DS1315 RTC
 	PORT_DIPNAME(0x01, 0x00, "REAL TIME CLOCK (CLIKCLOK)") PORT_TOGGLE
 	PORT_DIPSETTING(0x00, DEF_STR(Off))
@@ -913,11 +866,6 @@ void rainbow_base_state::machine_reset()
 
 	m_watchdog_enabled = false;
 	update_watchdog();
-
-	// *********** CORVUS HARD DISK CONTROLLER
-	address_space &io = m_i8088->space(AS_IO);
-	if (m_inp6->read() == 0x00) // Unmap port if Corvus not present
-			io.unmap_readwrite(0x20, 0x20);
 
 	// *********** FLOPPY DISK CONTROLLER [ NOT OPTIONAL ]
 	m_present_drive = INVALID_DRIVE;
@@ -1032,7 +980,6 @@ TIMER_CALLBACK_MEMBER(rainbow_base_state::switch_off_tick)
 	m_driveleds[3] = 0; // DRIVE 3 (D)
 
 	m_leds[0] = 1;  // 1 = OFF (One of the CPU LEDs as drive LED for DEC hard disk)
-	m_leds[1] = 1;  // 1 = OFF (One of the CPU LEDs as drive LED for Corvus HD)
 }
 
 uint32_t rainbow_base_state::screen_update_rainbow(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
@@ -1403,29 +1350,6 @@ uint8_t rainbow_modelb_state::rtc_r(offs_t offset)
 	return rom[0xfc000 + offset];  // return ROM
 }
 // ------------------------/ ClikClok (for model B; DS1315)  -------------------------------
-
-
-// --------------------------------- Corvus (B/H)  -----------------------------------------
-// PORT 0x21 : Corvus status register (ready / direction)
-uint8_t rainbow_base_state::corvus_status_r()
-{
-	if (m_inp6->read() == 0) // Corvus controller
-	{
-		popmessage("Corvus controller invoked - but switched OFF.\nCheck DIP and perform a reset.\n\nIncompatible software also triggers this warning (illegal access to port $21)");
-		return 0;
-	}
-	else
-	{
-		m_leds[1] = 0;
-		switch_off_timer->adjust(attotime::from_msec(500));
-
-		uint8_t status = m_corvus_hdc->status_r();
-		uint8_t data = BIT(status, 7); // 0x80 BUSY (Set = Busy, Clear = Ready)
-		data |= BIT(status, 6) << 1; // 0x40 DIR. (Controller -> Host, or Host->Controller)
-		return data;
-	}
-}
-// ---------------------------------/ Corvus (B/H)  ----------------------------------------
 
 
 // Interrupt request from the RD51 controller or the extended communications option
@@ -2084,11 +2008,6 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_bundle->irq_callback().set(FUNC(rainbow_base_state::bundle_irq));
 	m_bundle->activity_callback().set(FUNC(rainbow_base_state::bundle_activity));
 
-	CORVUS_HDC(config, m_corvus_hdc);
-	HARDDISK(config, "harddisk1", "corvus_hdd");
-	HARDDISK(config, "harddisk2", "corvus_hdd");
-	HARDDISK(config, "harddisk3", "corvus_hdd");
-	HARDDISK(config, "harddisk4", "corvus_hdd");
 
 	COM8116_003(config, m_dbrg, 24.0734_MHz_XTAL / 4); // 6.01835 MHz (nominally 6 MHz)
 	m_dbrg->fr_handler().set(FUNC(rainbow_base_state::dbrg_fr_w));

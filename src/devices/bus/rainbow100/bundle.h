@@ -35,8 +35,12 @@ public:
 	// not on the connector: pulsed when the card accesses its disk drive
 	auto activity_callback() { return m_activity_cb.bind(); }
 
-	// BDL PRES L is grounded by the card
-	bool present() const { return m_card != nullptr; }
+	// true if the card grounds BDL PRES L
+	bool present() const;
+
+	// BDL SEL 1 L, ports 20h to 2Fh
+	u8 sel1_r(offs_t offset);
+	void sel1_w(offs_t offset, u8 data);
 
 	// BDL SEL 2 L, ports 60h to 6Fh
 	u8 sel2_r(offs_t offset);
@@ -60,6 +64,9 @@ private:
 class device_rainbow_bundle_interface : public device_interface
 {
 public:
+	virtual bool present() const { return true; }
+	virtual u8 sel1_r(offs_t offset) { return 0xff; }
+	virtual void sel1_w(offs_t offset, u8 data) { }
 	virtual u8 sel2_r(offs_t offset) { return 0xff; }
 	virtual void sel2_w(offs_t offset, u8 data) { }
 

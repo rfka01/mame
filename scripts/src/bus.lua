@@ -5323,6 +5323,8 @@ if BUSES["RAINBOW100"] then
 	files {
 		MAME_DIR .. "src/devices/bus/rainbow100/bundle.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/bundle.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/corvus.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/corvus.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/pc100gfx.cpp",
