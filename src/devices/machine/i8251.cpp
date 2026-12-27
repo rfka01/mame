@@ -105,6 +105,7 @@ void i8251_device::device_start()
 	m_rxc_count = 0;
 	m_txc_count = 0;
 	m_br_factor = 0;
+	m_half_stop_bit = false;
 	m_rx_start_check = false;
 
 	m_rx_data = 0;
@@ -140,6 +141,7 @@ void i8251_device::device_start()
 	save_item(NAME(m_rxc_count));
 	save_item(NAME(m_txc_count));
 	save_item(NAME(m_br_factor));
+	save_item(NAME(m_half_stop_bit));
 	save_item(NAME(m_rx_start_check));
 
 	save_item(NAME(m_rx_data));
@@ -446,7 +448,8 @@ void i8251_device::transmit_clock()
 
 	// The next character moves to the transmit register, and TxRDY rises, 14 clocks after the
 	// center of the last bit (8251A data sheet, tTxRDY; the 14 clocks are ignored here).
-	if (!m_sync_byte_count && (m_br_factor > 1) && (m_txc_count == (m_br_factor / 2)) &&
+	int const last_bit_center = m_half_stop_bit ? (m_br_factor * 3 / 4) : (m_br_factor / 2);
+	if (!m_sync_byte_count && (m_br_factor > 1) && (m_txc_count == last_bit_center) &&
 			is_tx_enabled() && is_transmit_register_empty() && !(m_status & I8251_STATUS_TX_READY))
 	{
 		start_tx();
@@ -494,6 +497,10 @@ void i8251_device::transmit_clock()
 		uint8_t data = transmit_register_get_data_bit();
 		LOGBITS("8251: Tx Present a %d\n", data);
 		m_txd_handler(data);
+
+		// device_serial_interface sends two stop bits when 1.5 are selected, cut the second one in half
+		if (m_half_stop_bit && is_transmit_register_empty())
+			m_txc_count = m_br_factor / 2;
 	}
 }
 
@@ -591,6 +598,7 @@ void i8251_device::device_reset()
 	m_tx_data = 0;
 	m_rxc_count = m_txc_count = 0;
 	m_br_factor = 1;
+	m_half_stop_bit = false;
 	m_rx_start_check = false;
 
 	/* update tx empty pin output */
@@ -754,6 +762,7 @@ void i8251_device::mode_w(uint8_t data)
 
 	stop_bits_t stop_bits = STOP_BITS_0;
 	m_br_factor = 1;
+	m_half_stop_bit = false;
 	m_flags = I8251_NEXT_COMMAND;
 	m_sync_byte_count = 0;
 	m_syndet_pin = false;
@@ -781,7 +790,12 @@ void i8251_device::mode_w(uint8_t data)
 				break;
 
 			default:
-				LOG("stop bit: inhibit\n");
+				// The data sheet calls this code invalid.  A receiver could not
+				// follow characters sent without a stop bit, but the system
+				// interaction test of the DEC Rainbow diagnostic disk does use
+				// it (mode byte 0x1e) with characters sent back to back.
+				stop_bits = STOP_BITS_1;
+				LOG("stop bit: invalid, using 1 bit\n");
 				break;
 		}
 
@@ -797,6 +811,8 @@ void i8251_device::mode_w(uint8_t data)
 				m_br_factor = 64;
 				break;
 		}
+
+		m_half_stop_bit = (stop_bits == STOP_BITS_1_5) && (m_br_factor > 1);
 	}
 	else
 	{
@@ -880,6 +896,11 @@ uint8_t i8251_device::status_r()
 
 void i8251_device::data_w(uint8_t data)
 {
+	// Disabling the transmitter does not take effect until all data written before that has been
+	// sent (8251A data sheet).  A character that is still waiting then keeps its place, even when
+	// it is overwritten.  The DEC Rainbow diagnostic disk (serial test at 3600 baud) relies on it.
+	bool const pending = !(m_status & I8251_STATUS_TX_READY) && m_delayed_tx_en;
+
 	m_tx_data = data;
 
 	LOG("data_w %02x\n", data);
@@ -895,7 +916,7 @@ void i8251_device::data_w(uint8_t data)
 	m_txrdy_delay_timer->adjust(attotime::from_ticks((m_sync_byte_count > 0) ? 16 : 8, clock()));
 
 	// Store state of tx enable when writing to DB buffer
-	m_delayed_tx_en = is_tx_enabled();
+	m_delayed_tx_en = is_tx_enabled() || pending;
 	check_for_tx_start();
 
 	/* if transmitter is active, then tx empty will be signalled */
