@@ -2212,49 +2212,20 @@ uint8_t rainbow_base_state::z80_generalstat_r()
 	D1 : INTZ80 L: (bit reads the INTZ80 bit sent by 8088 to interrupt Z80)
 	D0 : ZFLIP L: (read from the diagnostic control register of Z80A)
 	*/
-	static int last_track;
-	int track = 0;
+	// The signals of the drive are only valid when it is selected.
+	bool const track0 = m_floppy && !m_floppy->trk00_r();
 
-	int fdc_step = 0;
-	int fdc_ready = 0;
-	int tk00 = 0;
-	int fdc_write_gate = 0;
-	int last_dir = 0;
+	// comes from the drive, SET READY H does not matter here
+	bool const ready = drive_ready();
 
-	uint8_t fdc_status;
-
-	if (m_fdc)
-	{
-		track = m_fdc->track_r();
-		if (track == 0)
-			tk00 = 1;
-
-		if (track != last_track)
-			fdc_step = 1;  // calculate STEP (sic)
-
-		last_dir = track > last_track ? 0 : 1; // see WD_FDC
-		last_track = track;
-
-		fdc_status = m_fdc->status_r(); // (see WD_FDC: S_WP = 0x40)
-
-		// comes from the drive, SET READY H does not matter here
-		if (drive_ready())
-			fdc_ready = 1;
-
-		if (fdc_ready && ((fdc_status & 0x40) == 0) && m_power_good)
-			fdc_write_gate = 1; // "valid only when drive is selected" !
-	}
-	// logerror(" RDY:%x  WG:%d ",fdc_ready,fdc_write_gate);
-	int data = (fdc_step ? 0x00 : 0x80) |
-			   (fdc_write_gate ? 0x00 : 0x40) |
-			   (tk00 ? 0x20 : 0x00) |  // ***** ALL LOW ACTIVE - EXCEPT tk00 :
-			   (last_dir ? 0x00 : 0x10) |
-			   (fdc_ready ? 0x00 : 0x08) |
-			   (m_int88 ? 0x00 : 0x04) |
-			   (m_intz80 ? 0x00 : 0x02) |
-			   (m_zflip ? 0x00 : 0x01);
-
-	return data;
+	return (m_fdc->step_r() ? 0x00 : 0x80) |
+			(m_fdc->wg_r() ? 0x00 : 0x40) |
+			(track0 ? 0x20 : 0x00) | // ***** ALL LOW ACTIVE - EXCEPT TR00
+			(m_fdc->dirc_r() ? 0x00 : 0x10) |
+			(ready ? 0x00 : 0x08) |
+			(m_int88 ? 0x00 : 0x04) |
+			(m_intz80 ? 0x00 : 0x02) |
+			(m_zflip ? 0x00 : 0x01);
 }
 
 
