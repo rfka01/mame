@@ -394,6 +394,7 @@ protected:
 	void update_head_load();
 	bool drive_ready() const;
 	void update_drive_ready();
+	void move_other_head();
 	void update_motors();
 	TIMER_CALLBACK_MEMBER(switch_off_tick);
 
@@ -1686,6 +1687,8 @@ void rainbow_base_state::z80_diskcontrol_w(uint8_t data)
 {
 	int selected_drive = INVALID_DRIVE;
 
+	move_other_head();
+
 	int drive = 0;
 	if (m_inp10->read() && ((data & 3) < 2))
 		drive = (data & 1) + 2;
@@ -1751,6 +1754,28 @@ void rainbow_base_state::update_drive_ready()
 {
 	// SET READY H: asserts DRIVE READY on the FDC (diagnostic override)
 	m_fdc->set_force_ready(BIT(m_z80_diskcontrol, 2) || drive_ready());
+}
+
+// The heads of the two drives of an RX50 unit are on the same carriage (EK-PC100-TM, 6.1.3).
+// The firmware and CP/M rely on it: they do not look for the track again when they change the drive.
+void rainbow_base_state::move_other_head()
+{
+	if (!m_floppy || (m_present_drive == INVALID_DRIVE))
+		return;
+
+	// single drives of other types can be attached instead
+	floppy_image_device *const other = m_floppies[m_present_drive ^ 1]->get_device();
+	if (!other || (m_floppy->type() != FLOPPY_525_QD) || (other->type() != FLOPPY_525_QD))
+		return;
+
+	int const steps = m_floppy->get_cyl() - other->get_cyl();
+	other->dir_w((steps < 0) ? 1 : 0);
+	for (int i = 0; i < std::abs(steps); i++)
+	{
+		other->stp_w(1);
+		other->stp_w(0);
+		other->stp_w(1);
+	}
 }
 
 // Each RX50 unit has one motor for its two drives. It runs with MOTOR 0 ON H or MOTOR 1 ON H,
