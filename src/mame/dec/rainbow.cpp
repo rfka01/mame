@@ -7,26 +7,29 @@ Driver-in-progress by R. Belmont and Miodrag Milanovic.
 Portions (2013 - 2018) by Karl-Ludwig Deisenhofer (Floppy, ClikClok RTC, NVRAM, DIPs, hard disk, Color Graphics).
 Baud rate generator by AJR (2018) and Shattered (2016), keyboard & GDC fixes by Cracyc (June - Nov. 2016).
 
-Model B implementation has a workaround prevents a side effect of ERROR 13 to unlock floppy drives A-D.
-
 Native single sided 5.25" images with 80 tracks, 10 sectors are well tested (*.IMD / *.TD0=TeleDisk / *.IMG with 400 K).
-VT180 images (184.320 Bytes) are very unreliable in CP/M - though a real machine can read them.
-5.25 MFM PC style drives and 720 K (3.5 " DS-DD MFM PC formatted disks) (on slots 3 + 4) show regressions / bugs
-  as of Dec.2018 (file content bad while dir is OK, seek errors, write fault errors when copying _to_ hard disk).
+
+FOREIGN DISK FORMATS
+- VT180 images (184.320 bytes, 40 tracks) can be read in CP/M 2.1, which does not write to them.
+- MS-DOS 3.10b reads and writes single sided PC disks (160 K, 40 tracks) in the standard drives.
+- 720 K and 360 K PC disks need a PC drive in slot 3 or 4 and a driver on the hard disk, for example
+  >mame rainbow -bundle rd51 -hard1 x.chd -fd1793x:2 35dd -flop3 pc720.img      (IMPDRV3.SYS)
+  >mame rainbow -bundle rd51 -hard1 x.chd -fd1793x:2 525dd -flop3 pc360.img     (IMPDRV5.SYS)
+  with DEVICE=\IMPDRV3.SYS C: in CONFIG.SYS. The driver adds a new drive letter (F: with one hard disk partition),
+  C: does not work with these disks.
+  There are two versions of the disk code in IO.SYS of DOS 3.10b. One of them never selects side 1, so it reads wrong
+  data and DESTROYS FILES when it writes to a double sided disk. The directory looks right with both.
 
 ALWAYS USE THE RIGHT SLOT AND SAVE YOUR DATA BEFORE MOUNTING FOREIGN DISK FORMATS!
 
-You * should * also reassign SETUP (away from F3, where it sits on a LK201).
-DATA LOSS POSSIBLE: when in partial emulation mode, F3 performs a hard reset!
+SETUP is F3 on the emulated LK201. In partial emulation mode (UI controls enabled), F3 is the soft reset key of MAME
+instead: the machine restarts without a warning.
 
-STATE AS OF DECEMBER 2018
--------------------------
-Driver is based entirely on the DEC-100 'B' variant (DEC-190 and DEC-100 A models are treated as clones).
-While this is OK for the compatible -190, it doesn't do justice to ancient '100 A' hardware.
 The public domain file RBCONVERT.ZIP documents how model 'A' differs from version B.
 NVRAM files from -A and -B machines are not interchangeable. If problems arise, delete the NVRAM file.
 
-Venix 86-R (BSW) is working, just follow https://github.com/bsdimp/venix/blob/master/doc/MESS-RB-INSTALL.md
+Installation of Venix 86-R (BSW): https://github.com/bsdimp/venix/blob/master/doc/MESS-RB-INSTALL.md
+(the option of chdman is -chs, not -chd as written there).
 
 CPM 2.1 / DOS2.11 / DOS 3.x / diag disks boot. UCSD systems (fort_sys, pas_sys) boot, but expect 4 QD drives
   loaded with disks (reassign slots, reset and mount three empty 400 K images before startup at #2, #3, #4).
@@ -40,12 +43,16 @@ To create a DEC RD50/ST506 compatible image (153 cylinders, 4 heads, 16 sectors,
 >chdman createhd -c none -chs 153,4,16 -ss 512 -o RD50_ST506.chd
 NOTE: use -c none parameter for no compression. No more than 8 heads or 1024 cylinders.
 
-Some BUGS remain: BIOS autoboot doesnt work at all. Booting from a properly formatted winchester with "W" works.
+Booting from a properly formatted winchester with "W" works. To boot without the menu, choose the drive on the
+AUTO-BOOT page of SETUP (Next Screen, then cursor up) and save it with SHIFT-S.
 
-CTRL-SETUP (soft reboot) always triggers ERROR 19 (64 K RAM err.). One explanation is that ZFLIP/ZRESET is
-handled wrongly, so shared mem. just below $8000 is tainted by Z80 stack data. A reentrance problem?
+PRINTER: the default of SETUP and of the emulated printer is 4800 baud, 8N1. Example: -prin out.txt
+The power-up self test also sends its test data to the printer port, so the output starts with garbage.
 
-Occassionally, ERROR 13 -keyboard stuck- appears (for reasons yet unknown).
+A restart with SETUP, CTRL-SETUP can show MESSAGE 16 -interrupts off- on the 100-B before the machine starts normally.
+This is a race in the firmware: while it initializes the keyboard 8251, DTR is off for a moment and changes the
+interrupt vectors. If the vertical interrupt arrives just then, it is not acknowledged and the MHFU watchdog
+resets the 8088.
 
 
 COLOR GRAPHICS OPTION: see bus/rainbow100/pc100gfx.cpp
@@ -54,17 +61,11 @@ CORVUS HARD DISKS: see bus/rainbow100/corvus.cpp
 CLIKCLOK REAL TIME CLOCK: see bus/rainbow100/clikclok.cpp
 
 
-CURRENTY UNEMULATED
+CURRENTLY UNEMULATED
 -------------------
-(a) the serial printer on port B prints garbage. It is worth to mention that port B relies on XON/XOFF,
-    while DTR_L (CTS B) means 'printer ready'. There is also a ROM patch in place...
+(a) the serial video output of the DC012, which the diagnostic loopback connects to the printer port.
 
-(b1) LOOPBACK circuit not emulated (used in startup tests).
-
-(b2) system interaction tests HALT Z80 CPU at location $0211 (forever). Boot the RX50 diag.disk
- to see what happens (key 3 - individual tests, then 12 - system interaction). Uses LOOPBACK too?
-
-(c) arbitration chip (E11; in 100-A schematics or E13 in -B) is dumped, but yet unemulated.
+(b) arbitration chip (E11; in 100-A schematics or E13 in -B) is dumped, but yet unemulated.
 It is a 6308 OTP ROM (2048 bit, 256 x 8) used as a lookup table (LUT) with the address pins (A)
 used as inputs and the data pins (D) as output.
 
@@ -270,18 +271,6 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 
 namespace {
 
-// ----------------------------------------------------------------------------------------------
-// Power good signal from the PSU (AC_OK), a guess:
-#define MS_TO_POWER_GOOD 350
-
-// ----------------------------------------------------------------------------------------------
-#define LK201_TAG   "lk201"
-#define FD1793_TAG  "fd1793x"
-
-#define INVALID_DRIVE 255
-#define MAX_FLOPPIES 4
-
-
 class rainbow_base_state : public driver_device
 {
 public:
@@ -302,8 +291,8 @@ public:
 		m_z80(*this, "subcpu"),
 		m_ram(*this, "ram"),
 
-		m_fdc(*this, FD1793_TAG),
-		m_floppies(*this, FD1793_TAG ":%u", 0U),
+		m_fdc(*this, "fd1793x"),
+		m_floppies(*this, "fd1793x:%u", 0U),
 
 		m_mpsc(*this, "mpsc"),
 		m_dbrg(*this, "dbrg"),
@@ -312,7 +301,7 @@ public:
 		m_printer_port(*this, "printer"),
 
 		m_kbd8251(*this, "kbdser"),
-		m_lk201(*this, LK201_TAG),
+		m_lk201(*this, "lk201"),
 
 		m_p_ram(*this, "p_ram"),
 
@@ -336,7 +325,6 @@ protected:
 	virtual void machine_reset() override ATTR_COLD;
 	virtual void device_post_load() override ATTR_COLD;
 
-	TIMER_CALLBACK_MEMBER(command_tick);
 	TIMER_CALLBACK_MEMBER(watchdog_tick);
 	void update_watchdog();
 	void dc012_w(offs_t offset, uint8_t data);
@@ -434,6 +422,8 @@ protected:
 		IRQ_8088_NMI          // 02/02  08/08   - [external MEMORY EXTENSION] - PARITY ERROR L
 	};  // HIGHEST PRIORITY
 
+	static constexpr int INVALID_DRIVE = 255;
+
 	required_ioport m_inp1;
 	required_ioport m_inp2;
 	required_ioport m_inp3;
@@ -495,7 +485,6 @@ protected:
 	uint8_t m_printer_bitrate;
 
 	bool m_kbd_tx_ready, m_kbd_rx_ready;
-	int m_KBD;
 
 	uint8_t m_diagnostic;
 
@@ -511,20 +500,18 @@ protected:
 	uint8_t m_i8088_int_vector;
 	uint32_t m_irq_mask;
 
-	bool m_power_good;
-	emu_timer   *cmd_timer;
 	emu_timer   *m_watchdog_timer;
 	bool m_watchdog_enabled;
 	bool m_watchdog_running;
 	bool m_vert_int;
-	emu_timer   *switch_off_timer;
+	emu_timer   *m_switch_off_timer;
 	emu_timer   *m_head_load_timer;
 	bool m_head_load;
 	bool m_hld;
 
-	const int vectors[9] = { 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, 0x20, 0x02 };
+	static constexpr uint8_t VECTORS[9] = { 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, 0x20, 0x02 };
 
-	const int comm_rates[16] = { 50,75,110,134,150,200,300,600,1200,1800,2000,2400,3600,4800,9600,19200 };
+	static constexpr int COMM_RATES[16] = { 50,75,110,134,150,200,300,600,1200,1800,2000,2400,3600,4800,9600,19200 };
 };
 
 class rainbow_modela_state : public rainbow_base_state
@@ -581,6 +568,14 @@ void rainbow_base_state::floppy_formats(format_registration &fr)
 	fr.add_pc_formats();
 }
 
+// bit rate and format of the printer port after the Set-Up defaults have been loaded
+static DEVICE_INPUT_DEFAULTS_START(printer)
+	DEVICE_INPUT_DEFAULTS("RS232_RXBAUD", 0xff, RS232_BAUD_4800)
+	DEVICE_INPUT_DEFAULTS("RS232_DATABITS", 0xff, RS232_DATABITS_8)
+	DEVICE_INPUT_DEFAULTS("RS232_PARITY", 0xff, RS232_PARITY_NONE)
+	DEVICE_INPUT_DEFAULTS("RS232_STOPBITS", 0xff, RS232_STOPBITS_1)
+DEVICE_INPUT_DEFAULTS_END
+
 static void rainbow_floppies(device_slot_interface &device)
 {
 	device.option_add("525qd", FLOPPY_525_QD); // QD means 80 tracks with DD data rate (single or double sided).
@@ -591,18 +586,14 @@ static void rainbow_floppies(device_slot_interface &device)
 
 void rainbow_base_state::machine_start()
 {
-	m_power_good = false; // Simulate AC_OK signal from power supply.
 	m_watchdog_timer = timer_alloc(FUNC(rainbow_base_state::watchdog_tick), this);
 	m_watchdog_enabled = m_watchdog_running = m_vert_int = false;
 	save_item(NAME(m_watchdog_enabled));
 	save_item(NAME(m_watchdog_running));
 	save_item(NAME(m_vert_int));
 
-	cmd_timer = timer_alloc(FUNC(rainbow_base_state::command_tick), this);
-	cmd_timer->adjust(attotime::from_msec(MS_TO_POWER_GOOD));
-
-	switch_off_timer = timer_alloc(FUNC(rainbow_base_state::switch_off_tick), this);
-	switch_off_timer->adjust(attotime::from_msec(10));
+	m_switch_off_timer = timer_alloc(FUNC(rainbow_base_state::switch_off_tick), this);
+	m_switch_off_timer->adjust(attotime::from_msec(10));
 
 	m_head_load_timer = timer_alloc(FUNC(rainbow_base_state::head_load_tick), this);
 	m_floppy = nullptr;
@@ -656,7 +647,6 @@ void rainbow_base_state::machine_start()
 	save_item(NAME(m_z80_diskcontrol));
 	save_item(NAME(m_diagnostic));
 	save_item(NAME(m_present_drive));
-	save_item(NAME(m_power_good));
 }
 
 void rainbow_base_state::device_post_load()
@@ -667,7 +657,6 @@ void rainbow_base_state::device_post_load()
 	m_floppy = (m_present_drive != INVALID_DRIVE) ? m_floppies[m_present_drive]->get_device() : nullptr;
 	m_fdc->set_floppy(m_floppy);
 }
-
 
 
 void rainbow_base_state::rainbow8088_base_map(address_map &map)
@@ -852,10 +841,6 @@ INPUT_PORTS_END
 
 void rainbow_base_state::machine_reset()
 {
-	// 'F3' (in partial emulation) here replaces 'CTRL-SETUP' (soft reboot on an original Rainbow)
-	// FIXME: BIOS reports error 19 when CTRL-SETUP is pressed (Z80 or flags aren't fully reset then?)
-	popmessage("Reset");
-
 	m_watchdog_enabled = false;
 	update_watchdog();
 
@@ -886,7 +871,6 @@ void rainbow_base_state::machine_reset()
 	// *********** KEYBOARD + IRQ
 	m_kbd_tx_ready = m_kbd_rx_ready = false;
 	m_kbd8251->write_cts(0);
-	m_KBD = 0;
 
 	m_irq_high = 0;
 	m_irq_mask = 0;
@@ -917,13 +901,6 @@ void rainbow_modelb_state::machine_reset()
 {
 	rainbow_base_state::machine_reset();
 	logerror("*** RAINBOW B MODEL ASSUMED (128 - 896 K RAM)\n");
-}
-
-// Simulate AC_OK signal (power good) and RESET after ~ 108 ms.
-TIMER_CALLBACK_MEMBER(rainbow_base_state::command_tick)
-{
-	m_power_good = true;
-	logerror("**** POWER GOOD ****\n");
 }
 
 // MHFU ("massive hardware failure") detection: two 74LS393 (E74, E83) count the RAM refresh cycles
@@ -976,20 +953,7 @@ TIMER_CALLBACK_MEMBER(rainbow_base_state::switch_off_tick)
 
 uint32_t rainbow_base_state::screen_update_rainbow(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	static int old_monitor;
-
 	uint8_t const monitor = m_graphics->monitor();
-
-	if (monitor != old_monitor)
-	{
-		old_monitor = monitor;
-		if (monitor == rainbow_graphics_slot_device::MONITOR_MONO)
-			popmessage("MONOCHROME MONITOR");
-		if (monitor == rainbow_graphics_slot_device::MONITOR_COLOR)
-			popmessage("COLOR MONITOR");
-		if (monitor == rainbow_graphics_slot_device::MONITOR_DUAL)
-			popmessage("DUAL MONITOR");
-	}
 
 	int palette_selected;
 	if (m_onboard_video_selected && (monitor == rainbow_graphics_slot_device::MONITOR_COLOR))
@@ -1016,7 +980,7 @@ void rainbow_base_state::update_8088_irqs()
 		{
 			if (m_irq_mask & (1 << i))
 			{
-				m_i8088_int_vector = vectors[i] | m_irq_high;
+				m_i8088_int_vector = VECTORS[i] | m_irq_high;
 				m_i8088->set_input_line(INPUT_LINE_INT0, ASSERT_LINE);
 				break;
 			}
@@ -1096,10 +1060,10 @@ void rainbow_base_state::diag_clock_w(int state)
 void rainbow_base_state::comm_bitrate_w(uint8_t data)
 {
 	m_dbrg->str_w(data & 0x0f);  // PDF is wrong, low nibble is RECEIVE clock (verified in SETUP).
-	logerror("\n(COMM.) receive bitrate = %d ($%02x)\n", comm_rates[data & 0x0f] , data & 0x0f);
+	logerror("\n(COMM.) receive bitrate = %d ($%02x)\n", COMM_RATES[data & 0x0f] , data & 0x0f);
 
 	m_dbrg->stt_w( ((data & 0xf0) >> 4) );
-	logerror("(COMM.) transmit bitrate = %d ($%02x)\n", comm_rates[((data & 0xf0) >> 4)] ,(data & 0xf0) >> 4);
+	logerror("(COMM.) transmit bitrate = %d ($%02x)\n", COMM_RATES[((data & 0xf0) >> 4)] ,(data & 0xf0) >> 4);
 }
 
 // PORT 0x0e : Printer bit rates
@@ -1336,7 +1300,7 @@ void rainbow_base_state::bundle_irq(int state)
 void rainbow_base_state::bundle_activity(int state)
 {
 	m_leds[0] = 0; // 1 = OFF (one of the CPU LEDs as drive LED)
-	switch_off_timer->adjust(attotime::from_msec(500));
+	m_switch_off_timer->adjust(attotime::from_msec(500));
 }
 
 
@@ -1431,8 +1395,6 @@ void rainbow_base_state::comm_control_w(uint8_t data)
 // See page 133 (4-34)
 void rainbow_base_state::i8088_latch_w(uint8_t data)
 {
-	// logerror("%02x to Z80 mailbox\n", data);
-
 	m_z80->set_input_line(0, ASSERT_LINE);
 	m_z80_mailbox = data;
 
@@ -1443,7 +1405,6 @@ void rainbow_base_state::i8088_latch_w(uint8_t data)
 // See page 134 (4-35)
 uint8_t rainbow_base_state::z80_latch_r()
 {
-	// logerror("Read %02x from Z80 mailbox\n", m_z80_mailbox);
 	m_z80->set_input_line(0, CLEAR_LINE);
 
 	m_intz80 = false;
@@ -1454,7 +1415,6 @@ uint8_t rainbow_base_state::z80_latch_r()
 // See page 134 (4-35)
 void rainbow_base_state::z80_latch_w(uint8_t data)
 {
-	// logerror("%02x to 8088 mailbox\n", data);
 	raise_8088_irq(IRQ_8088_MAILBOX);
 	m_8088_mailbox = data;
 
@@ -1464,7 +1424,6 @@ void rainbow_base_state::z80_latch_w(uint8_t data)
 // 8088 reads port 0x00. See page 133 (4-34)
 uint8_t rainbow_base_state::i8088_latch_r()
 {
-	// logerror("Read %02x from 8088 mailbox\n", m_8088_mailbox);
 	lower_8088_irq(IRQ_8088_MAILBOX);
 
 	m_int88 = false;
@@ -1533,7 +1492,6 @@ uint8_t rainbow_base_state::z80_generalstat_r()
 // 40H diskette status Register **** READ ONLY *** ( 4-60 of TM100.pdf )
 uint8_t rainbow_base_state::z80_diskstatus_r()
 {
-	int track = 0xEE;
 	int data = (m_z80_diskcontrol & 0x1b) ^ 0x18;
 
 	// D7: DRQ: reflects status of DATA REQUEST signal from FDC.
@@ -1542,16 +1500,13 @@ uint8_t rainbow_base_state::z80_diskstatus_r()
 	// D6: IRQ: indicates INTERRUPT REQUEST signal from FDC. Indicates that a
 	//          status bit has changed. Set to 1 at the completion of any
 	//          command (.. see page 207 or 5-25).
-	if (m_fdc)
-	{
-		data |= m_fdc->drq_r()   ? 0x80 : 0x00;
-		data |= m_fdc->intrq_r() ? 0x40 : 0x00;
-		track = m_fdc->track_r();
+	data |= m_fdc->drq_r()   ? 0x80 : 0x00;
+	data |= m_fdc->intrq_r() ? 0x40 : 0x00;
 
-		// D2: TG43 * LOW ACTIVE * :  0 = INDICATES TRACK > 43 SIGNAL FROM FDC TO DISK DRIVE.
-		// (asserted when writing data to tracks 44 through 79)
-		data |= (track > 43) ? 0x00 : 0x04;  // ! LOW ACTIVE !
-	}
+	// D2: TG43 * LOW ACTIVE * :  0 = INDICATES TRACK > 43 SIGNAL FROM FDC TO DISK DRIVE.
+	// (asserted when writing data to tracks 44 through 79)
+	int const track = m_fdc->track_r();
+	data |= (track > 43) ? 0x00 : 0x04;  // ! LOW ACTIVE !
 
 	// D5: SIDE 0 * HIGH ACTIVE *: status of side select signal at J2 + J3 of RX50 controller.
 	//              For 1 sided drives, this bit will always read low (0).
@@ -1563,10 +1518,10 @@ uint8_t rainbow_base_state::z80_diskstatus_r()
 	// D3: MOTOR 0 ON L: 0 = indicates MOTOR 0 ON bit is set in drive  "
 
 	// Print HEX track number
-	static uint8_t bcd2hex[] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f, 0x77, 0x7c, 0x39, 0x5e, 0x79, 0x71 };
+	static constexpr uint8_t SEGMENTS[] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f, 0x77, 0x7c, 0x39, 0x5e, 0x79, 0x71 };
 	// 0...9 ,A (0x77), b (0x7c), C (0x39) , d (0x5e), E (0x79), F (0x71)
-	m_digits[0] = bcd2hex[(track >> 4) & 0x0f];
-	m_digits[1] = bcd2hex[track & 0x0f];
+	m_digits[0] = SEGMENTS[(track >> 4) & 0x0f];
+	m_digits[1] = SEGMENTS[track & 0x0f];
 
 	// D1: DS1 H: reflect status of bits 0 and 1 from disk.control reg.
 	// D0: DS0 H: "
@@ -1591,12 +1546,9 @@ void rainbow_base_state::z80_diskcontrol_w(uint8_t data)
 	else
 		drive = data & 3;
 
-	if (m_floppies[drive])
-	{
-		m_floppy = m_floppies[drive]->get_device();
-		if (m_floppy)
-			selected_drive = drive;
-	}
+	m_floppy = m_floppies[drive]->get_device();
+	if (m_floppy)
+		selected_drive = drive;
 
 	if (selected_drive == INVALID_DRIVE)
 	{
@@ -1608,7 +1560,7 @@ void rainbow_base_state::z80_diskcontrol_w(uint8_t data)
 
 	for (int i = 0; i < 4; i++)
 		m_driveleds[i] = (selected_drive == i) ? 1 : 0;
-	switch_off_timer->adjust(attotime::from_msec(500));
+	m_switch_off_timer->adjust(attotime::from_msec(500));
 
 	if (m_floppy != nullptr)
 	{
@@ -1616,15 +1568,10 @@ void rainbow_base_state::z80_diskcontrol_w(uint8_t data)
 		m_fdc->dden_w(0); // 0 = MFM
 		m_floppy->ss_w((data & 0x20) ? 1 : 0); // RX50 board in Rainbow has 'side select'
 		m_floppy->set_rpm(300.);
-
-		if ( !m_floppy->exists() && (selected_drive > 1) )
-			popmessage("NO IMAGE ATTACHED TO %c\n", 65 + selected_drive );
 	}
 
-	if (selected_drive < MAX_FLOPPIES)
-	{
+	if (selected_drive != INVALID_DRIVE)
 		m_present_drive = selected_drive;
-	}
 
 	data = (data & (255 - 3)); // invalid drive = DRIVE 0 ?!
 
@@ -1730,8 +1677,6 @@ uint8_t rainbow_base_state::read_video_ram_r(offs_t offset)
 }
 
 
-
-
 // **************************************************
 // VIDEO INTERRUPT HANDLING
 // **************************************************
@@ -1777,8 +1722,6 @@ uint8_t rainbow_base_state::diagnostic_r() // 8088 (port 0A READ). Fig.4-29 + ta
 
 void rainbow_base_state::diagnostic_w(uint8_t data) // 8088 (port 0A WRITTEN). Fig.4-28 + table 4-15
 {
-	//    logerror("%02x to diag port (PC=%x)\n", data, m_i8088->pc());
-
 	// ZRESET from 8088 to Z80 - - HIGH at powerup!
 	if (!(data & 1))
 	{
@@ -1887,13 +1830,13 @@ void rainbow_base_state::kbd_tx(int state)
 
 void rainbow_base_state::kbd_rxready_w(int state)
 {
-	m_kbd_rx_ready = (state == 1) ? true : false;
+	m_kbd_rx_ready = state;
 	update_kbd_irq();
 }
 
 void rainbow_base_state::kbd_txready_w(int state)
 {
-	m_kbd_tx_ready = (state == 1) ? true : false;
+	m_kbd_tx_ready = state;
 	update_kbd_irq();
 }
 
@@ -1912,7 +1855,6 @@ void rainbow_modelb_state::irq_hi_w(int state)
 {
 	m_irq_high = (state == ASSERT_LINE) ? 0x80 : 0;
 }
-
 
 
 /* F4 Character Displayer */
@@ -1968,12 +1910,8 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 
 	FD1793(config, m_fdc, 24.0734_MHz_XTAL / 24); // no separate 1 Mhz quartz
 	m_fdc->hld_wr_callback().set(FUNC(rainbow_base_state::hld_w));
-	FLOPPY_CONNECTOR(config, FD1793_TAG ":0", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
-	FLOPPY_CONNECTOR(config, FD1793_TAG ":1", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
-	FLOPPY_CONNECTOR(config, FD1793_TAG ":2", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
-	FLOPPY_CONNECTOR(config, FD1793_TAG ":3", rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
-	//FLOPPY_CONNECTOR(config, FD1793_TAG ":2", rainbow_floppies, "525dd", rainbow_base_state::floppy_formats);
-	//FLOPPY_CONNECTOR(config, FD1793_TAG ":3", rainbow_floppies, "35dd", rainbow_base_state::floppy_formats);
+	for (auto &connector : m_floppies)
+		FLOPPY_CONNECTOR(config, connector, rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
 	SOFTWARE_LIST(config, "flop_list").set_original("rainbow");
 
 	RAINBOW_BUNDLE_SLOT(config, m_bundle, rainbow_bundle_cards, nullptr);
@@ -2007,6 +1945,7 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_comm_port->set_default_option("logitech_mouse");
 
 	m_printer_port->set_default_option("printer");
+	m_printer_port->set_option_device_input_defaults("printer", DEVICE_INPUT_DEFAULTS_NAME(printer));
 
 	I8251(config, m_kbd8251, 24.0734_MHz_XTAL / 5 / 2);
 	m_kbd8251->txd_handler().set(FUNC(rainbow_base_state::kbd_tx));
@@ -2075,12 +2014,12 @@ ROM_START(rainbow100a)
 	ROM_REGION(0x100000, "maincpu", 0)
 
 	ROM_DEFAULT_BIOS("040311a")
-	// printer and comm. port error messages, keyboard works, machine boots
+	// machine boots
 	ROM_SYSTEM_BIOS(0, "040311a", "Version 04.03.11A")
 	ROMX_LOAD("23-176e4-00.e89", 0xfa000, 0x2000, CRC(405e9619) SHA1(86604dccea84b46e05d705abeda25b12f7cc8c59), ROM_BIOS(0)) // ROM (FA000-FBFFF) (E89) 8 K
 	ROMX_LOAD("23-177e4-00.e90", 0xfc000, 0x2000, CRC(1ec72a66) SHA1(ed19944ae711e97d6bec34c885be04c4c3c95852), ROM_BIOS(0)) // ROM (FC000-FDFFF) (E90) 8 K
 
-	// printer, comm. and a third error message, no keyboard, doesn't boot
+	// machine boots
 	ROM_SYSTEM_BIOS(1, "010111a", "Version 01.01.11A")
 	ROMX_LOAD("23-090e4-0_11-24.bin", 0xfa000, 0x2000, CRC(08d83c93) SHA1(ee26c3162071ccc3f7dce1c2afb9933329a287de), ROM_BIOS(1)) // ROM (FA000-FBFFF) (E89) 8 K
 	ROMX_LOAD("23-091e4-0_11-24.bin", 0xfc000, 0x2000, CRC(387c50f2) SHA1(598f04ccbdf0e34826785992a56891d6674ac47e), ROM_BIOS(1)) // ROM (FC000-FDFFF) (E90) 8 K
@@ -2166,6 +2105,6 @@ ROM_END
 /* Driver */
 
 /*   YEAR  NAME         PARENT   COMPAT  MACHINE         INPUT           STATE                 INIT        COMPANY                          FULLNAME         FLAGS */
-COMP(1982, rainbow100a, rainbow, 0,      rainbow_modela, rainbow100b_in, rainbow_modela_state, empty_init, "Digital Equipment Corporation", "Rainbow 100-A", MACHINE_NO_SOUND | MACHINE_NOT_WORKING)
+COMP(1982, rainbow100a, rainbow, 0,      rainbow_modela, rainbow100b_in, rainbow_modela_state, empty_init, "Digital Equipment Corporation", "Rainbow 100-A", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_GRAPHICS | MACHINE_IMPERFECT_COLORS)
 COMP(1983, rainbow,     0,       0,      rainbow_modelb, rainbow100b_in, rainbow_modelb_state, empty_init, "Digital Equipment Corporation", "Rainbow 100-B", MACHINE_IMPERFECT_GRAPHICS | MACHINE_IMPERFECT_COLORS)
-COMP(1985, rainbow190,  rainbow, 0,      rainbow_modelb, rainbow100b_in, rainbow_modelb_state, empty_init, "Digital Equipment Corporation", "Rainbow 190-B", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_COLORS)
+COMP(1985, rainbow190,  rainbow, 0,      rainbow_modelb, rainbow100b_in, rainbow_modelb_state, empty_init, "Digital Equipment Corporation", "Rainbow 190-B", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_GRAPHICS | MACHINE_IMPERFECT_COLORS)

@@ -167,9 +167,6 @@ void vt100_video_device::device_reset()
 // 4 color (= monochrome intensities) palette, 24 and 48 line modes.
 void rainbow_video_device::device_reset()
 {
-	MHFU_FLAG = false;
-	MHFU_counter = 0; // **** MHFU: OFF ON COLD BOOT ! ****
-
 	// (rest of the palette is set in the main program)
 	m_palette->set_pen_color(0, 0x00, 0x00, 0x00); // black
 
@@ -245,22 +242,6 @@ void vt100_video_device::vblank_callback(screen_device &screen, bool state)
 // Also used by Rainbow-100 ************
 void vt100_video_device::dc012_w(offs_t offset, uint8_t data)
 {
-	// Writes to [10C] and [0C] are treated differently
-	// - see 3.1.3.9.5 DC012 Programming Information (PC-100 spec)
-	if ((offset & 0x100) ) // MHFU is disabled by writing a value to port 010C.
-	{
-//      if (MHFU_FLAG == true)
-//                      LOG("MHFU  *** DISABLED *** \n");
-		MHFU_FLAG = false;
-	}
-	else
-	{
-//      if (MHFU_FLAG == false)
-//          LOG("MHFU  ___ENABLED___ %s \n", m_maincpu->pc());
-		MHFU_FLAG = true;
-		MHFU_counter = 0;
-	}
-
 	if (!(data & 0x08))
 	{
 		if (!(data & 0x04))
@@ -802,50 +783,6 @@ void rainbow_video_device::video_blanking(bitmap_ind16 &bitmap, const rectangle 
 	// 'In reverse screen mode, termination forces the beam to the screen background intensity'
 	// Background intensity means 'dim' (1) according to one source.
 	bitmap.fill(!m_reverse_field ? 1 : 0, cliprect);
-}
-
-#define MHFU_IS_ENABLED 1
-#define MHFU_COUNT -1
-#define MHFU_VALUE -2
-#define MHFU_RESET_and_ENABLE   -100
-#define MHFU_RESET_and_DISABLE  -200
-#define MHFU_RESET              -250
-
-int rainbow_video_device::MHFU(int ASK)
-{
-	switch (ASK)
-	{
-	case MHFU_IS_ENABLED:       // "true": RETURN BOOLEAN (MHFU disabled or enabled?)
-		return MHFU_FLAG;
-
-	case MHFU_COUNT:        // -1: increment IF ENABLED, return counter value (=> Rainbow.c)
-		if (MHFU_FLAG == true)
-			if (MHFU_counter < 254)
-				MHFU_counter++;
-		[[fallthrough]];
-	case MHFU_VALUE:
-		return MHFU_counter;
-
-	case MHFU_RESET:        // -250 : RESET counter (NOTHING ELSE!)
-		MHFU_counter = 0;
-		return MHFU_FLAG;
-
-	case MHFU_RESET_and_ENABLE: // -100 : RESET and ENABLE MHFU counter
-		MHFU_counter = 0;
-		MHFU_FLAG = true;
-
-		return -100;
-
-	case MHFU_RESET_and_DISABLE:    // -200 : RESET and DISABLE MHFU
-		MHFU_counter = 0;
-		MHFU_FLAG = false;
-
-		return -200;
-
-	default:
-		assert(1);
-		return -255;
-	} // switch
 }
 
 TIMER_CALLBACK_MEMBER(vt100_video_device::lba7_change)

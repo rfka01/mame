@@ -60,9 +60,6 @@ protected:
 
 	int m_lba7 = 0;
 
-	bool MHFU_FLAG = false;
-	int MHFU_counter = 0;
-
 	// dc012 attributes
 	uint8_t m_scroll_latch = 0;
 	bool m_scroll_latch_valid = false;
@@ -98,7 +95,6 @@ public:
 	virtual void video_update(bitmap_ind16 &bitmap, const rectangle &cliprect) override;
 	virtual void video_blanking(bitmap_ind16 &bitmap, const rectangle &cliprect);
 
-	int MHFU(int);
 	void palette_select(int choice);
 
 protected:
