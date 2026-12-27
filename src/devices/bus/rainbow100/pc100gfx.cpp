@@ -28,20 +28,19 @@ DEC 'R-M-B' COLOR CABLE VS. THE UNOFFICIAL 'R-G-B' MODE (a bit of history)
 
 EMULATION SPECIFIC
    (1) COLOR_MONITOR reflects DEC's recommendation (R-M-B with VR241 above)
+       On the 100-A the monochrome output, and with it green, has only 4 levels.
    (2) DUAL MONITOR enables both screens, even if onboard graphics has been accidently shut off
        (also helps debugging semi broken programs, for example Doodle).
    (3) AUTODETECT (DIP setting) snoops the color palette and chooses the correct 'wiring'
 
 SCREEN 1 vs. SCREEN 2 IN EMULATION
    All GDC 7220 output is displayed on the right. Be it color or monochrome, Option Graphics output is on screen 2.
-   If you select MONO_MONITOR via DIP, output from GDC will appear on screen 2 in 16 shades of grey.
+   If you select MONO_MONITOR via DIP, output from GDC will appear on screen 2 in 16 shades (4 on the 100-A).
    The type of monochrome monitor (VR-210 A, B or C) is selectable via another DIP (coarsly simulates a phosphor color).
 
 The 13 tests of the GDC diagnostic disk pass.
 
 UNIMPLEMENTED:
-- Rainbow 100 A palette quirks (2 bit palette... applies to certain modes only)
-
 - The GDC writes back every word it reads with RDAT. The core only reads, so data in planes that are
   not inhibited during readback is not overwritten.
 
@@ -128,11 +127,14 @@ private:
 
 	void upd7220_map(address_map &map) ATTR_COLD;
 
-	// VIDEO LEVELS:  0 is 100 % output; F is 0 % output. Range of 0...255.
-	// FULL RANGE video levels for 100-B model, taken from page 46 of PDF
 	static constexpr XTAL OSC = XTAL(31'188'000); // E31, read from the board
 
+	// Output levels from table 2 of AA-AE36A, 0 = brightest.  The monochrome output of the 100-A
+	// has a limited range of 109, 79, 71 and 9 %.  The offset of 9 % is the black level there.
 	static constexpr u8 video_levels[16] = { 255, 217, 201, 186, 171, 156, 140, 125, 110, 97, 79, 66, 54, 31, 18, 0 };
+	static constexpr u8 limited_levels[4] = { 255, 179, 158, 0 };
+
+	void update_palette();
 
 	required_device<upd7220_device> m_hgdc;
 	required_device<screen_device> m_screen;
@@ -292,88 +294,65 @@ void pc100_graphics_device::vblank_irq(int state)
 	if (state && (m_mode_register & GDC_MODE_ENABLE_VSYNC_IRQ))
 		irq_w(1);
 
-	m_monitor_suggested = monitor_config();
-	if (m_monitor_suggested < 1 || m_monitor_suggested > 3)
-		m_monitor_suggested = rainbow_graphics_slot_device::MONITOR_COLOR;
+	update_palette();
+}
 
+// Color map: 16 bytes red (bits 4 to 7) and green (bits 0 to 3), then 16 bytes monochrome (bits 4 to 7)
+// and blue (bits 0 to 3).  With a single color monitor the monochrome output drives the green gun.
+void pc100_graphics_device::update_palette()
+{
 	int mono_sum = 0;
 	int green_sum = 0;
-	for (u8 xi = 0; xi < 16; xi++) // DELAYED LOAD OF PALETTE ...
+	for (int i = 0; i < 16; i++)
 	{
-		u8 colordata1  = m_color_map[xi];
-		u8 colordata2 = m_color_map[xi + 16];      // Does it matter if the palette is incomplete...?
+		green_sum += m_color_map[i] & 0x0f;
+		mono_sum += m_color_map[i + 16] >> 4;
+	}
+	bool const split_cable = (green_sum > 0) && (green_sum == mono_sum); // examples: PACMAN, AutoCad
 
-		//              Color map:  32 x 8
-		//              2nd 16 Byte     1st 16 Bytes (colordata1)
-		//              -----------     ------------
-		//              7..4  3..0      7..4  3..0
-		//              Mono  Blue      Red   Green
-		// NOTE: 2nd 16 BYTES ARE MONO PALETTE, 1st 16 ARE COLOR PALETTE * HERE * (on the VT240 driver, it is the other way round)
+	u8 const config = monitor_config();
+	if ((config >= rainbow_graphics_slot_device::MONITOR_MONO) && (config <= rainbow_graphics_slot_device::MONITOR_DUAL))
+		m_monitor_suggested = config;
+	else
+		m_monitor_suggested = split_cable ? rainbow_graphics_slot_device::MONITOR_DUAL : rainbow_graphics_slot_device::MONITOR_COLOR;
 
-		u8 mono = (colordata2 & 0xF0) >> 4;  // FIXME: limit palette in appropriate modes on 100-A
-		mono_sum += mono;
+	// brightest color of the monochrome monitor, the same as for text
+	rgb_t phosphor;
+	switch (mono_type())
+	{
+	default:
+	case 1: phosphor = rgb_t(255, 255, 255); break; // VR201-A
+	case 2: phosphor = rgb_t(145, 255, 185); break; // VR201-B
+	case 3: phosphor = rgb_t(255, 193, 129); break; // VR201-C
+	}
 
-		u8 blue = (colordata2 & 0x0F);
-
-		u8 red  = (colordata1 & 0xF0) >> 4;
-		u8 green =(colordata1 & 0x0F);
-		green_sum += green;
+	for (int i = 0; i < 16; i++)
+	{
+		// the color map is held inverted, 0 = dark
+		u8 const mono_data = (m_color_map[i + 16] >> 4) ^ 0x0f;
+		u8 const mono = mono_2bit() ? limited_levels[mono_data & 0x03] : video_levels[mono_data];
+		u8 red = video_levels[(m_color_map[i] >> 4) ^ 0x0f];
+		u8 const green = video_levels[(m_color_map[i] & 0x0f) ^ 0x0f];
+		u8 blue = video_levels[(m_color_map[i + 16] & 0x0f) ^ 0x0f];
 
 		switch (m_monitor_suggested)
 		{
 		case rainbow_graphics_slot_device::MONITOR_MONO:
-			switch (mono_type()) //  - monochrome monitor (phosphor) type  (1,2,3)
-			{
-			case 1: // BLACK & WHITE
-				m_palette->set_pen_color(xi + 16, pal4bit(mono), pal4bit(mono), pal4bit(mono) );
-				break;
-
-			case 2: // GREEN SHADES. Hand picked value from vtvideo coarsly transformed into a RGB value:
-				red   = u8( ( 35.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				green = u8( (145.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				blue  = u8( ( 75.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				m_palette->set_pen_color(xi + 16, rgb_t( red, green, blue) );
-				break;
-
-			case 3: // AMBER. Assumption: "normal" value at 80 % is 213, 146, 82 (decimal)
-				red   = u8( (213.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				green = u8( (146.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				blue  = u8( ( 82.0f / 100.0f) *  ( video_levels[ mono ] / 2.55f) );
-				m_palette->set_pen_color(xi + 16, rgb_t( red, green, blue) );
-				break;
-			}
+			m_palette->set_pen_color(i + 16, phosphor.r() * mono / 255, phosphor.g() * mono / 255, phosphor.b() * mono / 255);
 			break;
 
 		case rainbow_graphics_slot_device::MONITOR_COLOR:
 			if (!(m_mode_register & GDC_MODE_ENABLE_VIDEO))
-				red = blue = 0; // Page 21 of AA-AE36A (PDF) explains why
-
-			m_palette->set_pen_color(xi, pal4bit(red) , pal4bit(mono) , pal4bit(blue));
+				red = blue = 0; // page 21 of AA-AE36A (PDF) explains why
+			m_palette->set_pen_color(i, red, mono, blue);
 			break;
 
 		case rainbow_graphics_slot_device::MONITOR_DUAL:
-			m_palette->set_pen_color(xi, pal4bit(red), pal4bit(green), pal4bit(blue));
+			m_palette->set_pen_color(i, red, green, blue);
 			break;
 		}
-	} // palette (loop)
-
-	if (green_sum > 0 && green_sum == mono_sum) // (R-G-B + M) palette (split cable). Examples: PACMAN, AutoCad
-	{
-		if (m_monitor_suggested == rainbow_graphics_slot_device::MONITOR_MONO)
-			logerror("\n[HINT: COLOR PALETTE DETECTED - SUITABLE FOR DUAL MONITOR] ");
-		if (monitor_config() == rainbow_graphics_slot_device::MONITOR_AUTODETECT)
-			m_monitor_suggested = rainbow_graphics_slot_device::MONITOR_DUAL;
 	}
-
-	if (green_sum == 0 && mono_sum > 0)  // No green = original DEC spec. Example: NLANDER. All older libaries use R-M-B.
-	{
-		if (monitor_config() == rainbow_graphics_slot_device::MONITOR_AUTODETECT)
-			m_monitor_suggested = rainbow_graphics_slot_device::MONITOR_COLOR;
-		if (m_monitor_suggested == rainbow_graphics_slot_device::MONITOR_DUAL)
-			logerror("\n[HINT: SINGLE COLOR MONITOR ONLY!  GREEN MISSING => NO SPLIT CABLE]");
-	}
-
-} // 7220 vblank IRQ
+}
 
 
 // ********************************* VIDEO RAM *************************************************

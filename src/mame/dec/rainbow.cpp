@@ -1972,6 +1972,8 @@ void rainbow_modela_state::rainbow_modela(machine_config &config)
 	m_i8088->set_addrmap(AS_PROGRAM, &rainbow_modela_state::rainbow8088_map);
 	m_i8088->set_addrmap(AS_IO, &rainbow_modela_state::rainbow8088_io);
 	RAM(config, m_ram).set_default_size("64K").set_extra_options("64K,128K,192K,256K,320K,384K,448K,512K,576K,640K,704K,768K");
+	m_graphics->set_mono_2bit(true);
+
 	m_kbd8251->dtr_handler().set(FUNC(rainbow_modela_state::irq_hi_w));
 
 	RAINBOW_CLOCK_SLOT(config, m_clock, rainbow100a_clock_cards, nullptr);
@@ -2007,7 +2009,7 @@ void rainbow_modelb_state::rainbow_modelb(machine_config &config)
 //----------------------------------------------------------------------------------------
 // KNOWN DIFFERENCES TO 100-B:
 // - cannot control bit 7 of IRQ vector (prevents DOS > 2.01 from booting on unmodified hardware)
-// - 4 color palette with graphics option (instead of 16 colors on later models)
+// - monochrome output of the graphics option has 4 levels (16 on later models); this is also green on a single color monitor
 // - smaller ROMs (3 x 2764) with fewer routines (no documented way to beep...)
 // - socketed NVRAM chip: X2212D 8238AES
 ROM_START(rainbow100a)

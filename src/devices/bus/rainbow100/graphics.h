@@ -45,6 +45,9 @@ public:
 	auto monitor_config_callback() { return m_monitor_config_cb.bind(); }
 	auto mono_type_callback() { return m_mono_type_cb.bind(); }
 
+	// PC100-A system module: GRF VID 3 and 4 are not used, the monochrome output has four levels
+	void set_mono_2bit(bool state) { m_mono_2bit = state; }
+
 	// GRAPHICS PRES L is grounded by the card
 	bool present() const { return m_card != nullptr; }
 
@@ -69,6 +72,7 @@ private:
 	devcb_read8 m_mono_type_cb;
 
 	device_rainbow_graphics_interface *m_card;
+	bool m_mono_2bit;
 };
 
 
@@ -88,6 +92,7 @@ protected:
 	void irq_w(int state) { m_slot->m_irq_cb(state); }
 	u8 monitor_config() { return m_slot->m_monitor_config_cb(); }
 	u8 mono_type() { return m_slot->m_mono_type_cb(); }
+	bool mono_2bit() const { return m_slot->m_mono_2bit; }
 
 private:
 	rainbow_graphics_slot_device *const m_slot;

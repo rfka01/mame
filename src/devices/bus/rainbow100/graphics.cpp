@@ -31,6 +31,7 @@
     RED, GREEN and BLUE go straight to the video connector (J3).  The four
     GRF VID lines feed the monochrome DAC on the system module; port 0Ah
     bit 2 selects between that DAC and the text video (DC011/DC012).
+    The PC100-A system module uses GRF VID 1 and 2 only.
 
 ***************************************************************************/
 
@@ -54,6 +55,7 @@ rainbow_graphics_slot_device::rainbow_graphics_slot_device(machine_config const 
 	, m_monitor_config_cb(*this, MONITOR_AUTODETECT)
 	, m_mono_type_cb(*this, 1)
 	, m_card(nullptr)
+	, m_mono_2bit(false)
 {
 }
 
