@@ -420,6 +420,8 @@ protected:
 	void share_z80_w(offs_t offset, uint8_t data);
 
 	// 'RD51' MFM CONTROLLER (WD1010) *************************************
+	uint8_t hd_csr_r();
+	void hd_csr_w(uint8_t data);
 	uint8_t hd_status_60_r(); // TRI STATE DATA PORT (R/W)
 	void hd_status_60_w(uint8_t data);
 
@@ -564,6 +566,8 @@ protected:
 	void update_bundle_irq(); // RD51 or COMM.OPTION!
 	int do_write_sector();
 	void hdc_buffer_counter_reset();
+	void hdc_csr_access();
+	TIMER_CALLBACK_MEMBER(hdc_brdy_tick);
 	void hdc_reset();
 
 	harddisk_image_device *rainbow_hdc_file(int ref);
@@ -599,8 +603,8 @@ protected:
 
 	int m_bdl_irq;
 	int m_hdc_buf_offset;
-	bool m_hdc_buf_hold;
-	attotime m_hdc_buf_ready_time;
+	bool m_hdc_drq_latch;
+	emu_timer *m_hdc_brdy_timer;
 
 	bool m_hdc_index_latch;
 	bool m_hdc_step_latch;
@@ -708,6 +712,8 @@ void rainbow_base_state::machine_start()
 
 	switch_off_timer = timer_alloc(FUNC(rainbow_base_state::switch_off_tick), this);
 	switch_off_timer->adjust(attotime::from_msec(10));
+
+	m_hdc_brdy_timer = timer_alloc(FUNC(rainbow_base_state::hdc_brdy_tick), this);
 
 	m_head_load_timer = timer_alloc(FUNC(rainbow_base_state::head_load_tick), this);
 	m_floppy = nullptr;
@@ -1007,6 +1013,9 @@ void rainbow_base_state::machine_reset()
 		io.unmap_readwrite(0x60, 0x60);
 		io.install_read_handler(0x60, 0x60, read8smo_delegate(*this, FUNC(rainbow_base_state::hd_status_60_r)));
 		io.install_write_handler(0x60, 0x60, write8smo_delegate(*this, FUNC(rainbow_base_state::hd_status_60_w)));
+
+		io.install_read_handler(0x67, 0x67, read8smo_delegate(*this, FUNC(rainbow_base_state::hd_csr_r)));
+		io.install_write_handler(0x67, 0x67, write8smo_delegate(*this, FUNC(rainbow_base_state::hd_csr_w)));
 
 		hdc_reset();
 		m_hdc_drive_ready = true;
@@ -1554,11 +1563,12 @@ void rainbow_base_state::hdc_reset()
 //  logerror(">> HARD DISC CONTROLLER RESET <<\n");
 	m_hdc->reset();
 
+	m_hdc_brdy_timer->adjust(attotime::never);
+	m_hdc_drq_latch = false;
 	m_bdl_irq = 0;
 	update_bundle_irq(); // reset INTRQ
 
 	m_hdc_buf_offset = 0;
-	m_hdc_buf_hold = false;
 	m_hdc_direction = 0;
 
 	m_hdc->buffer_ready(false);
@@ -1791,24 +1801,7 @@ uint8_t rainbow_base_state::hd_status_60_r()
 	int data = m_hdc_buffer[m_hdc_buf_offset];
 	//logerror("HARD DISK DISK BUFFER: READ offset %04x | data = %02x\n", m_hdc_buf_offset, data); // ! DO NOT CHANGE ORDER !
 
-	// SET BUFFER READY ends a READ SECTOR command, and the WD1010 resets the buffer counter then.
-	// The boot ROM shows that this takes a while: 60 us after SET BUFFER READY it checks the first
-	// byte (0x90, at F4000 + 08A0), and then reads all 512 bytes to 0000:1000. The code there relies
-	// on its own offsets, so the second read has to return the first byte again. The loader on the
-	// hard disk waits for 480 us, and gets the first byte only once. The exact time is not known.
-	if (m_hdc_buf_hold)
-	{
-		m_hdc_buf_hold = false;
-		if ((machine().time() - m_hdc_buf_ready_time) < attotime::from_usec(200))
-			return data;
-	}
-
-	m_hdc_buf_offset += 1;
-	if (m_hdc_buf_offset >= 1024) // 1 K enforced by controller
-	{
-		m_hdc_buf_offset = 0;
-		m_hdc->buffer_ready(true);
-	}
+	m_hdc_buf_offset = (m_hdc_buf_offset + 1) & 0x7ff; // 11 bit counter
 	return data;
 }
 
@@ -1817,13 +1810,7 @@ void rainbow_base_state::hd_status_60_w(uint8_t data)
 	//logerror("HARD DISK BUFFER: WRITE offset %04x | data = %02x\n", m_hdc_buf_offset, data);
 
 	m_hdc_buffer[m_hdc_buf_offset] = data;
-	m_hdc_buf_offset += 1;
-
-	if (m_hdc_buf_offset >= 1024) // 1 K enforced by controller
-	{
-		m_hdc_buf_offset = 0;
-		m_hdc->buffer_ready(true);
-	}
+	m_hdc_buf_offset = (m_hdc_buf_offset + 1) & 0x7ff;
 }
 
 
@@ -1909,9 +1896,12 @@ void rainbow_base_state::hd_status_68_w(uint8_t data)
 		m_leds[0] = 0;  // 1 = OFF (One of the CPU LEDs as DRIVE LED) = HARD DISK ACTIVITY =
 		switch_off_timer->adjust(attotime::from_msec(500));
 
-		m_hdc->buffer_ready(true);
-		m_hdc_buf_hold = true;
-		m_hdc_buf_ready_time = machine().time();
+		// The WD1010 does not end the command at once.  The boot ROM (F4000 + 088D) ends its READ
+		// SECTOR this way, reads one byte to check it (0x90), and then reads all 512 bytes.  The
+		// interrupt handler reads the status register, which clears the buffer counter.  The boot
+		// sector is only loaded to the right place when the interrupt comes between the check and
+		// the first of the 512 bytes, about 17 to 28 us after this.
+		m_hdc_brdy_timer->adjust(attotime::from_usec(22));
 	}
 }
 
@@ -2010,6 +2000,34 @@ void rainbow_base_state::hdc_buffer_counter_reset()
 	m_hdc_buf_offset = 0;
 }
 
+TIMER_CALLBACK_MEMBER(rainbow_base_state::hdc_brdy_tick)
+{
+	m_hdc->buffer_ready(true);
+}
+
+// Every access to the command / status register of the WD1010 clears the sector buffer counter and
+// the DRQ interrupt latch (E40, E48, E51, E57 on the controller board)
+void rainbow_base_state::hdc_csr_access()
+{
+	m_hdc_buf_offset = 0;
+	m_hdc_drq_latch = false;
+	update_bundle_irq();
+}
+
+uint8_t rainbow_base_state::hd_csr_r()
+{
+	uint8_t const data = m_hdc->read(7);
+	if (!machine().side_effects_disabled())
+		hdc_csr_access();
+	return data;
+}
+
+void rainbow_base_state::hd_csr_w(uint8_t data)
+{
+	hdc_csr_access();
+	m_hdc->write(7, data);
+}
+
 // DATA REQUEST - When high (..) initiates data transfers
 // to or from the sector buffer. On a READ, this signal
 // goes high AFTER the sector buffer is filled.
@@ -2023,10 +2041,7 @@ void rainbow_base_state::hdc_bdrq(int state)
 
 	if (state == 1 && old_state == 0)
 	{
-		hdc_buffer_counter_reset();
-		m_hdc_buf_hold = false;
-
-		m_bdl_irq = state;
+		m_hdc_drq_latch = true;
 		update_bundle_irq(); // TRIGGER AN INTERRUPT
 	}
 	old_state = state;
@@ -2037,12 +2052,9 @@ void rainbow_base_state::hdc_bdrq(int state)
 // IRQ service for both RD51 and COMM. OPTION
 void rainbow_base_state::update_bundle_irq()
 {
-	if (m_bdl_irq == 0)
+	if (m_bdl_irq == 0 && !m_hdc_drq_latch)
 	{
 		lower_8088_irq(IRQ_BDL_INTR_L);
-
-		if (m_inp5->read() == 0x01)
-			hdc_buffer_counter_reset();
 	}
 	else
 	{
