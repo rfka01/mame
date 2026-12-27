@@ -350,9 +350,9 @@ private:
 
 	void dump_buffer(uint8_t *buffer, uint16_t length);
 	bool parse_hdc_command(uint8_t data);
-	uint8_t corvus_write_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len);
+	uint8_t corvus_write_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len, int offset = 0);
 	uint8_t corvus_write_logical_sector(dadr_t *dadr, uint8_t *buffer, int len);
-	uint8_t corvus_read_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len);
+	uint8_t corvus_read_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len, int offset = 0);
 	uint8_t corvus_read_logical_sector(dadr_t *dadr, uint8_t *buffer, int len);
 	uint8_t corvus_lock_semaphore(uint8_t *name);
 	uint8_t corvus_unlock_semaphore(uint8_t *name);

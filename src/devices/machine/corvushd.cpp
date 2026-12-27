@@ -61,6 +61,8 @@
 //      Implement Read-after-Write (always happens on Rev B/H drives per Mass Storage GTI pp. 12)
 //      Implement Drive Illegal Addresses (seek past last sector)
 //      Implement Switches on front of drive (LSI-11, MUX, Format, Reset)
+//      Check if the 256-byte commands address chunks of that size, too.  At present every chunk uses
+//          a whole sector, which wastes half of the disk image
 //      Implement an inter-sector delay during the FORMAT command (format happens too quickly now)
 //
 
@@ -414,11 +416,12 @@ bool corvus_hdc_device::parse_hdc_command(uint8_t data) {
 //      sector: Physical sector number to write to
 //      buffer: Buffer to write
 //      len:    Length of the buffer (amount of data to write)
+//      offset: Position of the data in the sector
 //
 // Returns:
 //      status: Command status
 //
-uint8_t corvus_hdc_device::corvus_write_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len) {
+uint8_t corvus_hdc_device::corvus_write_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len, int offset) {
 	harddisk_image_device
 			*disk;              // Structures for interface to CHD routines
 	uint8_t   tbuffer[512];       // Buffer to hold an entire sector
@@ -448,7 +451,7 @@ uint8_t corvus_hdc_device::corvus_write_sector(uint8_t drv, uint32_t sector, uin
 		disk->write(sector, buffer);
 	} else {
 		disk->read(sector, tbuffer);      // Read the existing data into our temporary buffer
-		memcpy(tbuffer, buffer, len);                   // Overlay the data with the buffer passed
+		memcpy(tbuffer + offset, buffer, len);                  // Overlay the data with the buffer passed
 		m_delay += INTERSECTOR_DELAY;                  // Add another delay because of the Read / Write
 		disk->write(sector, tbuffer);     // Re-write the data
 	}
@@ -490,7 +493,7 @@ uint8_t corvus_hdc_device::corvus_write_logical_sector(dadr_t *dadr, uint8_t *bu
 	// For example: 0x23 would decode to Drive ID #3, high-order nibble: 0x02.
 	//
 	drv = (dadr->address_msn_and_drive & 0x0f);
-	sector = (dadr->address_msn_and_drive & 0xf0 << 12) | (dadr->address_mid << 8) | dadr->address_lsb;
+	sector = ((dadr->address_msn_and_drive & 0xf0) << 12) | (dadr->address_mid << 8) | dadr->address_lsb;
 
 	LOG("corvus_write_logical_sector: Writing based on DADR: 0x%6.6x, logical sector: 0x%5.5x, drive: %d\n",
 		dadr->address_msn_and_drive << 16 | dadr->address_lsb << 8 | dadr->address_mid, sector, drv);
@@ -499,11 +502,20 @@ uint8_t corvus_hdc_device::corvus_write_logical_sector(dadr_t *dadr, uint8_t *bu
 	corvus_hdc_file(drv);
 
 	//
+	// The 128-byte commands address chunks of that size, four of them in a sector
+	//
+	int offset = 0;
+	if(len == 128) {
+		offset = (sector & 3) * 128;
+		sector >>= 2;
+	}
+
+	//
 	// Shift the logical sector address forward by the number of firmware cylinders (2) + the number of spare tracks (7)
 	//
 	sector += (m_tracks_per_cylinder * m_sectors_per_track * 2) + (SPARE_TRACKS * m_sectors_per_track);
 
-	status = corvus_write_sector(drv, sector, buffer, len);
+	status = corvus_write_sector(drv, sector, buffer, len, offset);
 
 	if(status != STAT_SUCCESS)
 		m_xmit_bytes = 1;
@@ -522,11 +534,12 @@ uint8_t corvus_hdc_device::corvus_write_logical_sector(dadr_t *dadr, uint8_t *bu
 //      sector: Physical sector number to read from
 //      buffer: Buffer to hold the data read from the disk
 //      len:    Length of the buffer
+//      offset: Position of the data in the sector
 //
 // Returns:
 //      status: Corvus status
 //
-uint8_t corvus_hdc_device::corvus_read_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len) {
+uint8_t corvus_hdc_device::corvus_read_sector(uint8_t drv, uint32_t sector, uint8_t *buffer, int len, int offset) {
 	harddisk_image_device
 			*disk;              // Structures for interface to CHD routines
 	uint8_t   tbuffer[512];       // Buffer to store full sector results in
@@ -548,7 +561,7 @@ uint8_t corvus_hdc_device::corvus_read_sector(uint8_t drv, uint32_t sector, uint
 
 	disk->read(sector, tbuffer);
 
-	memcpy(buffer, tbuffer, len);
+	memcpy(buffer, tbuffer + offset, len);
 
 	m_last_cylinder = cylinder;
 
@@ -569,6 +582,7 @@ uint8_t corvus_hdc_device::corvus_read_sector(uint8_t drv, uint32_t sector, uint
 //      dadr:   Corvus-encoded Disk Address -- Logical Sector
 //      buffer: Buffer to hold the data read from the disk
 //      len:    Length of the buffer
+//      offset: Position of the data in the sector
 //
 // Returns:
 //      status: Corvus status
@@ -587,7 +601,7 @@ uint8_t corvus_hdc_device::corvus_read_logical_sector(dadr_t *dadr, uint8_t *buf
 	// For example: 0x23 would decode to Drive ID #3, high-order nibble: 0x02.
 	//
 	drv = (dadr->address_msn_and_drive & 0x0f);
-	sector = (dadr->address_msn_and_drive & 0xf0 << 12) | (dadr->address_mid << 8) | dadr->address_lsb;
+	sector = ((dadr->address_msn_and_drive & 0xf0) << 12) | (dadr->address_mid << 8) | dadr->address_lsb;
 
 	LOG("corvus_read_logical_sector: Reading based on DADR: 0x%6.6x, logical sector: 0x%5.5x, drive: %d\n",
 		dadr->address_msn_and_drive << 16 | dadr->address_lsb << 8 | dadr->address_mid, sector, drv);
@@ -596,11 +610,20 @@ uint8_t corvus_hdc_device::corvus_read_logical_sector(dadr_t *dadr, uint8_t *buf
 	corvus_hdc_file(drv);
 
 	//
+	// The 128-byte commands address chunks of that size, four of them in a sector
+	//
+	int offset = 0;
+	if(len == 128) {
+		offset = (sector & 3) * 128;
+		sector >>= 2;
+	}
+
+	//
 	// Shift the logical sector address forward by the number of firmware cylinders (2) + the number of spare tracks (7)
 	//
 	sector += (m_tracks_per_cylinder * m_sectors_per_track * 2) + (SPARE_TRACKS * m_sectors_per_track);
 
-	status = corvus_read_sector(drv, sector, buffer, len);
+	status = corvus_read_sector(drv, sector, buffer, len, offset);
 
 	if(status != STAT_SUCCESS)
 		m_xmit_bytes = 1;
@@ -1367,6 +1390,7 @@ TIMER_CALLBACK_MEMBER(corvus_hdc_device::complete_function) {
 //
 void corvus_hdc_device::device_start() {
 	m_status &= ~(CONTROLLER_DIRECTION | CONTROLLER_BUSY); // Host-to-controller mode, Idle (awaiting command from Host mode)
+	std::fill(std::begin(m_buffer.raw_data), std::end(m_buffer.raw_data), 0);
 	m_prep_mode = false;                       // We're not in Prep Mode
 	m_offset = 0;                              // Buffer is empty
 	m_awaiting_modifier = false;               // We're not in the middle of a two-byte command
@@ -1477,6 +1501,21 @@ void corvus_hdc_device::device_start() {
 	corvus_prep_cmd[PREP_READ_FIRMWARE].xmit_bytes = 513;
 	corvus_prep_cmd[PREP_WRITE_FIRMWARE].recv_bytes = 514;
 	corvus_prep_cmd[PREP_WRITE_FIRMWARE].xmit_bytes = 1;
+
+	save_item(NAME(m_status));
+	save_item(NAME(m_prep_mode));
+	save_item(NAME(m_prep_drv));
+	save_item(NAME(m_sectors_per_track));
+	save_item(NAME(m_tracks_per_cylinder));
+	save_item(NAME(m_cylinders_per_drive));
+	save_item(NAME(m_offset));
+	save_item(NAME(m_awaiting_modifier));
+	save_item(NAME(m_recv_bytes));
+	save_item(NAME(m_xmit_bytes));
+	save_item(NAME(m_last_cylinder));
+	save_item(NAME(m_delay));
+	save_item(NAME(m_invalid_command_flag));
+	save_item(NAME(m_buffer.raw_data));
 
 	LOG("corvus_hdc_init: Drive structures initialized\n");
 }
