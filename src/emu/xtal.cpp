@@ -358,6 +358,7 @@ const double XTAL::known_xtals[] = {
 	 21'281'370, // 21.28137_MHz_XTAL      Radica Tetris (PAL)
 	 21'300'000, // 21.3_MHz_XTAL          -
 	 21'328'100, // 21.3281_MHz_XTAL       Philips NMS8245
+	 21'333'000, // 21.333_MHz_XTAL        Siemens PC-D graphics card
 	 21'477'272, // 21.477272_MHz_XTAL     BMC bowling, some Data East 90's games, Vtech Socrates; (6x NTSC subcarrier)
 	 21'667'500, // 21.6675_MHz_XTAL       AT&T 610 80-column display clock
 	 21'756'600, // 21.7566_MHz_XTAL       Tab Products E-22 80-column display clock

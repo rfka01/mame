@@ -15,9 +15,9 @@ DEFINE_DEVICE_TYPE(PCX_VIDEO, pcx_video_device, "pcx_video", "Siemens PC-X Video
 pcdx_video_device::pcdx_video_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock) :
 	device_t(mconfig, type, tag, owner, clock),
 	device_gfx_interface(mconfig, *this, nullptr, "palette"),
-	m_maincpu(*this, ":maincpu"),
+	m_maincpu(*this, finder_base::DUMMY_TAG),
 	m_mcu(*this, "graphics"),
-	m_pic2(*this, ":pic2")
+	m_irq_handler(*this)
 {
 }
 
@@ -27,8 +27,10 @@ pcd_video_device::pcd_video_device(const machine_config &mconfig, const char *ta
 	m_mouse_btn(*this, "MOUSE"),
 	m_mouse_x(*this, "MOUSEX"),
 	m_mouse_y(*this, "MOUSEY"),
-	m_vram(32*1024),
-	m_charram(8*1024)
+	m_vram_sw(0),
+	m_t1(0),
+	m_p2(0),
+	m_mouse{ }
 {
 }
 
@@ -36,13 +38,19 @@ pcx_video_device::pcx_video_device(const machine_config &mconfig, const char *ta
 	pcdx_video_device(mconfig, PCX_VIDEO, tag, owner, clock),
 	m_crtc(*this, "crtc"),
 	m_charrom(*this, "char"),
-	m_txd_handler(*this)
+	m_txd_handler(*this),
+	m_term_key(0),
+	m_term_char(0),
+	m_term_stat(0),
+	m_p1(0),
+	m_p3(0xff)
 {
 }
 
 ROM_START( pcd_video )
 	ROM_REGION(0x400, "graphics", 0)
-	ROM_LOAD("s36361-d321-v1.bin", 0x000, 0x400, CRC(69baeb2a) SHA1(98b9cd0f38c51b4988a3aed0efcf004bedd115ff))
+	// "016 D6 GS3 011803 2138", also found as "361D0321D006 EF0003" with the same contents
+	ROM_LOAD("016_d6_gs3_011803.d6", 0x000, 0x400, CRC(69baeb2a) SHA1(98b9cd0f38c51b4988a3aed0efcf004bedd115ff))
 ROM_END
 
 const tiny_rom_entry *pcd_video_device::device_rom_region() const
@@ -52,6 +60,8 @@ const tiny_rom_entry *pcd_video_device::device_rom_region() const
 
 ROM_START( pcx_video )
 	ROM_REGION(0x2000, "char", 0)
+	// dumped from a card with other EPROM positions than the one on the photos,
+	// where they are labelled "012 H02 0118 02", "013 H03 0118 03" and "014 H05 0118 02"
 	ROM_LOAD("d12-graka.bin", 0x0000, 0x2000, CRC(e4933c16) SHA1(932ae1f0cd2b029b7f5fc3d2d1679e70b25c0828))
 
 	ROM_REGION(0x6000, "graphics", 0)
@@ -100,19 +110,19 @@ ioport_constructor pcd_video_device::device_input_ports() const
 
 void pcd_video_device::device_add_mconfig(machine_config &config)
 {
-	i8741a_device &mcu(I8741A(config, "graphics", 16_MHz_XTAL / 2)); // NEC D8741AD
+	i8741a_device &mcu(I8741A(config, "graphics", 21.333_MHz_XTAL / 4)); // NEC D8741AD, divider not verified
 	mcu.p1_in_cb().set(FUNC(pcd_video_device::p1_r));
 	mcu.p2_out_cb().set(FUNC(pcd_video_device::p2_w));
 	mcu.t1_in_cb().set(FUNC(pcd_video_device::t1_r));
 
 	// video hardware
 	screen_device &screen(SCREEN(config, "screen"));
-	screen.set_raw(16_MHz_XTAL, 832, 0, 640, 381, 0, 350);
+	screen.set_raw(21.333_MHz_XTAL, 832, 0, 640, 381, 0, 350); // 25 kHz, 66 Hz according to the service manual
 	screen.set_screen_update("crtc", FUNC(scn2674_device::screen_update));
 
 	PALETTE(config, "palette", FUNC(pcd_video_device::pcdx_palette), 3);
 
-	SCN2674(config, m_crtc, 16_MHz_XTAL / 16);
+	SCN2674(config, m_crtc, 21.333_MHz_XTAL / 16);
 	m_crtc->set_character_width(16);
 	m_crtc->set_display_callback(FUNC(pcd_video_device::display_pixels));
 	m_crtc->set_screen("screen");
@@ -318,7 +328,7 @@ uint8_t pcd_video_device::p1_r()
 void pcd_video_device::p2_w(uint8_t data)
 {
 	m_p2 = data;
-	m_pic2->ir7_w((data & 0x80) ? CLEAR_LINE : ASSERT_LINE);
+	m_irq_handler(BIT(data, 7) ? CLEAR_LINE : ASSERT_LINE);
 }
 
 uint8_t pcx_video_device::term_r(offs_t offset)
@@ -326,11 +336,15 @@ uint8_t pcx_video_device::term_r(offs_t offset)
 	switch(offset)
 	{
 		case 0:
-			m_pic2->ir0_w(CLEAR_LINE);
-			m_term_stat &= ~2;
+			if(!machine().side_effects_disabled())
+			{
+				m_irq_handler(CLEAR_LINE);
+				m_term_stat &= ~2;
+			}
 			return m_term_key;
 		case 1:
-			m_pic2->ir0_w(CLEAR_LINE);
+			if(!machine().side_effects_disabled())
+				m_irq_handler(CLEAR_LINE);
 			return m_term_stat >> 1;
 	}
 	return 0xff;
@@ -351,9 +365,12 @@ uint8_t pcx_video_device::term_mcu_r(offs_t offset)
 	switch(offset)
 	{
 		case 0:
-			m_mcu->set_input_line(MCS51_INT1_LINE, CLEAR_LINE);
-			m_pic2->ir0_w(ASSERT_LINE);
-			m_term_stat &= ~4;
+			if(!machine().side_effects_disabled())
+			{
+				m_mcu->set_input_line(MCS51_INT1_LINE, CLEAR_LINE);
+				m_irq_handler(ASSERT_LINE);
+				m_term_stat &= ~4;
+			}
 			return m_term_char;
 		case 1:
 			return m_term_stat;
@@ -366,7 +383,7 @@ void pcx_video_device::term_mcu_w(offs_t offset, uint8_t data)
 	if(!offset)
 	{
 		m_term_key = data;
-		m_pic2->ir0_w(ASSERT_LINE);
+		m_irq_handler(ASSERT_LINE);
 		m_term_stat |= 2;
 	}
 }
@@ -392,9 +409,32 @@ void pcx_video_device::p1_w(uint8_t data)
 
 void pcd_video_device::device_start()
 {
+	m_vram = make_unique_clear<uint8_t []>(0x8000);
+	m_charram = make_unique_clear<uint8_t []>(0x2000);
+
+	save_pointer(NAME(m_vram), 0x8000);
+	save_pointer(NAME(m_charram), 0x2000);
+	save_item(NAME(m_vram_sw));
+	save_item(NAME(m_t1));
+	save_item(NAME(m_p2));
+	save_item(NAME(m_mouse.phase));
+	save_item(NAME(m_mouse.x));
+	save_item(NAME(m_mouse.y));
+	save_item(NAME(m_mouse.prev_x));
+	save_item(NAME(m_mouse.prev_y));
+	save_item(NAME(m_mouse.xa));
+	save_item(NAME(m_mouse.xb));
+	save_item(NAME(m_mouse.ya));
+	save_item(NAME(m_mouse.yb));
+
 	m_maincpu->space(AS_IO).install_readwrite_handler(0xfb00, 0xfb01, read8smo_delegate(*this, FUNC(pcdx_video_device::detect_r)), write8smo_delegate(*this, FUNC(pcdx_video_device::detect_w)), 0xff00);
 	m_maincpu->space(AS_PROGRAM).install_readwrite_handler(0xf0000, 0xf7fff, read8sm_delegate(*this, FUNC(pcd_video_device::vram_r)), write8sm_delegate(*this, FUNC(pcd_video_device::vram_w)), 0xffff);
 	set_gfx(0, std::make_unique<gfx_element>(&palette(), pcd_charlayout, &m_charram[0], 0, 1, 0));
+}
+
+void pcd_video_device::device_post_load()
+{
+	gfx(0)->mark_all_dirty();
 }
 
 void pcd_video_device::device_reset()
@@ -418,6 +458,12 @@ void pcd_video_device::map(address_map &map)
 
 void pcx_video_device::device_start()
 {
+	save_item(NAME(m_term_key));
+	save_item(NAME(m_term_char));
+	save_item(NAME(m_term_stat));
+	save_item(NAME(m_p1));
+	save_item(NAME(m_p3));
+
 	m_maincpu->space(AS_IO).install_readwrite_handler(0xfb00, 0xfb01, read8smo_delegate(*this, FUNC(pcdx_video_device::detect_r)), write8smo_delegate(*this, FUNC(pcdx_video_device::detect_w)), 0x00ff);
 
 	decode_gfx(gfx_pcx);

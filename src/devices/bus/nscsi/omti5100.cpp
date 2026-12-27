@@ -4,8 +4,8 @@
 
     OMTI 5100 SASI Winchester disk controller
 
-    Two drives, addressed as LUN 0 and 1.  The Z8 firmware is not
-    dumped; the controller is emulated at the SASI command level.
+    Two drives, addressed as LUN 0 and 1.  The Z8 firmware is dumped, but
+    not used yet; the controller is emulated at the SASI command level.
 
 *********************************************************************/
 
@@ -34,6 +34,16 @@ nscsi_omti5100_device::nscsi_omti5100_device(const machine_config &mconfig, cons
 	m_lba(0),
 	m_block{ }
 {
+}
+
+ROM_START( omti5100 )
+	ROM_REGION(0x2000, "mcu", 0)
+	ROM_LOAD("1002401-n.bin", 0x0000, 0x2000, CRC(d531e25c) SHA1(22e4762a70841b80e843a5d76175c1fdb6838e18)) // "5100VN.1082185"
+ROM_END
+
+const tiny_rom_entry *nscsi_omti5100_device::device_rom_region() const
+{
+	return ROM_NAME( omti5100 );
 }
 
 void nscsi_omti5100_device::device_add_mconfig(machine_config &config)

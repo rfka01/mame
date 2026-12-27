@@ -31,7 +31,7 @@ void pcd_keyboard_device::pcd_keyboard_map(address_map &map)
 
 void pcd_keyboard_device::device_add_mconfig(machine_config &config)
 {
-	i8035_device &mcu(I8035(config, "mcu", 5760000));
+	i8035_device &mcu(I8035(config, "mcu", 5.76_MHz_XTAL));
 	mcu.set_addrmap(AS_PROGRAM, &pcd_keyboard_device::pcd_keyboard_map);
 	mcu.bus_in_cb().set(FUNC(pcd_keyboard_device::bus_r));
 	mcu.p1_in_cb().set(FUNC(pcd_keyboard_device::p1_r));
@@ -226,11 +226,18 @@ pcd_keyboard_device::pcd_keyboard_device(const machine_config &mconfig, const ch
 	: device_t(mconfig, PCD_KEYBOARD, tag, owner, clock)
 	, m_rows(*this, "ROW.%u", 0)
 	, m_p1(0)
+	, m_t0(true)
 	, m_out_tx_handler(*this)
 {
 }
 
 void pcd_keyboard_device::device_start()
+{
+	save_item(NAME(m_p1));
+	save_item(NAME(m_t0));
+}
+
+void pcd_keyboard_device::device_reset()
 {
 	m_out_tx_handler(1);
 }
