@@ -392,6 +392,7 @@ void mfm_harddisk_device::device_start()
 	save_item(NAME(m_autotruncation));
 	save_item(NAME(m_recalibrated));
 	save_item(NAME(m_spinup_time));
+	save_item(NAME(m_revolution_start_time));
 }
 
 void mfm_harddisk_device::device_reset()
