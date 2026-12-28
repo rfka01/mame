@@ -48,10 +48,7 @@
       (datasheets/hard_disk_ctrl.pdf)
 
     TODO:
-    - Use a real (flux level) drive. The sectors are exchanged with the image
-      when the WD1010 toggles BCS or WG.
-    - SEEK COMPLETE and TRACK 0 are not taken from the drive.
-    - Only single sector transfers.
+    - Use a real (flux level) drive.
 
 ***************************************************************************/
 
@@ -59,7 +56,7 @@
 #include "rd51.h"
 
 #include "imagedev/harddriv.h"
-#include "machine/wd2010.h"
+#include "machine/wd1010.h"
 
 
 namespace {
@@ -87,11 +84,7 @@ private:
 	// WD1010 task file
 	enum : offs_t
 	{
-		REG_SECTOR_COUNT = 2,
-		REG_SECTOR_NUMBER,
-		REG_CYLINDER_LOW,
-		REG_CYLINDER_HIGH,
-		REG_SDH,
+		REG_SDH = 6,
 		REG_STATUS
 	};
 
@@ -104,27 +97,27 @@ private:
 	u8 buffer_r();
 	void buffer_w(u8 data);
 	void csr_access();
+	void sdh_w(u8 data);
 	u8 status_r();
 	void command_w(u8 data);
 	u8 drive_status_r();
 
 	void intrq_w(int state);
 	void bdrq_w(int state);
-	void bcs_w(u8 state);
 	void bcr_w(int state);
 	void wg_w(int state);
 	void step_w(int state);
 	void dirin_w(int state);
+	u8 hdc_status();
 
 	TIMER_CALLBACK_MEMBER(brdy_tick);
 	TIMER_CALLBACK_MEMBER(index_tick);
 
+	// R6 bit 4 is not decoded, the diagnostic disk reports an error in R6 otherwise
+	bool drive_selected() const { return !BIT(m_sdh, 3); }
 	bool drive_ready() const { return m_harddisk->exists(); }
-	bool find_sector(u32 &lba);
-	void read_sector();
-	void write_sector();
 
-	required_device<wd2010_device> m_hdc;
+	required_device<wd1010_device> m_hdc;
 	required_device<harddisk_image_device> m_harddisk;
 
 	emu_timer *m_brdy_timer;
@@ -132,17 +125,16 @@ private:
 
 	u8 m_buffer[0x800];
 	u16 m_buffer_offset;    // 11 bit counter
+	u8 m_sdh;               // drive and head select latch
 
 	bool m_intrq;
 	bool m_bdrq;
 	bool m_bdrq_latch;
-	bool m_bcs;
 	bool m_bcr;
 	bool m_wg;
 	bool m_dirin;
 	bool m_step_latch;
 	bool m_index_latch;
-	bool m_write_fault;
 };
 
 
@@ -150,37 +142,34 @@ pc100_rd51_device::pc100_rd51_device(machine_config const &mconfig, char const *
 	: device_t(mconfig, PC100_RD51, tag, owner, clock)
 	, device_rainbow_bundle_interface(mconfig, *this)
 	, m_hdc(*this, "hdc")
-	, m_harddisk(*this, "harddisk")
+	, m_harddisk(*this, "hdc:0")
 	, m_brdy_timer(nullptr)
 	, m_index_timer(nullptr)
 	, m_buffer_offset(0)
+	, m_sdh(0)
 	, m_intrq(false)
 	, m_bdrq(false)
 	, m_bdrq_latch(false)
-	, m_bcs(false)
 	, m_bcr(false)
 	, m_wg(false)
 	, m_dirin(false)
 	, m_step_latch(false)
 	, m_index_latch(false)
-	, m_write_fault(false)
 {
 }
 
 void pc100_rd51_device::device_add_mconfig(machine_config &config)
 {
-	WD2010(config, m_hdc, 10_MHz_XTAL / 2);
+	WD1010(config, m_hdc, 10_MHz_XTAL / 2);
+	m_hdc->set_first_sector(1);
 	m_hdc->out_intrq_callback().set(FUNC(pc100_rd51_device::intrq_w));
 	m_hdc->out_bdrq_callback().set(FUNC(pc100_rd51_device::bdrq_w));
-	m_hdc->out_bcs_callback().set(FUNC(pc100_rd51_device::bcs_w));
 	m_hdc->out_bcr_callback().set(FUNC(pc100_rd51_device::bcr_w));
 	m_hdc->out_wg_callback().set(FUNC(pc100_rd51_device::wg_w));
 	m_hdc->out_step_callback().set(FUNC(pc100_rd51_device::step_w));
 	m_hdc->out_dirin_callback().set(FUNC(pc100_rd51_device::dirin_w));
-	m_hdc->in_wf_callback().set([this] () { return m_write_fault ? 1 : 0; });
-	m_hdc->in_drdy_callback().set([this] () { return drive_ready() ? 1 : 0; });
-	m_hdc->in_sc_callback().set_constant(1);
-	m_hdc->in_tk000_callback().set_constant(1);
+	m_hdc->in_data_callback().set(FUNC(pc100_rd51_device::buffer_r));
+	m_hdc->out_data_callback().set(FUNC(pc100_rd51_device::buffer_w));
 
 	HARDDISK(config, m_harddisk).set_device_load(FUNC(pc100_rd51_device::image_load));
 }
@@ -195,21 +184,20 @@ void pc100_rd51_device::device_start()
 
 	save_item(NAME(m_buffer));
 	save_item(NAME(m_buffer_offset));
+	save_item(NAME(m_sdh));
 	save_item(NAME(m_intrq));
 	save_item(NAME(m_bdrq));
 	save_item(NAME(m_bdrq_latch));
-	save_item(NAME(m_bcs));
 	save_item(NAME(m_bcr));
 	save_item(NAME(m_wg));
 	save_item(NAME(m_dirin));
 	save_item(NAME(m_step_latch));
 	save_item(NAME(m_index_latch));
-	save_item(NAME(m_write_fault));
 }
 
 void pc100_rd51_device::device_reset()
 {
-	m_write_fault = false;
+	sdh_w(0);
 	initialize();
 }
 
@@ -237,8 +225,10 @@ std::error_condition pc100_rd51_device::image_load(device_image_interface &image
 // INIT L and SOFTWARE INITIALIZE
 void pc100_rd51_device::initialize()
 {
-	m_hdc->reset();
-	m_hdc->buffer_ready(false);
+	m_hdc->mr_w(1);
+	m_hdc->mr_w(0);
+	m_hdc->sc_w(1);
+	m_hdc->brdy_w(0);
 	m_brdy_timer->adjust(attotime::never);
 
 	m_buffer_offset = 0;
@@ -294,8 +284,13 @@ void pc100_rd51_device::sel2_w(offs_t offset, u8 data)
 		buffer_w(data);
 		break;
 
-	case 0x1: case 0x2: case 0x3: case 0x4: case 0x5: case 0x6:
+	case 0x1: case 0x2: case 0x3: case 0x4: case 0x5:
 		m_hdc->write(offset, data);
+		break;
+
+	case 0x6:
+		m_hdc->write(REG_SDH, data);
+		sdh_w(data);
 		break;
 
 	case 0x7:
@@ -332,6 +327,21 @@ void pc100_rd51_device::csr_access()
 	update_irq();
 }
 
+// Drive and head select circuit
+void pc100_rd51_device::sdh_w(u8 data)
+{
+	m_sdh = data;
+	m_hdc->head_w(BIT(data, 0, 3));
+	m_hdc->drdy_w(drive_selected() && drive_ready() ? 1 : 0);
+}
+
+// The status bits are also available as pins, reading them there does not clear INTRQ
+u8 pc100_rd51_device::hdc_status()
+{
+	auto dis = machine().disable_side_effects();
+	return m_hdc->read(REG_STATUS);
+}
+
 /*  Secondary status register (68h)
 
     7-5  Hard-wired identification of the controller module (101)
@@ -346,7 +356,7 @@ u8 pc100_rd51_device::status_r()
 	// FIXME: the identification does not depend on the drive. With 111 the boot ROM reports "drive not ready".
 	u8 data = drive_ready() ? 0xa0 : 0xe0;
 
-	u8 const status = m_hdc->read(REG_STATUS);
+	u8 const status = hdc_status();
 	if (BIT(status, 4))
 		data |= 0x10;
 	if (m_dirin)
@@ -404,18 +414,17 @@ void pc100_rd51_device::command_w(u8 data)
 */
 u8 pc100_rd51_device::drive_status_r()
 {
-	u8 const sdh = m_hdc->read(REG_SDH);
-	u8 data = (sdh & 0x07) << 1;
+	u8 data = BIT(m_sdh, 0, 3) << 1;
 
-	if (!BIT(sdh, 3)) // decoding both bits gives error R6 with the diagnostic disk
+	if (drive_selected())
 		data |= 0x01;
 	if (m_wg)
 		data |= 0x10;
-	if (m_write_fault)
+	if (BIT(hdc_status(), 5))
 		data |= 0x20;
-	if (drive_ready())
+	if (drive_selected() && drive_ready())
 		data |= 0x40;
-	if (!m_hdc->read(REG_CYLINDER_LOW) && !m_hdc->read(REG_CYLINDER_HIGH))
+	if (drive_selected() && m_hdc->tk000_r())
 		data |= 0x80;
 
 	return data;
@@ -443,38 +452,31 @@ void pc100_rd51_device::bdrq_w(int state)
 	m_bdrq = state;
 }
 
-// The WD1010 has filled the sector buffer when it releases BCS while WG is inactive
-void pc100_rd51_device::bcs_w(u8 state)
-{
-	if (!state && m_bcs && !m_wg)
-		read_sector();
-	m_bcs = state;
-}
-
 // Buffer counter reset, also clears BRDY
 void pc100_rd51_device::bcr_w(int state)
 {
 	if (state && !m_bcr)
 	{
-		m_hdc->buffer_ready(false);
+		m_hdc->brdy_w(0);
 		m_buffer_offset = 0;
 	}
 	m_bcr = state;
 }
 
-// The sector has been written when WG is released
 void pc100_rd51_device::wg_w(int state)
 {
-	bool const written = !state && m_wg;
 	m_wg = state;
-	if (written)
-		write_sector();
+	if (state)
+		access_led();
 }
 
 void pc100_rd51_device::step_w(int state)
 {
-	m_step_latch = true;
-	access_led();
+	if (state)
+	{
+		m_step_latch = true;
+		access_led();
+	}
 }
 
 void pc100_rd51_device::dirin_w(int state)
@@ -484,71 +486,12 @@ void pc100_rd51_device::dirin_w(int state)
 
 TIMER_CALLBACK_MEMBER(pc100_rd51_device::brdy_tick)
 {
-	m_hdc->buffer_ready(true);
+	m_hdc->brdy_w(1);
 }
 
 TIMER_CALLBACK_MEMBER(pc100_rd51_device::index_tick)
 {
 	m_index_latch = true;
-}
-
-
-//**************************************************************************
-//  DRIVE
-//**************************************************************************
-
-// Get the position in the image from the task file
-bool pc100_rd51_device::find_sector(u32 &lba)
-{
-	static constexpr u16 SECTOR_SIZES[4] = { 256, 512, 1024, 128 };
-
-	hard_disk_file::info const &info = m_harddisk->get_info();
-
-	u8 const sdh = m_hdc->read(REG_SDH);
-	u16 const cylinder = m_hdc->read(REG_CYLINDER_LOW) | (BIT(m_hdc->read(REG_CYLINDER_HIGH), 0, 3) << 8);
-	u8 const head = BIT(sdh, 0, 3);
-	u8 const sector = m_hdc->read(REG_SECTOR_NUMBER);
-	u16 const size = SECTOR_SIZES[BIT(sdh, 5, 2)];
-
-	if ((cylinder >= info.cylinders) || (head >= info.heads) || (sector < 1) || (sector > info.sectors) || (size != info.sectorbytes))
-	{
-		logerror("sector not found: cylinder %u, head %u, sector %u, %u bytes\n", cylinder, head, sector, size);
-		return false;
-	}
-
-	lba = (cylinder * info.heads + head) * info.sectors + sector - 1;
-	return true;
-}
-
-void pc100_rd51_device::read_sector()
-{
-	if (BIT(m_hdc->read(REG_SDH), 3, 2) || !drive_ready())
-		return;
-
-	access_led();
-
-	u32 lba;
-	if (find_sector(lba) && !m_harddisk->read(lba, m_buffer))
-		logerror("error reading sector %u\n", lba);
-}
-
-void pc100_rd51_device::write_sector()
-{
-	if (BIT(m_hdc->read(REG_SDH), 3, 2) || !drive_ready())
-		return;
-
-	access_led();
-
-	// WRITE FORMAT has the number of sectors here, the image needs no formatting
-	if (m_hdc->read(REG_SECTOR_COUNT) != 1)
-		return;
-
-	u32 lba;
-	if (find_sector(lba) && !m_harddisk->write(lba, m_buffer))
-	{
-		logerror("error writing sector %u\n", lba);
-		m_write_fault = true;
-	}
 }
 
 } // anonymous namespace
