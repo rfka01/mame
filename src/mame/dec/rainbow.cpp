@@ -58,6 +58,7 @@ resets the 8088.
 COLOR GRAPHICS OPTION: see bus/rainbow100/pc100gfx.cpp
 RD51 HARD DISK CONTROLLER: see bus/rainbow100/rd51.cpp
 CORVUS HARD DISKS: see bus/rainbow100/corvus.cpp
+EXTENDED COMMUNICATIONS OPTION: see bus/rainbow100/extcomm.cpp
 CLIKCLOK REAL TIME CLOCK: see bus/rainbow100/clikclok.cpp
 
 
@@ -69,7 +70,7 @@ CURRENTLY UNEMULATED
 It is a 6308 OTP ROM (2048 bit, 256 x 8) used as a lookup table (LUT) with the address pins (A)
 used as inputs and the data pins (D) as output.
 
-Plays a role in DMA access to lower memory (limited to 64 K; Extended communication option only).
+Plays a role in DMA access to lower memory (limited to 64 K; Extended communications option only).
 Arbiter is also involved in refresh and shared memory contention (affects Z80/8088 CPU cycles).
 
 => INPUTS on E13 (PC-100 B):
@@ -84,13 +85,6 @@ SH2 DO REFRESH H  -> Pin 2 (A1) indicates that extended memory must be refreshed
 SH10 BDL REQ (L)  -> Pin 1 (A0) BUNDLE OPTION wishes to use shared memory
 
 HARDWARE UPGRADES WORTH EMULATING (should be implemented as SLOT DEVICES):
-* Extended communication option (occupies BUNDLE_OPTION 1 + 2)  REFERENCE: AA-V172A-TV + Addendum AV-Y890A-TV.
-Two ports, a high-speed RS-422 half-duplex interface (port A) + lower-speed RS-423 full/half-duplex interface
-with modem control (port B). A 5 Mhz. 8237 DMA controller transfers data into and out of shared memory (not: optional RAM).
-
-Uses SHRAM, SHMA, BDL SH WR L, NONSHARED CYCLE. Implementation requires DMA and arbitration logic (using dump of E11/E13 ?).
-Can't be added if RD51 hard disk controller present (J4 + J5). For programming info see NEWCOM1.DOC (-> RBETECDOC.ZIP).
-
 * ( NO DUMP YET ) PC CHARACTER SET (Suitable Solutions?). Supported by IBM PC software emulator named CodeBlue (see 3.1 patch)
 
 * ( NO DUMP YET ) TECHNICAL CHARACTER SET (TCS; available for Rainbow 100, 100B, 100+; $95 from DEC)
@@ -352,6 +346,7 @@ protected:
 	void share_z80_w(offs_t offset, uint8_t data);
 
 	void bundle_irq(int state);
+	void bundle_dmac_irq(int state);
 	void bundle_activity(int state);
 
 
@@ -721,7 +716,7 @@ void rainbow_base_state::rainbow8088_base_io(address_map &map)
 	// There are 4 select lines for Option Select 1 to 4
 	// Option Select ------------------- Bundle Option Present
 	// 1 2 3 4:                          BDL PRES (L):
-	// X X o o Communication Option----- X
+	// X X o o Communications Option---- X
 	// o X o o RD51 hard disk controller X --------- (X = SELECT)
 	// ===========================================================
 	// 0x20 -> 0x2f ***** EXTENDED COMM. OPTION / Option Select 1.
@@ -1331,6 +1326,15 @@ void rainbow_base_state::bundle_irq(int state)
 		raise_8088_irq(IRQ_BDL_INTR_L);
 	else
 		lower_8088_irq(IRQ_BDL_INTR_L);
+}
+
+// Interrupt request from the DMA controller of the extended communications option
+void rainbow_base_state::bundle_dmac_irq(int state)
+{
+	if (state)
+		raise_8088_irq(IRQ_DMAC_INTR_L);
+	else
+		lower_8088_irq(IRQ_DMAC_INTR_L);
 }
 
 void rainbow_base_state::bundle_activity(int state)
@@ -1962,6 +1966,8 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_i8088->esc_data_handler().set(m_memopt, FUNC(rainbow_memopt_slot_device::esc_data_w));
 
 	RAINBOW_BUNDLE_SLOT(config, m_bundle, rainbow_bundle_cards, nullptr);
+	m_bundle->set_memspace(m_i8088, AS_PROGRAM);
+	m_bundle->dmac_irq_callback().set(FUNC(rainbow_base_state::bundle_dmac_irq));
 	m_bundle->irq_callback().set(FUNC(rainbow_base_state::bundle_irq));
 	m_bundle->activity_callback().set(FUNC(rainbow_base_state::bundle_activity));
 

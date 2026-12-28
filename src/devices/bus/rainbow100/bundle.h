@@ -29,8 +29,12 @@ public:
 	}
 	rainbow_bundle_slot_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock);
 
+	// memory space of the 8088, for the cards with access to the shared memory
+	template <typename T> void set_memspace(T &&tag, int spacenum) { m_space.set_tag(std::forward<T>(tag), spacenum); }
+
 	// to the system module
-	auto irq_callback() { return m_irq_cb.bind(); }
+	auto irq_callback() { return m_irq_cb.bind(); } // BDL INT L
+	auto dmac_irq_callback() { return m_dmac_irq_cb.bind(); } // DMAC INT L
 
 	// not on the connector: pulsed when the card accesses its disk drive
 	auto activity_callback() { return m_activity_cb.bind(); }
@@ -52,7 +56,9 @@ protected:
 private:
 	friend class device_rainbow_bundle_interface;
 
+	required_address_space m_space;
 	devcb_write_line m_irq_cb;
+	devcb_write_line m_dmac_irq_cb;
 	devcb_write_line m_activity_cb;
 
 	device_rainbow_bundle_interface *m_card;
@@ -73,7 +79,10 @@ public:
 protected:
 	device_rainbow_bundle_interface(machine_config const &mconfig, device_t &device);
 
+	required_address_space const &memspace() const { return m_slot->m_space; }
+
 	void irq_w(int state) { m_slot->m_irq_cb(state); }
+	void dmac_irq_w(int state) { m_slot->m_dmac_irq_cb(state); }
 	void activity_w(int state) { m_slot->m_activity_cb(state); }
 
 private:

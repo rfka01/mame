@@ -5331,6 +5331,8 @@ if BUSES["RAINBOW100"] then
 		MAME_DIR .. "src/devices/bus/rainbow100/clock.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/corvus.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/corvus.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/extcomm.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/extcomm.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/memopt.cpp",

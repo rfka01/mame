@@ -28,9 +28,9 @@
         27, 31    +5 V             38     * BDL SH WR L
         33, 35, 37 GND             39     * SHRAM 1 RAS L
 
-    TODO:
-    - The other select lines and the access to the shared memory. They are
-      needed for the extended communications option.
+    Neither card uses BDL SEL 3 L and BDL SEL 4 L, so they are not emulated.
+    A card with access to the shared memory uses the memory space of the 8088
+    instead of the signals; the arbiter is not emulated.
 
 ***************************************************************************/
 
@@ -38,6 +38,7 @@
 #include "bundle.h"
 
 #include "corvus.h"
+#include "extcomm.h"
 #include "rd51.h"
 
 
@@ -51,7 +52,9 @@ DEFINE_DEVICE_TYPE(RAINBOW_BUNDLE_SLOT, rainbow_bundle_slot_device, "rainbow_bun
 rainbow_bundle_slot_device::rainbow_bundle_slot_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock)
 	: device_t(mconfig, RAINBOW_BUNDLE_SLOT, tag, owner, clock)
 	, device_single_card_slot_interface<device_rainbow_bundle_interface>(mconfig, *this)
+	, m_space(*this, finder_base::DUMMY_TAG, -1, 8)
 	, m_irq_cb(*this)
+	, m_dmac_irq_cb(*this)
 	, m_activity_cb(*this)
 	, m_card(nullptr)
 {
@@ -108,5 +111,6 @@ device_rainbow_bundle_interface::device_rainbow_bundle_interface(machine_config 
 void rainbow_bundle_cards(device_slot_interface &device)
 {
 	device.option_add("corvus", RAINBOW_CORVUS);
+	device.option_add("extcomm", PC1XX_BB);
 	device.option_add("rd51", PC100_RD51);
 }
