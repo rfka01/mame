@@ -447,11 +447,15 @@ void i8251_device::transmit_clock()
 	m_txc_count++;
 
 	// The next character moves to the transmit register, and TxRDY rises, up to 14 clocks after
-	// the center of the last bit (8251A data sheet, tTxRDY).  Use the next TxC for that: the
-	// self-test of the DEC VT240 sends to itself and loses characters when the interrupt from
-	// TxRDY comes before the one from RxRDY.
+	// the center of the last bit (8251A data sheet, tTxRDY).  That is about one TxC at 64 times
+	// the baud rate, but only a fraction of one at 16 times.  Both matter:
+	// - The self-test of the DEC VT240 (x64) sends to itself and loses characters when the
+	//   interrupt from TxRDY comes before the one from RxRDY.
+	// - The contention test of the DEC Rainbow (x16) compares characters from its comm port with
+	//   the count of characters sent here and fails when TxRDY is late.
 	int const last_bit_center = m_half_stop_bit ? (m_br_factor * 3 / 4) : (m_br_factor / 2);
-	if (!m_sync_byte_count && (m_br_factor > 1) && (m_txc_count == (last_bit_center + 1)) &&
+	int const txrdy_delay = m_br_factor / 64;
+	if (!m_sync_byte_count && (m_br_factor > 1) && (m_txc_count == (last_bit_center + txrdy_delay)) &&
 			is_tx_enabled() && is_transmit_register_empty() && !(m_status & I8251_STATUS_TX_READY))
 	{
 		start_tx();
