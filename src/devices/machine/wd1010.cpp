@@ -596,7 +596,7 @@ void wd1010_device::write(offs_t offset, uint8_t data)
 			if ((m_command >> 4) != CMD_SCAN_ID)
 				LOGSEEK("Seeking %d cylinders to %d\n", seek, target);
 
-			// the first step pulse is issued after a short delay, SEEK ends with the last one
+			// the first step pulse is issued after a short delay
 			int const steps = abs(seek);
 			attotime const rate = get_stepping_rate();
 			m_steps_left = steps;
@@ -604,8 +604,6 @@ void wd1010_device::write(offs_t offset, uint8_t data)
 				m_step_timer->adjust(attotime::from_usec(35), 0, rate);
 
 			attotime duration = rate * steps;
-			if ((m_command >> 4) == CMD_SEEK && steps)
-				duration = rate * (steps - 1) + attotime::from_usec(35);
 
 			// The DEC Rainbow diagnostics want to see a RESTORE on track 0 in progress. The value is a guess.
 			if ((m_command >> 4) == CMD_RESTORE || (m_command >> 4) == CMD_SEEK)
