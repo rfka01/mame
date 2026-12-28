@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<!--
+license:CC0-1.0
+copyright-holders:rfka01
+DEC LA50: paper and control panel (indicators and keys at the right front, as in figure 3-1 of the technical manual)
+-->
+<mamelayout version="2">
+	<element name="case"><rect><color red="0.86" green="0.84" blue="0.78" /></rect></element>
+	<element name="case_dark"><rect><color red="0.72" green="0.70" blue="0.64" /></rect></element>
+	<element name="panel"><rect><color red="0.30" green="0.27" blue="0.24" /></rect></element>
+
+	<element name="led_green" defstate="0">
+		<rect state="0"><color red="0.12" green="0.28" blue="0.14" /></rect>
+		<rect state="1"><color red="0.25" green="0.95" blue="0.35" /></rect>
+	</element>
+	<element name="led_red" defstate="0">
+		<rect state="0"><color red="0.32" green="0.10" blue="0.08" /></rect>
+		<rect state="1"><color red="1.00" green="0.20" blue="0.15" /></rect>
+	</element>
+	<element name="key" defstate="0">
+		<rect state="0"><color red="0.86" green="0.84" blue="0.78" /></rect>
+		<rect state="1"><color red="0.64" green="0.62" blue="0.56" /></rect>
+	</element>
+
+	<element name="t_ready"><text string="READY"><color red="0.95" green="0.95" blue="0.95" /></text></element>
+	<element name="t_fault"><text string="FAULT"><color red="0.95" green="0.95" blue="0.95" /></text></element>
+	<element name="t_power"><text string="POWER"><color red="0.95" green="0.95" blue="0.95" /></text></element>
+	<element name="t_lf"><text string="LINE FEED"><color red="0.95" green="0.95" blue="0.95" /></text></element>
+	<element name="t_ff"><text string="FORM FEED"><color red="0.95" green="0.95" blue="0.95" /></text></element>
+
+	<group name="controls">
+		<element ref="panel"><bounds x="0" y="0" width="620" height="70" /></element>
+
+		<element ref="t_ready"><bounds x="10" y="10" width="70" height="16" /></element>
+		<element ref="t_fault"><bounds x="90" y="10" width="70" height="16" /></element>
+		<element ref="t_power"><bounds x="170" y="10" width="70" height="16" /></element>
+		<element name="la50_ready_led" ref="led_green"><bounds x="30" y="38" width="30" height="12" /></element>
+		<element name="la50_fault_led" ref="led_red"><bounds x="110" y="38" width="30" height="12" /></element>
+		<element name="la50_power_led" ref="led_green"><bounds x="190" y="38" width="30" height="12" /></element>
+
+		<element ref="t_ready"><bounds x="260" y="10" width="80" height="16" /></element>
+		<element ref="t_lf"><bounds x="350" y="10" width="80" height="16" /></element>
+		<element ref="t_ff"><bounds x="440" y="10" width="80" height="16" /></element>
+		<element ref="t_power"><bounds x="530" y="10" width="80" height="16" /></element>
+		<element ref="key" inputtag="PANEL" inputmask="0x04"><bounds x="265" y="32" width="70" height="26" /></element>
+		<element ref="key" inputtag="PANEL" inputmask="0x02"><bounds x="355" y="32" width="70" height="26" /></element>
+		<element ref="key" inputtag="PANEL" inputmask="0x01"><bounds x="445" y="32" width="70" height="26" /></element>
+		<element ref="key" inputtag="PANEL" inputmask="0x08"><bounds x="535" y="32" width="70" height="26" /></element>
+	</group>
+
+	<view name="Paper and Control Panel">
+		<screen tag="bitmap_printer:screen">
+			<bounds x="0" y="0" width="1140" height="360" />
+		</screen>
+		<element ref="case"><bounds x="0" y="360" width="1140" height="140" /></element>
+		<element ref="case_dark"><bounds x="0" y="360" width="1140" height="6" /></element>
+		<group ref="controls"><bounds x="490" y="400" width="620" height="70" /></group>
+	</view>
+
+	<view name="Control Panel">
+		<group ref="controls"><bounds x="0" y="0" width="620" height="70" /></group>
+	</view>
+</mamelayout>
