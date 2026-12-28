@@ -49,6 +49,7 @@ protected:
 	void recompute_parameters();
 	void vblank_callback(screen_device &screen, bool state);
 	void display_char(bitmap_ind16 &bitmap, uint8_t code, int x, int y, uint8_t scroll_region, uint8_t display_type, bool invert, bool bold, bool blink, bool underline, bool blank);
+	void display_char_row(bitmap_ind16 &bitmap, uint8_t code, int x, int y, int row, uint8_t display_type, bool invert, bool bold, bool blink, bool underline, bool blank);
 	TIMER_CALLBACK_MEMBER(lba3_change);
 	TIMER_CALLBACK_MEMBER(lba7_change);
 	virtual void notify_vblank(bool choice) { }

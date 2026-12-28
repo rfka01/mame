@@ -21,7 +21,7 @@ FIXME: work out the differences and identify common code between VT and Rainbow.
   * do line and character attributes (plus combinations) match real hardware?
   * how does the AVO fit in?
 
-- SCROLLING REGIONS / SPLIT SCREEN SCROLLING UNTESTED (if you open > 1 file with the VAX editor EDT)
+- SCROLLING REGIONS / SPLIT SCREEN SCROLLING: works on the Rainbow, not yet ported to VT.
   See VT100 Technical Manual: 4.7.4 Address Shuffling to 4.7.9 Split Screen Smooth Scrolling.
   More on scrolling regions: Rainbow 100 B technical documentation (QV069-GZ) April 1985 page 22
 
@@ -437,28 +437,33 @@ void vt100_video_device::video_update(bitmap_ind16 &bitmap, const rectangle &cli
 // 0 = display char. w. UNDERLINE (encoded as 8 in attribute) LOW ACTIVE
 void vt100_video_device::display_char(bitmap_ind16 &bitmap, uint8_t code, int x, int y, uint8_t scroll_region, uint8_t display_type, bool invert, bool bold, bool blink, bool underline, bool blank)
 {
-	uint16_t x_preset = x << 3; // x_preset = x * 9 (= 132 column mode)
-	x_preset += x;
+	int const y_preset = y * 10;
+	int const smooth_offset = scroll_region ? m_last_scroll : 0; // valid after VBI
 
-	if (m_columns == 80)
-		x_preset += x; //        x_preset = x * 10 (80 column mode)
+	for (int scan_line = 0; scan_line < (m_linedoubler ? 20 : 10); scan_line++)
+	{
+		// row of the character ROM (plus scroll offset; if active) -
+		// IF INTERLACED: odd lines = even lines
+		int const row = (m_linedoubler ? (scan_line >> 1) : scan_line) + smooth_offset;
+		if (row <= 9)
+			display_char_row(bitmap, code, x, y_preset + scan_line, row, display_type, invert, bold, blink, underline, blank);
+	}
 
-	uint16_t y_preset;
+	// smooth scroll: the rows above the offset
+	for (int extra = 1; extra <= smooth_offset * (m_linedoubler ? 2 : 1); extra++)
+	{
+		// IF INTERLACED: no odd lines
+		int const row = smooth_offset - (m_linedoubler ? ((extra + 1) >> 1) : extra);
+		if (y_preset >= extra)
+			display_char_row(bitmap, code, x, y_preset - extra, row, display_type, invert, bold, blink, underline, blank);
+		else // blank line. Might not work with TCS or other charsets (FIXME)
+			display_char_row(bitmap, code, x, (m_linedoubler ? 480 : 240) - extra, 0, display_type, invert, bold, blink, underline, blank);
+	}
+}
 
-	uint16_t CHARPOS_y_preset = y << 3; // CHARPOS_y_preset = y * 10;
-	CHARPOS_y_preset += y;
-	CHARPOS_y_preset += y;
-
-	uint16_t DOUBLE_x_preset = x_preset << 1; // 18 for 132 column mode, else 20 (x_preset * 2)
-
-	uint8_t line = 0;
-	int bit = 0, j = 0;
-
-	display_type = display_type & 3;
-
-	// * SCREEN ATTRIBUTES (see VT-180 manual 6-30) *
-	// 'reverse field' = reverse video over entire screen
-
+// Display one row (0 to 9) of the character in column X at scan line Y of the bitmap
+void vt100_video_device::display_char_row(bitmap_ind16 &bitmap, uint8_t code, int x, int y, int row, uint8_t display_type, bool invert, bool bold, bool blink, bool underline, bool blank)
+{
 	// VT100 technical manual (EK-VT100-TM-003) table 4-6-4: reverse =
 	// reverse field XOR reverse video.  The base attribute (character bit 7)
 	// is reverse video or underline as the basic attribute flip-flop selects
@@ -478,182 +483,67 @@ void vt100_video_device::display_char(bitmap_ind16 &bitmap, uint8_t code, int x,
 	int const fg_intensity = reverse ? 0 : (bold + 2 - ((blink_on && !reversed) ? 1 : 0));
 	int const back_intensity = reverse ? (bold + 1) : 0;
 
-	bool double_width = (display_type != 3) ? true : false; // all except normal: double width
-	bool double_height = (display_type & 1) ? false : true;  // 0,2 = double height
+	display_type &= 3;
+	bool const double_width = display_type != 3; // all except normal: double width
 
-	int smooth_offset = 0;
-	if (scroll_region != 0)
-		smooth_offset = m_last_scroll; // valid after VBI
+	int const char_width = ((m_columns == 80) ? 10 : 9) * (double_width ? 2 : 1);
+	int const x_preset = x * char_width;
 
-	int i = 0;
-	int extra_scan_line = 0;
-	for (int scan_line = 0; scan_line < (m_linedoubler ? 20 : 10); scan_line++)
+	if (blank)
 	{
-		y_preset = CHARPOS_y_preset + scan_line;
+		for (int b = 0; b < char_width; b++)
+			bitmap.pix(y, x_preset + b) = reverse_field;
+		return;
+	}
 
-		// 'i' points to char-rom (plus scroll offset; if active) -
-		// IF INTERLACED: odd lines = even lines
-		i = (m_linedoubler ? (scan_line >> 1) : scan_line) + smooth_offset;
+	// 0 = bottom half of 'double height, double width' char.
+	// 1 = double width
+	// 2 = top half of 'double height, double width' char.
+	// 3 = normal
+	int j = row;
+	if (display_type == 0)
+		j = (row >> 1) + 5;
+	else if (display_type == 2)
+		j = row >> 1;
 
-		if (i > 9) // handle everything in one loop (in case of smooth scroll):
-		{
-			extra_scan_line += 1;
+	// modify line since that is how it is stored in rom
+	uint8_t line = m_char_rom[(code << 4) + ((j == 0) ? 15 : (j - 1))]; // code * 16
 
-			// Fetch appropriate character bitmap (one scan line) -
-			// IF INTERLACED: no odd lines
-			i = smooth_offset - (m_linedoubler ? (extra_scan_line >> 1) : extra_scan_line);
+	// underline: the 9th scan takes the character intensity (black when reverse)
+	if (underlined && (row == 8))
+		line = 0xff;
 
-			if (CHARPOS_y_preset >= extra_scan_line) // If result not negative...
-				y_preset = CHARPOS_y_preset - extra_scan_line; // correct Y pos.
-			else
-			{
-				y_preset = (m_linedoubler ? 480 : 240) - extra_scan_line;
-				i = 0; // blank line. Might not work with TCS or other charsets (FIXME)
-			}
-		}
-
-		switch (display_type)
-		{
-		case 0:  // bottom half of 'double height, double width' char.
-			j = (i >> 1) + 5;
-			break;
-
-		case 2:  // top half of 'double height, double width' char.
-			j = (i >> 1);
-			break;
-
-		default: // 1: double width
-			// 3: normal
-			j = i;
-			break;
-		}
-
-		// modify line since that is how it is stored in rom
-		if (j == 0) j = 15; else j = j - 1;
-
-		line = m_char_rom[(code << 4) + j]; // code * 16
-
-		// underline: the 9th scan takes the character intensity (black when reverse)
-		if (underlined && (i == 8))
-			line = 0xff;
-
-		for (int b = 0; b < 8; b++) // 0..7
-		{
-			if (blank)
-			{
-				bit = reverse_field;
-			}
-			else
-			{
-				bit = BIT((line << b), 7);
-
-				if (bit > 0)
-					bit = fg_intensity;
-				else
-					bit = back_intensity;
-			}
-
-			// Double, 'double_height + double_width', then normal.
-			if (double_width)
-			{
-				bitmap.pix(y_preset, DOUBLE_x_preset + (b << 1) + 1) = bit;
-				bitmap.pix(y_preset, DOUBLE_x_preset + (b << 1)) = bit;
-
-				if (double_height)
-				{
-					bitmap.pix(1 + y_preset, DOUBLE_x_preset + (b << 1) + 1) = bit;
-					bitmap.pix(1 + y_preset, DOUBLE_x_preset + (b << 1)) = bit;
-				}
-			}
-			else
-			{
-				bitmap.pix(y_preset, x_preset + b) = bit;
-			}
-		} // for (8 bit)
-
-		// char interleave (X) is filled with last bit
-		if (double_width)
-		{
-			// double chars: 18 or 20 bits
-			bitmap.pix(y_preset, DOUBLE_x_preset + 16) = bit;
-			bitmap.pix(y_preset, DOUBLE_x_preset + 17) = bit;
-
-			if (m_columns == 80)
-			{
-				bitmap.pix(y_preset, DOUBLE_x_preset + 18) = bit;
-				bitmap.pix(y_preset, DOUBLE_x_preset + 19) = bit;
-			}
-		}
-		else
-		{   // normal chars: 9 or 10 bits
-			bitmap.pix(y_preset, x_preset + 8) = bit;
-
-			if (m_columns == 80)
-				bitmap.pix(y_preset, x_preset + 9) = bit;
-		}
-
-		/* The DEC terminals use a single ROM bitmap font and
-		 * dot-stretching to synthesize multiple variants that are not
-		 * just nearest neighbor resampled. The result is the same
-		 * as one would get by fake-bolding; the already doubled raster image;
-		 * by rendering twice with 1px horizontal offset.
-		 *
-		 * For details see: https://vt100.net/dec/vt220/glyphs
-		 */
-		int prev_bit = back_intensity;
-		int bits_width = 21;
-		if (!double_width)
-		{
-			if (m_columns == 80)
-				bits_width = 11;
-			else
-				bits_width = 10;
-		}
-		for (int b = 0; b < bits_width; b++)
-		{
-			if (double_width)
-			{
-				if (bitmap.pix(y_preset, DOUBLE_x_preset + b) == fg_intensity)
-				{
-					prev_bit = fg_intensity;
-				}
-				else
-				{
-					if (prev_bit == fg_intensity)
-						bitmap.pix(y_preset, DOUBLE_x_preset + b) = fg_intensity;
-					prev_bit = back_intensity;
-				}
-			}
-			else
-			{
-				if (bitmap.pix(y_preset, x_preset + b) == fg_intensity)
-				{
-					prev_bit = fg_intensity;
-				}
-				else
-				{
-					if (prev_bit == fg_intensity)
-						bitmap.pix(y_preset, x_preset + b) = fg_intensity;
-					prev_bit = back_intensity;
-				}
-			}
-		}
-	} // for (scan_line)
-
+	/* The char interleave is filled with the last bit.
+	 *
+	 * The DEC terminals use a single ROM bitmap font and
+	 * dot-stretching to synthesize multiple variants that are not
+	 * just nearest neighbor resampled. The result is the same
+	 * as one would get by fake-bolding; the already doubled raster image;
+	 * by rendering twice with 1px horizontal offset.
+	 *
+	 * For details see: https://vt100.net/dec/vt220/glyphs
+	 */
+	bool prev_bit = false;
+	for (int b = 0; b < char_width; b++)
+	{
+		int const pos = double_width ? (b >> 1) : b;
+		bool const bit = BIT(line, (pos < 8) ? (7 - pos) : 0);
+		bitmap.pix(y, x_preset + b) = (bit || prev_bit) ? fg_intensity : back_intensity;
+		prev_bit = bit;
+	}
 }
 
 // ****** RAINBOW ******
+// The DC012 has two counters modulo 10 for the row of the characters: the scan counter starts at 0 with the
+// screen, the offset counter at the value of the scroll latch. The offset counter is in use in scrolling regions.
+// The switch between them only happens when the scan counter is 0. A new line is fetched when the counter in use
+// is 0, and when a scrolling region begins. See VT100 technical manual (EK-VT100-TM-003) 4.6.3.3 and 4.7.9.
 void rainbow_video_device::video_update(bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
 	uint16_t addr = 0;
 	uint16_t attr_addr = 0;
-	int line = 0;
-	int xpos = 0;
-	int ypos = 0;
-	uint8_t code;
-	int x = 0;
 	uint8_t scroll_region = 0;  // DEFAULT TO 0 = NOT PART OF scroll_region
-	uint8_t display_type = 3;  // NORMAL DISPLAY - binary 11
+	uint8_t next_display_type = 3;  // NORMAL DISPLAY - binary 11
 	uint16_t temp = 0;
 
 	if (m_read_ram(0) != 0xff) // video uninitialized?
@@ -670,72 +560,75 @@ void rainbow_video_device::video_update(bitmap_ind16 &bitmap, const rectangle &c
 
 		temp = m_read_ram(attr_addr);
 		scroll_region = (temp)& 1;
-		display_type = (temp >> 1) & 3;
+		next_display_type = (temp >> 1) & 3;
 
 		if (addr >= 0x12)
 			break;
 	}
 
-	int vert_charlines_MAX = m_height;
-	if (m_linedoubler)
-		vert_charlines_MAX *= 2;
-	while (line < vert_charlines_MAX)
+	uint8_t code[132], attr[132];
+	uint8_t display_type = 3;
+	int length = 0;
+	bool scrolling = false;
+
+	int const repeat = m_linedoubler ? 2 : 1;
+	for (int scan = 0; scan < m_height * 10; scan++)
 	{
-		code = m_read_ram(addr + xpos);
-
-		bool force_blank;
-		if (code == 0x00)        // TODO: investigate side effect on regular zero character!
-			force_blank = true; // DEFAULT: filler chars (till end of line) and empty lines (00) will be blanked
-		else
-			force_blank = false; // else activate display.
-
-		if (code == 0xff) // end of line, fill empty till end of line
+		bool new_line = false;
+		if ((scan % 10) == 0)
 		{
-			// All except 3 is DOUBLE WIDTH 40 or 66 chars per line
-			for (x = xpos; x < ((display_type != 3) ? (m_columns / 2) : m_columns); x++)
-			{
-					display_char(bitmap, code, x, ypos, scroll_region, display_type, false, false, false, false, true);
-			}
-
-			//  LINE ATTRIBUTE - valid for all chars on next line  ** DO NOT SHUFFLE **
-			attr_addr = 0x1000 | ((addr + xpos + 1) & 0x0fff);
-
-			// MOVE TO NEW DATA
-			temp = m_read_ram(addr + xpos + 2) * 256 + m_read_ram(addr + xpos + 1);
-			addr = (temp)& 0x0fff;
-
-			temp = m_read_ram(attr_addr);
-			scroll_region = (temp)& 1;
-			display_type = (temp >> 1) & 3;
-
-			ypos++;            // Y + 1 in non-interlaced mode
-			if (m_linedoubler)
-				ypos++;        // Y + 2 in 'double scan' mode (see -> 'display_char')
-
-			if (ypos > vert_charlines_MAX) // prevent invalid Y pos.
-				break;
-
-			xpos = 0;
-			line++;
+			new_line = scroll_region && !scrolling;
+			scrolling = scroll_region;
 		}
-		else
+
+		int const row = (scan + (scrolling ? m_last_scroll : 0)) % 10;
+		if (row == 0)
+			new_line = true;
+
+		if (new_line)
 		{
-			attr_addr = 0x1000 | ((addr + xpos) & 0x0fff);
-			temp = (m_read_ram(attr_addr) & 15); // get character attributes
+			display_type = next_display_type;
 
-			// see 'display_char' for an explanation of attribute encoding -
-			display_char(bitmap, code, xpos, ypos, scroll_region, display_type, BIT(temp, 0), !BIT(temp, 1), !BIT(temp, 2), !BIT(temp, 3), force_blank);
-
-			xpos++;
-			if (xpos > m_columns)
+			// a line without a terminator (0xFF) is repeated
+			for (length = 0; length < m_columns; length++)
 			{
-				xpos = 0;
-				line++;
+				code[length] = m_read_ram((addr + length) & 0x0fff);
+				if (code[length] == 0xff)
+					break;
+				attr[length] = m_read_ram(0x1000 | ((addr + length) & 0x0fff)) & 15;
 			}
-		} // (else) valid char
 
-	} // while
+			if (m_read_ram((addr + length) & 0x0fff) == 0xff)
+			{
+				//  LINE ATTRIBUTE - valid for all chars on next line  ** DO NOT SHUFFLE **
+				temp = m_read_ram(0x1000 | ((addr + length + 1) & 0x0fff));
+				scroll_region = (temp)& 1;
+				next_display_type = (temp >> 1) & 3;
 
+				// MOVE TO NEW DATA
+				addr = (m_read_ram((addr + length + 2) & 0x0fff) * 256 + m_read_ram((addr + length + 1) & 0x0fff)) & 0x0fff;
+			}
+		}
+
+		for (int y = scan * repeat; y < (scan + 1) * repeat; y++)
+		{
+			if (y < cliprect.top() || y > cliprect.bottom())
+				continue;
+
+			// All except 3 is DOUBLE WIDTH 40 or 66 chars per line
+			int const chars = (display_type != 3) ? (m_columns / 2) : m_columns;
+			for (int x = 0; x < chars; x++)
+			{
+				// filler chars (00) and the rest of the line after the terminator are blanked
+				// TODO: investigate side effect on regular zero character!
+				bool const blank = (x >= length) || (code[x] == 0x00);
+				uint8_t const a = blank ? 0x0e : attr[x];
+
+				// see 'display_char' for an explanation of attribute encoding -
+				display_char_row(bitmap, blank ? 0 : code[x], x, y, row, display_type, BIT(a, 0), !BIT(a, 1), !BIT(a, 2), !BIT(a, 3), blank);
+			}
+		}
+	}
 }
 
 void rainbow_video_device::notify_vblank(bool v)
