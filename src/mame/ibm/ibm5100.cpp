@@ -133,8 +133,9 @@ public:
 	void ibm5110(machine_config &config);
 
 protected:
+	virtual void device_reset() override ATTR_COLD;
+
 	virtual void machine_start() override ATTR_COLD;
-	virtual void machine_reset() override ATTR_COLD;
 
 	virtual void cpu_pgm_map(address_map &map) override ATTR_COLD;
 	virtual void cpu_ioc_map(address_map &map) override ATTR_COLD;
@@ -216,11 +217,12 @@ void ibm5100_state::machine_reset()
 	m_ros[1].install_ram(0x80, 0x4000 * rws_cards - 1, &m_rws[0x40]);
 }
 
-void ibm5110_state::machine_reset()
+void ibm5110_state::device_reset()
 {
-	ibm5100_state::machine_reset();
-
+	// clear before the CPU is reset, because it selects the ROS to start from
 	m_exr_ff = 0;
+
+	ibm5100_state::device_reset();
 }
 
 void ibm5100_state::cpu_pgm_map(address_map &map)
