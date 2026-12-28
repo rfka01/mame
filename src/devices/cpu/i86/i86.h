@@ -365,6 +365,7 @@ public:
 
 	// wait states the board adds to every I/O bus cycle (only used by the 8088 bus timing)
 	void set_io_wait_states(int states) { m_io_wait_states = states; }
+	void insert_wait_states(int clocks);
 	auto if_handler() { return m_out_if_func.bind(); }
 	auto esc_opcode_handler() { return m_esc_opcode_handler.bind(); }
 	auto esc_data_handler() { return m_esc_data_handler.bind(); }
@@ -399,6 +400,7 @@ protected:
 	void biu_io(int bytes);
 	void biu_write(uint32_t addr);
 
+	bool m_biu_fetch = false; // the current access is an opcode fetch
 	int m_biu_queue_size;   // queue length in bytes, 0 if not modelled
 	int m_biu_queue;        // bytes in the queue
 	int m_biu_progress;     // clocks spent on the current prefetch bus cycle

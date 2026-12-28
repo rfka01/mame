@@ -180,8 +180,9 @@ device_memory_interface::space_config_vector i8086_cpu_device::memory_space_conf
 
     The 8088 BIU fetches opcode bytes into a 4-byte queue while the bus is
     otherwise idle, one byte per 4-clock bus cycle (memory wait states are
-    not modelled).  The instruction timings in m_timing are execution unit times
-    that assume the next opcode bytes are already queued; without the queue
+    only modelled if the driver calls insert_wait_states()).  The instruction
+    timings in m_timing are execution unit times that assume the next opcode
+    bytes are already queued; without the queue
     code runs much faster than on real hardware, which breaks BIOS POST
     tests that time a loop against the 8253.  Approximated here:
     - opcode fetches take bytes from the queue, or stall until the BIU has
@@ -314,9 +315,21 @@ uint8_t i8086_cpu_device::fetch()
 		}
 	}
 
+	m_biu_fetch = true;
 	uint8_t const data = m_or8(addr);
+	m_biu_fetch = false;
 	m_ip++;
 	return data;
+}
+
+// wait states of the memory or I/O access in progress, for boards where they are not constant;
+// the EU does not have to wait for a prefetch
+void i8086_cpu_device::insert_wait_states(int clocks)
+{
+	if (m_biu_queue_size)
+		m_biu_icount -= clocks;
+	if (!m_biu_queue_size || !m_biu_fetch)
+		m_icount -= clocks;
 }
 
 address_space *i8086_cpu_device::sreg_to_space(int sreg) const
