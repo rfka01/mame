@@ -5318,6 +5318,7 @@ end
 --@src/devices/bus/rainbow100/bundle.h,BUSES["RAINBOW100"] = true
 --@src/devices/bus/rainbow100/clock.h,BUSES["RAINBOW100"] = true
 --@src/devices/bus/rainbow100/graphics.h,BUSES["RAINBOW100"] = true
+--@src/devices/bus/rainbow100/memopt.h,BUSES["RAINBOW100"] = true
 ---------------------------------------------------
 
 if BUSES["RAINBOW100"] then
@@ -5332,6 +5333,10 @@ if BUSES["RAINBOW100"] then
 		MAME_DIR .. "src/devices/bus/rainbow100/corvus.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/graphics.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/memopt.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/memopt.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/npu8087.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/npu8087.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/pc100gfx.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/pc100gfx.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/rd51.cpp",

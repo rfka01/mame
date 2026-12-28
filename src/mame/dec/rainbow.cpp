@@ -98,12 +98,6 @@ Source: price list of a DEC reseller.
 Contains 94 graphic characters from $A1 - $FE, including symbols and characters used in technical applications,
  see http://support.attachmate.com/techdocs/1184.html and http://vt100.net/charsets/technical.html
 
-* 8087  Numerical Data Coprocessor daughterboard.       REFERENCE: EK-PCNDP-IN-PRE
-Daughterboard, to be plugged into the expansion port where the memory expansion card usually sits (J6).
-If a memory adapter board is present, it has to be plugged into a connector atop the 8087 copro board.
-The 8088 is put into the CPU socket on the coprocessor board.
-SOFTWARE: MATH test on 'Design Maturity Diagnostics'; AutoCad, TurboPascal and Fortran.
-
 * Suitable Solutions TURBOW286: 12 Mhz, 68-pin, low power AMD N80L286-12 and WAYLAND/EDSUN EL286-88-10-B ( 80286 to 8088 Processor Signal Converter )
 plus DC 7174 or DT 7174 (barely readable). Add-on card, replaces main 8088 cpu (via ribbon cable). Patched V5.03 BOOT ROM labeled 'TBSS1.3 - 3ED4'.
 
@@ -251,6 +245,7 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 #include "bus/rainbow100/bundle.h"
 #include "bus/rainbow100/clock.h"
 #include "bus/rainbow100/graphics.h"
+#include "bus/rainbow100/memopt.h"
 #include "bus/rs232/rs232.h"
 #include "machine/clock.h"
 #include "machine/com8116.h"
@@ -310,6 +305,7 @@ public:
 
 		m_bundle(*this, "bundle"),
 		m_clock(*this, "clock"),
+		m_memopt(*this, "memopt"),
 		m_graphics(*this, "graphics"),
 
 		m_digits(*this, "digit%u", 0U),
@@ -384,6 +380,7 @@ protected:
 	void update_diag_loopback();
 	void update_test();
 	void prt_rts_w(int state);
+	void npu_ready_w(int state);
 
 	void comm_txd_w(int state);
 	void comm_rcv_w(int state);
@@ -432,7 +429,7 @@ protected:
 	required_ioport m_inp10;
 	required_ioport m_monitor_config;
 	required_device<rainbow_video_device> m_crtc;
-	required_device<cpu_device> m_i8088;
+	required_device<i8088_cpu_device> m_i8088;
 	required_device<cpu_device> m_z80;
 	required_device<ram_device> m_ram;
 
@@ -453,6 +450,7 @@ protected:
 
 	required_device<rainbow_bundle_slot_device> m_bundle;
 	required_device<rainbow_clock_slot_device> m_clock;
+	required_device<rainbow_memopt_slot_device> m_memopt;
 	required_device<rainbow_graphics_slot_device> m_graphics;
 
 	output_finder<2> m_digits;
@@ -465,6 +463,7 @@ protected:
 	void update_mpsc_irq();
 	int m_mpsc_irq;
 	int m_prt_rts;
+	int m_npu_ready;
 
 	// inputs of the port loopback multiplexers
 	uint8_t m_comm_txd = 1, m_comm_rcv = 1;
@@ -531,9 +530,12 @@ private:
 	void rainbow8088_map(address_map &map) ATTR_COLD;
 	void rainbow8088_io(address_map &map) ATTR_COLD;
 
+	uint8_t ext_ram_r(offs_t offset);
 	void ext_ram_w(offs_t offset, uint8_t data);
 	uint8_t vol_ram_r(offs_t offset);
 	void vol_ram_w(offs_t offset, uint8_t data);
+
+	uint32_t m_ram_size = 0; // reachable by the 8088
 	void irq_hi_w(int state);
 	uint8_t system_parameter_r();
 };
@@ -621,7 +623,9 @@ void rainbow_base_state::machine_start()
 	printer_port->write_rts(0);
 
 	m_prt_rts = 1;
+	m_npu_ready = 1;
 	save_item(NAME(m_prt_rts));
+	save_item(NAME(m_npu_ready));
 	save_item(NAME(m_comm_txd));
 	save_item(NAME(m_comm_rcv));
 	save_item(NAME(m_prt_txd));
@@ -1027,8 +1031,17 @@ void rainbow_base_state::update_test()
 {
 	// The serial video output of the DC012 is not connected to the receiver. The video test (which does not
 	// use the transmitter) would wait for it forever, so do not hold it up.
-	bool const wait = BIT(m_diagnostic, 4) && !m_prt_rts && !m_mpsc_irq;
-	m_i8088->set_input_line(INPUT_LINE_TEST, wait ? 0 : 1);
+	bool const wait = !m_prt_rts && !m_mpsc_irq;
+
+	// The 8087 card has its own copy of the loopback bit to select the source of TEST (READY without the card).
+	bool const ready = BIT(m_diagnostic, 4) ? !wait : m_npu_ready;
+	m_i8088->set_input_line(INPUT_LINE_TEST, ready ? 1 : 0);
+}
+
+void rainbow_base_state::npu_ready_w(int state)
+{
+	m_npu_ready = state;
+	update_test();
 }
 
 void rainbow_base_state::prt_rts_w(int state)
@@ -1234,9 +1247,14 @@ uint8_t rainbow_base_state::ext_ram_r(offs_t offset)
 	return 0;
 }
 
+uint8_t rainbow_modela_state::ext_ram_r(offs_t offset)
+{
+	return (offset < m_ram_size) ? m_ram->read(offset) : 0;
+}
+
 void rainbow_modela_state::ext_ram_w(offs_t offset, uint8_t data)
 {
-	if (offset < m_ram->size())
+	if (offset < m_ram_size)
 		m_ram->write(offset, data);
 }
 
@@ -1255,6 +1273,14 @@ void rainbow_modelb_state::ext_ram_w(offs_t offset, uint8_t data)
 void rainbow_modela_state::machine_start()
 {
 	rainbow_base_state::machine_start();
+
+	// more than 256K takes a memory card of the 100-B, which needs the memory adapter
+	m_ram_size = m_ram->size();
+	if (m_ram_size > 0x40000 && !m_memopt->present())
+	{
+		osd_printf_warning("Rainbow 100-A: more than 256K RAM needs -memopt adapter or -memopt 8087, using 256K\n");
+		m_ram_size = 0x40000;
+	}
 
 	if (m_clock->present())
 		m_i8088->space(AS_PROGRAM).install_readwrite_handler(0xed000, 0xed0ff,
@@ -1320,7 +1346,7 @@ uint8_t rainbow_modela_state::system_parameter_r()
 	*/
 	return ((m_bundle->present() ? 0 : 1) |
 			(m_graphics->present() ? 0 : 4) | // Floppy is always present (bit 1 zero)
-			(m_ram->size() > 0x10000 ? 0 : 8) |
+			((m_ram_size > 0x10000 && m_ram_size <= 0x40000) ? 0 : 8) | // not set by 100-B memory cards
 			0xf0); // unverified
 }
 
@@ -1914,6 +1940,14 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 		FLOPPY_CONNECTOR(config, connector, rainbow_floppies, "525qd", rainbow_base_state::floppy_formats);
 	SOFTWARE_LIST(config, "flop_list").set_original("rainbow");
 
+	// memory option connector (J6)
+	RAINBOW_MEMOPT_SLOT(config, m_memopt, 24.0734_MHz_XTAL / 5, rainbow_memopt_cards, nullptr);
+	m_memopt->set_memspace(m_i8088, AS_PROGRAM);
+	m_memopt->nmi_callback().set_inputline(m_i8088, INPUT_LINE_NMI);
+	m_memopt->ready_callback().set(FUNC(rainbow_base_state::npu_ready_w));
+	m_i8088->esc_opcode_handler().set(m_memopt, FUNC(rainbow_memopt_slot_device::esc_opcode_w));
+	m_i8088->esc_data_handler().set(m_memopt, FUNC(rainbow_memopt_slot_device::esc_data_w));
+
 	RAINBOW_BUNDLE_SLOT(config, m_bundle, rainbow_bundle_cards, nullptr);
 	m_bundle->irq_callback().set(FUNC(rainbow_base_state::bundle_irq));
 	m_bundle->activity_callback().set(FUNC(rainbow_base_state::bundle_activity));
@@ -1971,7 +2005,7 @@ void rainbow_modela_state::rainbow_modela(machine_config &config)
 	rainbow_base(config);
 	m_i8088->set_addrmap(AS_PROGRAM, &rainbow_modela_state::rainbow8088_map);
 	m_i8088->set_addrmap(AS_IO, &rainbow_modela_state::rainbow8088_io);
-	RAM(config, m_ram).set_default_size("64K").set_extra_options("64K,128K,192K,256K,320K,384K,448K,512K,576K,640K,704K,768K");
+	RAM(config, m_ram).set_default_size("64K").set_extra_options("64K,128K,192K,256K,320K,384K,448K,512K,576K,640K,704K,768K,832K");
 	m_graphics->set_mono_2bit(true);
 
 	m_kbd8251->dtr_handler().set(FUNC(rainbow_modela_state::irq_hi_w));
@@ -2000,7 +2034,8 @@ void rainbow_modelb_state::rainbow_modelb(machine_config &config)
 // Two compatible memory expansions were sold by DEC:
 // (PCIXX-AA) : 64 K (usable on either Rainbow 100-A or 100-B) *
 // (PCIXX-AB) : 192 K ( " )  *
-// Totals to 256 K on a 100-A, while the RAM limit appears to be 832 K.
+// Totals to 256 K on a 100-A. A 100-B memory card does not fit directly.
+// It needs the memory adapter 54-16535 (-memopt adapter, or -memopt 8087), for up to 832 K.
 
 // * DEC changed the way signals are handled on J6 (memory connector) later:
 //  "Whether a PC100-A or PC100-B memory module is installed on the PC100-B system module
@@ -2008,7 +2043,7 @@ void rainbow_modelb_state::rainbow_modelb(machine_config &config)
 //   will perform." (from 'EK-RB100_TM_001 Addendum for PC100-A_PC100-B Dec.84' page 120).
 //----------------------------------------------------------------------------------------
 // KNOWN DIFFERENCES TO 100-B:
-// - cannot control bit 7 of IRQ vector (prevents DOS > 2.01 from booting on unmodified hardware)
+// - cannot control bit 7 of IRQ vector (MS-DOS 2.05 and 2.11 can handle both)
 // - monochrome output of the graphics option has 4 levels (16 on later models); this is also green on a single color monitor
 // - smaller ROMs (3 x 2764) with fewer routines (no documented way to beep...)
 // - socketed NVRAM chip: X2212D 8238AES
