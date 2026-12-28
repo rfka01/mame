@@ -235,6 +235,8 @@ protected:
 	inline void RORC_WORD();
 	inline void SHL_BYTE(uint8_t c);
 	inline void SHL_WORD(uint8_t c);
+	inline void SETMO_BYTE();
+	inline void SETMO_WORD();
 	inline void SHR_BYTE(uint8_t c);
 	inline void SHR_WORD(uint8_t c);
 	inline void SHRA_BYTE(uint8_t c);
@@ -308,6 +310,10 @@ protected:
 	uint32_t m_prefix_seg;   /* the latest prefix segment */
 	bool m_seg_prefix;      /* prefix segment indicator */
 	bool m_seg_prefix_next; /* prefix segment for next instruction */
+	bool m_rep_suspended;   /* repeated string instruction stopped before it was done */
+	uint16_t m_rep_last_prefix; /* offset of its last prefix */
+	bool m_rep_refetch;     /* the stopped instruction is read again, the real CPU doesn't fetch it again */
+	uint32_t m_rep_refetch_end; /* linear address after its opcode */
 
 	uint32_t m_ea;
 	uint16_t m_eo;
@@ -337,6 +343,9 @@ protected:
 	bool m_halt;
 
 	bool m_lock;
+	bool m_rep_negate = false;      // a REP prefix before IDIV negates the quotient (8086/8088)
+	bool m_rep_negate_next = false;
+	bool m_8086_undocumented = false; // 8086/8088 decoding of undocumented opcodes and microcode order
 	devcb_write_line m_lock_handler;
 };
 
@@ -353,6 +362,9 @@ public:
 
 	// device_memory_interface overrides
 	virtual space_config_vector memory_space_config() const override;
+
+	// wait states the board adds to every I/O bus cycle (only used by the 8088 bus timing)
+	void set_io_wait_states(int states) { m_io_wait_states = states; }
 	auto if_handler() { return m_out_if_func.bind(); }
 	auto esc_opcode_handler() { return m_esc_opcode_handler.bind(); }
 	auto esc_data_handler() { return m_esc_data_handler.bind(); }
@@ -368,6 +380,37 @@ protected:
 	virtual uint16_t read_word(uint32_t addr) override;
 	virtual void write_byte(uint32_t addr, uint8_t data) override;
 	virtual void write_word(uint32_t addr, uint16_t data) override;
+	virtual uint8_t read_port_byte(uint16_t port) override;
+	virtual uint16_t read_port_word(uint16_t port) override;
+	virtual void write_port_byte(uint16_t port, uint8_t data) override;
+	virtual void write_port_byte_al(uint16_t port) override;
+	virtual void write_port_word(uint16_t port, uint16_t data) override;
+
+	virtual uint32_t calc_addr(int seg, uint16_t offset, int size, int op, bool override = true) override;
+
+	// a word at offset FFFF wraps around within its segment
+	static constexpr uint32_t NO_WRAP = ~uint32_t(0);
+	uint32_t m_wrap_addr = NO_WRAP;   // linear address of the word's first byte
+	uint32_t m_wrap_next = 0;         // linear address of its second byte
+
+		// bus interface unit (prefetch queue) timing, only modelled for the 8088
+	void biu_sync();
+	void biu_bus(int bytes);
+	void biu_io(int bytes);
+	void biu_write(uint32_t addr);
+
+	int m_biu_queue_size;   // queue length in bytes, 0 if not modelled
+	int m_biu_queue;        // bytes in the queue
+	int m_biu_progress;     // clocks spent on the current prefetch bus cycle
+	int m_biu_icount;       // m_icount value up to which the BIU has been accounted for
+	int m_biu_offset;       // m_biu_icount - m_icount carried between execute_run slices
+	uint32_t m_biu_next;    // linear address of the next sequential opcode fetch
+	uint32_t m_biu_stale_addr[6]; // queued bytes overwritten by the EU after they were fetched
+	uint8_t m_biu_stale_data[6];
+	int m_biu_stale;
+	int m_io_wait_states;   // wait states per I/O bus cycle
+
+	static constexpr int BIU_FLUSH_DELAY = 11; // clocks into a branch before the queue is refilled
 
 	address_space_config m_program_config;
 	address_space_config m_opcodes_config;
