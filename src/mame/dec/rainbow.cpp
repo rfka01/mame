@@ -74,6 +74,17 @@ HARDWARE UPGRADES WORTH EMULATING (should be implemented as SLOT DEVICES):
 Source: price list of a DEC reseller.
 Contains 94 graphic characters from $A1 - $FE, including symbols and characters used in technical applications,
  see http://support.attachmate.com/techdocs/1184.html and http://vt100.net/charsets/technical.html
+Option PC1XX-FA is for the 100-A, PC1XX-FB for the 100-B (illustrated parts breakdown SB-100IP-3). For the ROMs of the
+latter see the ROM definition of the 100-B.
+
+* ( NO DRIVER, NO DUMP YET ) MICRO CHS DUAL WINCHESTER DISK CONTROLLER (Micro CHS International, also sold by Suitable Solutions)
+Replaces the RD51 controller. DISKPART, the partitioning program that came with it, works with both controllers.
+Controls one or two hard disks: one 34 pin cable for both, one 20 pin cable for each. The auto-boot partition has to be on the first one.
+The second one needs the MS-DOS driver XDRV.SYS, and WUTIL 3.1 or later also supports it.
+The registers for the second drive are not documented, they would have to be found out from XDRV.SYS.
+Sources: "Hard Disk Subsystems for the DEC Rainbow, Installation Guide" (Suitable Solutions, 1987/88),
+ https://people.freebsd.org/~imp/HARD_DISK_SUBSYSTEM_for_the_DEC_Rainbow_88.pdf
+ and WUTIL.MAN of WUTIL 3.2, https://github.com/bsdimp/rainbow100 (wutil/bin)
 
 * Suitable Solutions TURBOW286: 12 Mhz, 68-pin, low power AMD N80L286-12 and WAYLAND/EDSUN EL286-88-10-B ( 80286 to 8088 Processor Signal Converter )
 plus DC 7174 or DT 7174 (barely readable). Add-on card, replaces main 8088 cpu (via ribbon cable). Patched V5.03 BOOT ROM labeled 'TBSS1.3 - 3ED4'.
@@ -2150,8 +2161,10 @@ ROM_END
 ROM_START(rainbow)
 	ROM_REGION(0x100000, "maincpu", 0)
 
-	// Note that the 'Field Maintenance Print Set 1984' also lists alternate revision 'A1' with
-	//              23-063e3-00 (for chargen) and '23-074e5-00' / '23-073e5-00' for E5-01 / E5-02.
+	// The parts list of the CPU assembly 70-19974 (9 October 1985, in print set MP-01722-01) also has variation 07 with
+	// 23-063e3-00 (chargen) and 23-074e5-00 / 23-073e5-00 (E5-01 / E5-02, it does not say which is which).
+	// These are probably the ROMs of the Technical Character Set (PC1XX-FB): the variation has the label 36-23792-01
+	// "Special Option Installed", which the illustrated parts breakdown SB-100IP-3 lists with that option.  No dump.
 
 	// Part numbers 22E5, 20E5 and 37E3 verified to match revision "B" (FCC ID : A0994Q - PC100 - B).
 
@@ -2186,11 +2199,16 @@ ROM_END
 // A Readme from January 1985 mentions 'recent ROM changes for MASS 11' (a VAX word processor).
 // It is *likely* that the sole differences between 5.05 and 5.03 affect terminal emulation.
 
+// The part numbers of the ROMs are unknown. They are not in the ROMs, in EK-RB100-TM, SB-100IP-3, the User's Service
+// Guide EK-P100E-SV (April 1985) or print set MP-01722-01. 23-073e5 and 23-074e5 are probably something else, see
+// the 100-B: version 5.05 has the same table of selectable character sets as the 100-B ROMs, without the technical one.
+// The character generator was not dumped, that of the 100-B is assumed.
+
 ROM_START(rainbow190)
 	ROM_REGION(0x100000, "maincpu", 0)
-	ROM_LOAD("dec190rom0.bin", 0xf0000, 0x4000, CRC(fac191d2) SHA1(4aff5b1e031d3b5eafc568b23e68235270bb34de)) //FIXME: need correct rom name
+	ROM_LOAD("dec190rom0.bin", 0xf0000, 0x4000, CRC(fac191d2) SHA1(4aff5b1e031d3b5eafc568b23e68235270bb34de)) // FIXME: need correct rom name
 	ROM_RELOAD(0xf4000, 0x4000)
-	ROM_LOAD("dec190rom1.bin", 0xf8000, 0x4000, CRC(5ce59632) SHA1(d29793f7014c57a4e7cb77bbf6e84f9113635ed2)) //FIXME: need correct rom name
+	ROM_LOAD("dec190rom1.bin", 0xf8000, 0x4000, CRC(5ce59632) SHA1(d29793f7014c57a4e7cb77bbf6e84f9113635ed2)) // FIXME: need correct rom name
 
 	ROM_RELOAD(0xfc000, 0x4000)
 	ROM_REGION(0x1000, "chargen", 0)
