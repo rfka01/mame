@@ -344,7 +344,8 @@ u8 pc100_rd51_device::hdc_status()
 
 /*  Secondary status register (68h)
 
-    7-5  Hard-wired identification of the controller module (101)
+    7-5  Hard-wired identification of the controller module (101). The boot ROM reports "Drive Not Ready"
+         if it reads anything else, and "System Load Incomplete" if no drive is connected to the module
     4    SEEK COMPLETE - the heads have settled on the desired track
     3    DIRECTION - 1: step pulses move the heads towards the spindle, 0: towards track 0
     2    LATCHED STEP PULSE - the WD1010 issued a step pulse since the latch was cleared
@@ -353,8 +354,7 @@ u8 pc100_rd51_device::hdc_status()
 */
 u8 pc100_rd51_device::status_r()
 {
-	// FIXME: the identification does not depend on the drive. With 111 the boot ROM reports "drive not ready".
-	u8 data = drive_ready() ? 0xa0 : 0xe0;
+	u8 data = 0xa0;
 
 	u8 const status = hdc_status();
 	if (BIT(status, 4))
