@@ -98,9 +98,26 @@ public:
 
 	void palette_select(int choice);
 
+	// periods of the device clock until the 8088 can use the screen memory again
+	u32 screen_ram_wait();
+
 protected:
 	virtual void notify_vblank(bool choice) override;
 	virtual void device_reset() override ATTR_COLD;
+
+private:
+	// the line of characters that the DC012 fetches next
+	struct line_fetch
+	{
+		uint16_t addr = 0;
+		uint8_t display_type = 3;   // NORMAL DISPLAY - binary 11
+		uint8_t scroll_region = 0;  // DEFAULT TO 0 = NOT PART OF scroll_region
+		bool scrolling = false;
+	};
+
+	void skip_fill_lines(line_fetch &line);
+	bool line_begins(line_fetch &line, int scan, int &row) const;
+	int fetch_line(line_fetch &line, int columns, uint8_t *code, uint8_t *attr);
 };
 
 DECLARE_DEVICE_TYPE(VT100_VIDEO, vt100_video_device)

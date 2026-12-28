@@ -61,6 +61,8 @@ FIXME: work out the differences and identify common code between VT and Rainbow.
 #include "vtvideo.h"
 #include "screen.h"
 
+#include <algorithm>
+
 /***************************************************************************
 PARAMETERS
 ***************************************************************************/
@@ -538,76 +540,160 @@ void vt100_video_device::display_char_row(bitmap_ind16 &bitmap, uint8_t code, in
 // screen, the offset counter at the value of the scroll latch. The offset counter is in use in scrolling regions.
 // The switch between them only happens when the scan counter is 0. A new line is fetched when the counter in use
 // is 0, and when a scrolling region begins. See VT100 technical manual (EK-VT100-TM-003) 4.6.3.3 and 4.7.9.
-void rainbow_video_device::video_update(bitmap_ind16 &bitmap, const rectangle &cliprect)
+// Skip fill (0xFF) lines and get the address of the first line
+void rainbow_video_device::skip_fill_lines(line_fetch &line)
 {
-	uint16_t addr = 0;
-	uint16_t attr_addr = 0;
-	uint8_t scroll_region = 0;  // DEFAULT TO 0 = NOT PART OF scroll_region
-	uint8_t next_display_type = 3;  // NORMAL DISPLAY - binary 11
-	uint16_t temp = 0;
-
-	if (m_read_ram(0) != 0xff) // video uninitialized?
-		return;
-
-	// Skip fill (0xFF) lines and put result in ADDR.
 	for (int xp = 1; xp <= 6; xp += 1) // beware of circular references
 	{
 		// Fetch LINE ATTRIBUTE before it is gone
-		attr_addr = 0x1000 | ((addr + 1) & 0x0fff);
+		uint8_t const attr = m_read_ram(0x1000 | ((line.addr + 1) & 0x0fff));
 
-		temp = m_read_ram(addr + 2) * 256 + m_read_ram(addr + 1);
-		addr = (temp)& 0x0fff;
+		line.addr = (m_read_ram(line.addr + 2) * 256 + m_read_ram(line.addr + 1)) & 0x0fff;
+		line.scroll_region = attr & 1;
+		line.display_type = (attr >> 1) & 3;
 
-		temp = m_read_ram(attr_addr);
-		scroll_region = (temp)& 1;
-		next_display_type = (temp >> 1) & 3;
-
-		if (addr >= 0x12)
+		if (line.addr >= 0x12)
 			break;
 	}
+}
+
+// Has to be called for every scan; true if a line is fetched during this scan
+bool rainbow_video_device::line_begins(line_fetch &line, int scan, int &row) const
+{
+	bool new_line = false;
+	if ((scan % 10) == 0)
+	{
+		new_line = line.scroll_region && !line.scrolling;
+		line.scrolling = line.scroll_region;
+	}
+
+	row = (scan + (line.scrolling ? m_last_scroll : 0)) % 10;
+	return new_line || (row == 0);
+}
+
+// Returns the number of characters before the terminator
+int rainbow_video_device::fetch_line(line_fetch &line, int columns, uint8_t *code, uint8_t *attr)
+{
+	// a line without a terminator (0xFF) is repeated
+	uint8_t data = 0;
+	int length;
+	for (length = 0; length <= columns; length++)
+	{
+		data = m_read_ram((line.addr + length) & 0x0fff);
+		if (data == 0xff || length == columns)
+			break;
+		if (code)
+		{
+			code[length] = data;
+			attr[length] = m_read_ram(0x1000 | ((line.addr + length) & 0x0fff)) & 15;
+		}
+	}
+
+	if (data == 0xff)
+	{
+		//  LINE ATTRIBUTE - valid for all chars on next line  ** DO NOT SHUFFLE **
+		uint8_t const temp = m_read_ram(0x1000 | ((line.addr + length + 1) & 0x0fff));
+		line.scroll_region = temp & 1;
+		line.display_type = (temp >> 1) & 3;
+
+		// MOVE TO NEW DATA
+		line.addr = (m_read_ram((line.addr + length + 2) & 0x0fff) * 256 + m_read_ram((line.addr + length + 1) & 0x0fff)) & 0x0fff;
+	}
+
+	return length;
+}
+
+// The DC012 requests the screen memory for the first scan of every line of characters, and keeps the 8088 waiting
+// until the terminator has been read.  HOLD REQUEST starts three characters after the beginning of the horizontal
+// blanking (VT100 technical manual 4.6.3.5 and figure 4-6-19).  The terminator ends it after another three
+// characters, two later on double width lines.  The memory follows it two characters later (D2VHold on sheet 14 of
+// the redrawn PC100-B schematic, github.com/bsdimp/rainbow100).
+u32 rainbow_video_device::screen_ram_wait()
+{
+	static constexpr int SCAN_CLOCKS = 1530;
+
+	int const char_clocks = (m_columns == 132) ? 9 : 15;
+	int const blank_column = (m_columns == 132) ? 137 : 83; // horizontal blanking
+	int const start_column = blank_column + 3 + 2;
+
+	// position in the field; both fields of the interlaced modes read all the lines
+	u64 const frame = screen().frame_period().as_ticks(clock());
+	u64 const field = m_interlaced ? (frame / 2) : frame;
+	int const fill = 10 * m_fill_lines; // scans above the first line
+	u64 pos = (frame - std::min<u64>(frame, screen().time_until_pos(0).as_ticks(clock()))) % field;
+	pos += SCAN_CLOCKS - start_column * char_clocks; // the request starts during the scan before
+	int scan = pos / SCAN_CLOCKS;
+	int const column = (int(pos % SCAN_CLOCKS) - (SCAN_CLOCKS - start_column * char_clocks)) / char_clocks;
+
+	int const total = field / SCAN_CLOCKS;
+	if (scan >= total)
+		scan = 0;
+	bool const half = m_interlaced && (m_height == 48); // every field has five scans of each line
+
+	int length = 0;
+	if (scan >= 240)
+	{
+		// the last fill line is repeated until the vertical reset
+		int const first = (scan >= total - fill) ? (total - fill) : 240;
+		if ((scan - first) % 10)
+			return 0;
+	}
+	else if (m_read_ram(0) != 0xff)
+	{
+		// not initialized
+		if (scan % (half ? 5 : 10))
+			return 0;
+		length = blank_column;
+	}
+	else
+	{
+		if (half)
+			scan *= 2;
+		if ((scan % 10) && !m_last_scroll)
+			return 0;
+
+		line_fetch line;
+		skip_fill_lines(line);
+		for (int i = 0; i <= scan; i++)
+		{
+			int row;
+			bool const begins = line_begins(line, i, row);
+			if (i == scan && !begins)
+				return 0;
+			if (begins)
+			{
+				bool const double_width = line.display_type != 3;
+				length = fetch_line(line, blank_column, nullptr, nullptr);
+				if (double_width)
+					length = length * 2 + 2;
+			}
+		}
+	}
+
+	int const end = std::min(length, blank_column) + 3;
+	return (column < end) ? ((end - column) * char_clocks) : 0;
+}
+
+void rainbow_video_device::video_update(bitmap_ind16 &bitmap, const rectangle &cliprect)
+{
+	if (m_read_ram(0) != 0xff) // video uninitialized?
+		return;
+
+	line_fetch line;
+	skip_fill_lines(line);
 
 	uint8_t code[132], attr[132];
 	uint8_t display_type = 3;
 	int length = 0;
-	bool scrolling = false;
 
 	int const repeat = m_linedoubler ? 2 : 1;
 	for (int scan = 0; scan < m_height * 10; scan++)
 	{
-		bool new_line = false;
-		if ((scan % 10) == 0)
+		int row;
+		if (line_begins(line, scan, row))
 		{
-			new_line = scroll_region && !scrolling;
-			scrolling = scroll_region;
-		}
-
-		int const row = (scan + (scrolling ? m_last_scroll : 0)) % 10;
-		if (row == 0)
-			new_line = true;
-
-		if (new_line)
-		{
-			display_type = next_display_type;
-
-			// a line without a terminator (0xFF) is repeated
-			for (length = 0; length < m_columns; length++)
-			{
-				code[length] = m_read_ram((addr + length) & 0x0fff);
-				if (code[length] == 0xff)
-					break;
-				attr[length] = m_read_ram(0x1000 | ((addr + length) & 0x0fff)) & 15;
-			}
-
-			if (m_read_ram((addr + length) & 0x0fff) == 0xff)
-			{
-				//  LINE ATTRIBUTE - valid for all chars on next line  ** DO NOT SHUFFLE **
-				temp = m_read_ram(0x1000 | ((addr + length + 1) & 0x0fff));
-				scroll_region = (temp)& 1;
-				next_display_type = (temp >> 1) & 3;
-
-				// MOVE TO NEW DATA
-				addr = (m_read_ram((addr + length + 2) & 0x0fff) * 256 + m_read_ram((addr + length + 1) & 0x0fff)) & 0x0fff;
-			}
+			display_type = line.display_type;
+			length = fetch_line(line, m_columns, code, attr);
 		}
 
 		for (int y = scan * repeat; y < (scan + 1) * repeat; y++)
