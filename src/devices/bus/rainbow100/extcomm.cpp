@@ -55,10 +55,6 @@
       board instead.
     - The modem signals of port A are those of the 7201.
 
-    TODO:
-    - The arbiter of the shared memory.  The transfers do not slow down the
-      8088 and the Z80.
-
 ***************************************************************************/
 
 #include "emu.h"

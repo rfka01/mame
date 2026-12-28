@@ -65,25 +65,7 @@ CLIKCLOK REAL TIME CLOCK: see bus/rainbow100/clikclok.cpp
 
 CURRENTLY UNEMULATED
 -------------------
-(a) the serial video output of the DC012, which the diagnostic loopback connects to the printer port.
-
-(b) arbitration chip (E11; in 100-A schematics or E13 in -B) is dumped, but yet unemulated.
-It is a 6308 OTP ROM (2048 bit, 256 x 8) used as a lookup table (LUT) with the address pins (A)
-used as inputs and the data pins (D) as output.
-
-Plays a role in DMA access to lower memory (limited to 64 K; Extended communications option only).
-Arbiter is also involved in refresh and shared memory contention (affects Z80/8088 CPU cycles).
-
-=> INPUTS on E13 (PC-100 B):
-
-SH5 RF SH REQ H   -> Pin 19 (A7) shared memory request / refresh ?
-     1K -> +5 V   -> Pin 18 (A6) < UNUSED >
-SH 2 BDL ACK (L)  -> Pin 17 (A5) BUNDLE OPTION: IRQ acknowledged
-SH 2 NONSHRCYC H  -> Pin 5 (A4) unshared memory cycle is in progress
-SH 2 PRECHARGE H  -> Pin 4 (A3)
-SH 2 SHMUX 88 ENB -> Pin 3 (A2) shared memory
-SH2 DO REFRESH H  -> Pin 2 (A1) indicates that extended memory must be refreshed -> on J6 as (L)
-SH10 BDL REQ (L)  -> Pin 1 (A0) BUNDLE OPTION wishes to use shared memory
+The serial video output of the DC012, which the diagnostic loopback connects to the printer port.
 
 HARDWARE UPGRADES WORTH EMULATING (should be implemented as SLOT DEVICES):
 * ( NO DUMP YET ) PC CHARACTER SET (Suitable Solutions?). Supported by IBM PC software emulator named CodeBlue (see 3.1 patch)
@@ -228,6 +210,7 @@ W17 pulls J1 serial  port pin 1 to GND when set (chassis to logical GND).
 
 #include "cpu/i86/i86.h"
 #include "cpu/z80/z80.h"
+#include "rainbow_arb.h"
 #include "vtvideo.h"
 
 #include "machine/wd_fdc.h"
@@ -292,6 +275,7 @@ public:
 
 		m_kbd8251(*this, "kbdser"),
 		m_lk201(*this, "lk201"),
+		m_arbiter(*this, "arbiter"),
 
 		m_p_ram(*this, "p_ram"),
 
@@ -342,7 +326,11 @@ protected:
 	uint8_t comm_control_r();
 	void comm_control_w(uint8_t data);
 
+	void i8088_bus_cycle(bool shared, bool screen_ram = false);
+	void z80_bus_cycle(offs_t offset, bool m1);
+	bool z80_sram(offs_t offset) const { return m_zflip ? ((offset & 0xf800) == 0x8000) : (offset < 0x800); }
 	uint8_t share_z80_r(offs_t offset);
+	uint8_t share_z80_data_r(offs_t offset);
 	uint8_t share_z80_m1_r(offs_t offset);
 	void share_z80_w(offs_t offset, uint8_t data);
 
@@ -441,6 +429,7 @@ protected:
 
 	required_device<i8251_device> m_kbd8251;
 	required_device<lk201_device> m_lk201;
+	required_device<rainbow_arbiter_device> m_arbiter;
 	required_shared_ptr<uint8_t> m_p_ram;
 	required_shared_ptr<uint8_t> m_p_vol_ram;
 	required_shared_ptr<uint8_t> m_p_nvram;
@@ -485,6 +474,7 @@ protected:
 	uint8_t m_diagnostic;
 
 	uint8_t m_z80_private[0x800];     // Z80 private 2K
+	uint32_t m_shared_size = 0x10000; // main memory that the 8088 gets from the arbiter
 	uint8_t m_z80_mailbox, m_8088_mailbox;
 
 	void update_kbd_irq();
@@ -648,6 +638,20 @@ void rainbow_base_state::machine_start()
 	save_item(NAME(m_z80_diskcontrol));
 	save_item(NAME(m_diagnostic));
 	save_item(NAME(m_present_drive));
+
+	// every bus cycle of the 8088 goes through the arbiter
+	address_space &program = m_i8088->space(AS_PROGRAM);
+	address_space &io = m_i8088->space(AS_IO);
+	offs_t const shared_end = m_shared_size - 1;
+	program.install_readwrite_tap(0, shared_end, "arbiter_shared",
+			[this] (offs_t offset, u8 &data, u8 mem_mask) { i8088_bus_cycle(true); },
+			[this] (offs_t offset, u8 &data, u8 mem_mask) { i8088_bus_cycle(true); });
+	program.install_readwrite_tap(m_shared_size, 0xfffff, "arbiter",
+			[this] (offs_t offset, u8 &data, u8 mem_mask) { i8088_bus_cycle(false, (offset & 0xfe000) == 0xee000); },
+			[this] (offs_t offset, u8 &data, u8 mem_mask) { i8088_bus_cycle(false, (offset & 0xfe000) == 0xee000); });
+	io.install_readwrite_tap(0, 0x1ff, "arbiter_io",
+			[this] (offs_t offset, u8 &data, u8 mem_mask) { i8088_bus_cycle(false); },
+			[this] (offs_t offset, u8 &data, u8 mem_mask) { i8088_bus_cycle(false); });
 }
 
 void rainbow_base_state::device_post_load()
@@ -767,7 +771,7 @@ void rainbow_modelb_state::rainbow8088_io(address_map &map)
 void rainbow_base_state::rainbowz80_mem(address_map &map)
 {
 	map.unmap_value_high();
-	map(0x0000, 0xffff).rw(FUNC(rainbow_base_state::share_z80_r), FUNC(rainbow_base_state::share_z80_w));
+	map(0x0000, 0xffff).rw(FUNC(rainbow_base_state::share_z80_data_r), FUNC(rainbow_base_state::share_z80_w));
 }
 
 void rainbow_base_state::rainbowz80_opcodes(address_map &map)
@@ -1185,13 +1189,48 @@ void rainbow_base_state::bitrate_counter_w(uint8_t data)
 //    8088 accesses and arbitration logic (DMA).
 uint8_t rainbow_base_state::share_z80_m1_r(offs_t offset)
 {
-	// Opcode fetches from shared memory have one extra wait state (PC100-B specification, 3.1.5.2).
-	// Those due to contention with the 8088 and the refresh are not emulated.
-	bool const sram = m_zflip ? ((offset & 0xf800) == 0x8000) : (offset < 0x800);
-	if (!sram && !machine().side_effects_disabled())
-		m_z80->adjust_icount(-1);
-
+	z80_bus_cycle(offset, true);
 	return share_z80_r(offset);
+}
+
+uint8_t rainbow_base_state::share_z80_data_r(offs_t offset)
+{
+	z80_bus_cycle(offset, false);
+	return share_z80_r(offset);
+}
+
+void rainbow_base_state::z80_bus_cycle(offs_t offset, bool m1)
+{
+	if (machine().side_effects_disabled() || z80_sram(offset))
+		return;
+
+	int wait = m_arbiter->z80_cycle(m_z80->local_time(), m1);
+	if (m1)
+		wait++; // opcode fetches from shared memory have one extra wait state (PC100-B specification, 3.1.5.2)
+	if (wait)
+		m_z80->adjust_icount(-wait);
+}
+
+void rainbow_base_state::i8088_bus_cycle(bool shared, bool screen_ram)
+{
+	if (machine().side_effects_disabled())
+		return;
+
+	device_execute_interface *const exec = machine().scheduler().currently_executing();
+	if (exec == static_cast<device_execute_interface *>(m_i8088.target()))
+	{
+		// the DC011 and DC012 lock the screen memory while they read a line
+		// READY is needed two clocks after the beginning of the bus cycle
+		int const video_wait = screen_ram ? (int(m_crtc->screen_ram_wait() + 4) / 5 - 2) : 0;
+		int const wait = m_arbiter->i8088_cycle(m_i8088->local_time(), shared, video_wait);
+		if (wait)
+			m_i8088->insert_wait_states(wait);
+	}
+	else if (exec && shared)
+	{
+		// DMA of the bundle option
+		m_arbiter->bundle_cycle(machine().time());
+	}
 }
 
 uint8_t rainbow_base_state::share_z80_r(offs_t offset)
@@ -1222,6 +1261,7 @@ uint8_t rainbow_base_state::share_z80_r(offs_t offset)
 
 void rainbow_base_state::share_z80_w(offs_t offset, uint8_t data)
 {
+	z80_bus_cycle(offset, false);
 	if (m_zflip)
 	{
 		if (offset < 0x8000)
@@ -1934,6 +1974,9 @@ void rainbow_base_state::rainbow_base(machine_config &config)
 	m_z80->set_addrmap(AS_IO, &rainbow_base_state::rainbowz80_io);
 	m_z80->set_irq_acknowledge_callback(FUNC(rainbow_base_state::z80_acknowledge_irq));
 
+	RAINBOW_ARBITER(config, m_arbiter, 24.0734_MHz_XTAL, "prom");
+	config.set_maximum_quantum(attotime::from_usec(50)); // the arbiter keeps a short history of the bus cycles
+
 	/* video hardware */
 	screen_device &screen(SCREEN(config, "screen"));
 	screen.set_raw(24.0734_MHz_XTAL / 6, 442, 0, 400, 264, 0, 240); // ~NTSC compatible video timing (?)
@@ -2039,6 +2082,7 @@ void rainbow_modelb_state::rainbow_modelb(machine_config &config)
 	rainbow_base(config);
 	m_i8088->set_addrmap(AS_PROGRAM, &rainbow_modelb_state::rainbow8088_map);
 	m_i8088->set_addrmap(AS_IO, &rainbow_modelb_state::rainbow8088_io);
+	m_shared_size = 0x20000; // both banks are on the same bus
 	RAM(config, m_ram).set_default_size("128K").set_extra_options("128K,192K,256K,320K,384K,448K,512K,576K,640K,704K,768K,832K,896K");
 	m_kbd8251->dtr_handler().set(FUNC(rainbow_modelb_state::irq_hi_w));
 
