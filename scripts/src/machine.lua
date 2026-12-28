@@ -5518,6 +5518,30 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/aic010.h,MACHINES["AIC010"] = true
+---------------------------------------------------
+
+if MACHINES["AIC010"] then
+	files {
+		MAME_DIR .. "src/devices/machine/aic010.cpp",
+		MAME_DIR .. "src/devices/machine/aic010.h",
+	}
+end
+
+---------------------------------------------------
+--
+--@src/devices/machine/aic300.h,MACHINES["AIC300"] = true
+---------------------------------------------------
+
+if MACHINES["AIC300"] then
+	files {
+		MAME_DIR .. "src/devices/machine/aic300.cpp",
+		MAME_DIR .. "src/devices/machine/aic300.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/aic565.h,MACHINES["AIC565"] = true
 ---------------------------------------------------
 
