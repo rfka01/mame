@@ -57,6 +57,19 @@ DEC LA50: paper and control panel (indicators and keys at the right front, as in
 		<group ref="controls"><bounds x="490" y="400" width="620" height="70" /></group>
 	</view>
 
+	<!-- screen 0 is that of the computer -->
+	<view name="Computer, Paper and Control Panel">
+		<screen index="0">
+			<bounds x="0" y="0" width="800" height="600" />
+		</screen>
+		<screen tag="bitmap_printer:screen">
+			<bounds x="830" y="100" width="1140" height="360" />
+		</screen>
+		<element ref="case"><bounds x="830" y="460" width="1140" height="140" /></element>
+		<element ref="case_dark"><bounds x="830" y="460" width="1140" height="6" /></element>
+		<group ref="controls"><bounds x="1320" y="500" width="620" height="70" /></group>
+	</view>
+
 	<view name="Control Panel">
 		<group ref="controls"><bounds x="0" y="0" width="620" height="70" /></group>
 	</view>
