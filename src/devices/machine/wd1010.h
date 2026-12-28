@@ -28,10 +28,14 @@ public:
 
 	void set_rotational_latency(const attotime &latency) { m_latency = latency; }
 
+	// number of the first sector of a track, a property of the format on the disk (default 0)
+	void set_first_sector(uint8_t sector) { m_first_sector = sector; }
+
 	auto out_intrq_callback() { return m_out_intrq_cb.bind(); }
 	auto out_bdrq_callback() { return m_out_bdrq_cb.bind(); }
 	auto out_bcs_callback() { return m_out_bcs_cb.bind(); }
 	auto out_bcr_callback() { return m_out_bcr_cb.bind(); }
+	auto out_step_callback() { return m_out_step_cb.bind(); }
 	auto out_dirin_callback() { return m_out_dirin_cb.bind(); }
 	auto out_wg_callback() { return m_out_wg_cb.bind(); }
 	auto in_data_callback() { return m_in_data_cb.bind(); }
@@ -59,6 +63,8 @@ protected:
 	virtual void device_reset() override ATTR_COLD;
 
 	TIMER_CALLBACK_MEMBER(update_seek);
+	TIMER_CALLBACK_MEMBER(step_pulse);
+	TIMER_CALLBACK_MEMBER(sector_written);
 	TIMER_CALLBACK_MEMBER(delayed_read);
 	TIMER_CALLBACK_MEMBER(delayed_write);
 
@@ -104,6 +110,7 @@ private:
 	attotime get_stepping_rate();
 	void start_command();
 	void end_command();
+	bool track_found();
 	bool id_found();
 	int get_lbasector(uint8_t sector);
 
@@ -126,6 +133,7 @@ private:
 	devcb_write_line m_out_bdrq_cb;
 	devcb_write_line m_out_bcs_cb;
 	devcb_write_line m_out_bcr_cb;
+	devcb_write_line m_out_step_cb;
 	devcb_write_line m_out_dirin_cb;
 	devcb_write_line m_out_wg_cb;
 	devcb_read8 m_in_data_cb;
@@ -140,10 +148,14 @@ private:
 	} m_drives[4];
 
 	emu_timer *m_seek_timer;
+	emu_timer *m_step_timer;
+	emu_timer *m_wg_timer;
 	emu_timer *m_read_timer;
 	emu_timer *m_write_timer;
 
 	attotime m_latency;
+	uint8_t m_first_sector;
+	uint16_t m_steps_left;
 	int m_intrq;
 	//int m_bdrq;
 	int m_brdy;

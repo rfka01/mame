@@ -48,11 +48,14 @@ wd1010_device::wd1010_device(const machine_config &mconfig, const char *tag, dev
 	m_out_bdrq_cb(*this),
 	m_out_bcs_cb(*this),
 	m_out_bcr_cb(*this),
+	m_out_step_cb(*this),
 	m_out_dirin_cb(*this),
 	m_out_wg_cb(*this),
 	m_in_data_cb(*this, 0),
 	m_out_data_cb(*this),
 	m_latency(attotime::zero),
+	m_first_sector(0),
+	m_steps_left(0),
 	m_intrq(0),
 	m_brdy(0),
 	m_stepping_rate(0x00),
@@ -90,7 +93,14 @@ void wd1010_device::device_start()
 	m_read_timer = timer_alloc(FUNC(wd1010_device::delayed_read), this);
 	m_write_timer = timer_alloc(FUNC(wd1010_device::delayed_write), this);
 
+	m_wg_timer = timer_alloc(FUNC(wd1010_device::sector_written), this);
+	m_step_timer = timer_alloc(FUNC(wd1010_device::step_pulse), this);
+
 	// register for save states
+	save_item(STRUCT_MEMBER(m_drives, head));
+	save_item(STRUCT_MEMBER(m_drives, cylinder));
+	save_item(STRUCT_MEMBER(m_drives, sector));
+	save_item(NAME(m_steps_left));
 	save_item(NAME(m_intrq));
 	save_item(NAME(m_brdy));
 	save_item(NAME(m_stepping_rate));
@@ -158,6 +168,19 @@ TIMER_CALLBACK_MEMBER(wd1010_device::update_seek)
 		cmd_scan_id();
 		break;
 	}
+}
+
+//-------------------------------------------------
+//  step_pulse - issue a step pulse to the drive
+//-------------------------------------------------
+
+TIMER_CALLBACK_MEMBER(wd1010_device::step_pulse)
+{
+	m_out_step_cb(1);
+	m_out_step_cb(0);
+
+	if (--m_steps_left == 0)
+		m_step_timer->adjust(attotime::never);
 }
 
 //-------------------------------------------------
@@ -305,14 +328,28 @@ void wd1010_device::end_command()
 }
 
 //-------------------------------------------------
-//  id_found - is there an ID field on this track
+//  track_found - does the drive have this track
 //-------------------------------------------------
 
-bool wd1010_device::id_found()
+bool wd1010_device::track_found()
 {
 	const auto &info = m_drives[drive()].drive->get_info();
 
 	return m_cylinder < info.cylinders && head() < info.heads && info.sectorbytes <= 1024;
+}
+
+//-------------------------------------------------
+//  id_found - is there a matching ID field
+//-------------------------------------------------
+
+bool wd1010_device::id_found()
+{
+	if (!track_found())
+		return false;
+
+	// without a known first sector the sector number can't be checked
+	const auto &info = m_drives[drive()].drive->get_info();
+	return !m_first_sector || (m_sector_number >= m_first_sector && m_sector_number < m_first_sector + info.sectors);
 }
 
 //-------------------------------------------------
@@ -329,7 +366,7 @@ int wd1010_device::get_lbasector(uint8_t sector)
 	lbasector *= info.heads;
 	lbasector += head();
 	lbasector *= info.sectors;
-	lbasector += sector;
+	lbasector += sector - m_first_sector;
 
 	return lbasector;
 }
@@ -345,6 +382,9 @@ void wd1010_device::mr_w(int state)
 		return;
 
 	m_seek_timer->adjust(attotime::never);
+	m_wg_timer->adjust(attotime::never);
+	m_step_timer->adjust(attotime::never);
+	m_steps_left = 0;
 	m_read_timer->adjust(attotime::never);
 	m_write_timer->adjust(attotime::never);
 
@@ -355,7 +395,7 @@ void wd1010_device::mr_w(int state)
 
 	m_status &= (STATUS_RDY | STATUS_SC | STATUS_WF);
 	m_command = 0x00;
-	m_error = 0x00;
+	// the error register keeps its contents (checked by the DEC Rainbow diagnostics)
 }
 
 void wd1010_device::drdy_w(int state)
@@ -373,7 +413,12 @@ void wd1010_device::brdy_w(int state)
 			((m_command >> 4) == CMD_WRITE_SECTOR || (m_command >> 4) == CMD_WRITE_FORMAT))
 		set_bdrq(0);
 
+	bool const rising = state && !m_brdy;
 	m_brdy = state;
+
+	// the host has emptied the buffer
+	if (rising && (m_command >> 4) == CMD_READ_SECTOR && (m_status & STATUS_CIP) && (m_status & STATUS_DRQ))
+		m_read_timer->adjust(attotime::zero);
 }
 
 void wd1010_device::sc_w(int state)
@@ -516,11 +561,6 @@ void wd1010_device::write(offs_t offset, uint8_t data)
 
 			start_command();
 
-			// BDRQ comes before the implied seek: a WD1010AL-00 passes the HP 9133XV self test, which polls
-			// DRQ right after the command; the FORMAT flowchart has it there too, the WRITE SECTOR one after the seek
-			if ((m_command >> 4) == CMD_WRITE_SECTOR || (m_command >> 4) == CMD_WRITE_FORMAT)
-				set_bdrq(1);
-
 			// all other command imply a seek
 			if ((m_command >> 4) != CMD_SCAN_ID)
 				m_status &= ~STATUS_SC;
@@ -544,12 +584,38 @@ void wd1010_device::write(offs_t offset, uint8_t data)
 				break;
 			}
 
-			m_out_dirin_cb(seek > 0 ? 1 : 0);
+			// Without steps BDRQ comes at once: a WD1010AL-00 passes the HP 9133XV self test, which polls DRQ right
+			// after the command. Otherwise it comes after the seek: the DEC Rainbow diagnostics (also WD1010AL-00)
+			// expect SEEK COMPLETE when they find DRQ set, for both WRITE SECTOR and WRITE FORMAT.
+			if (((m_command >> 4) == CMD_WRITE_SECTOR || (m_command >> 4) == CMD_WRITE_FORMAT) && !seek)
+				set_bdrq(1);
+
+			// high = towards the spindle
+			m_out_dirin_cb(seek < 0 ? 1 : 0);
 
 			if ((m_command >> 4) != CMD_SCAN_ID)
 				LOGSEEK("Seeking %d cylinders to %d\n", seek, target);
 
-			m_seek_timer->adjust(get_stepping_rate() * abs(seek), target);
+			// the first step pulse is issued after a short delay, SEEK ends with the last one
+			int const steps = abs(seek);
+			attotime const rate = get_stepping_rate();
+			m_steps_left = steps;
+			if (steps)
+				m_step_timer->adjust(attotime::from_usec(35), 0, rate);
+
+			attotime duration = rate * steps;
+			if ((m_command >> 4) == CMD_SEEK && steps)
+				duration = rate * (steps - 1) + attotime::from_usec(35);
+
+			// The DEC Rainbow diagnostics want to see a RESTORE on track 0 in progress. The value is a guess.
+			if ((m_command >> 4) == CMD_RESTORE || (m_command >> 4) == CMD_SEEK)
+				duration = std::max(duration, attotime::from_msec(1));
+
+			// half a sector until an ID field passes the head
+			if ((m_command >> 4) == CMD_SCAN_ID)
+				duration = attotime::from_usec(490);
+
+			m_seek_timer->adjust(duration, target);
 		}
 
 		break;
@@ -732,11 +798,13 @@ void wd1010_device::cmd_write_sector()
 		for (int i = 0; i < 512; i++)
 			table[i] = m_in_data_cb();
 
-		std::fill(std::begin(buffer), std::end(buffer), 0x00);
+		// "The data fields are filled with FF hex" (data sheet, FORMAT)
+		std::fill(std::begin(buffer), std::end(buffer), 0xff);
 
 		int const count = m_sector_count ? m_sector_count : 256;
-		for (int i = 0; i < count && (i * 2 + 1) < 512; i++)
-			file->write(get_lbasector(table[i * 2 + 1]), buffer);
+		for (int i = 0; track_found() && i < count && (i * 2 + 1) < 512; i++)
+			if (table[i * 2 + 1] >= m_first_sector)
+				file->write(get_lbasector(table[i * 2 + 1]), buffer);
 
 		m_sector_count = 0;
 
@@ -771,6 +839,12 @@ void wd1010_device::cmd_write_sector()
 	m_drives[drive()].head = head();
 	m_drives[drive()].sector = m_sector_number;
 
+	// the write gate is active while the data field passes the head
+	m_wg_timer->adjust(attotime::from_ticks(size * 8, clock()));
+}
+
+TIMER_CALLBACK_MEMBER(wd1010_device::sector_written)
+{
 	// multi-sector write
 	if (BIT(m_command, 2) && m_sector_count > 0)
 	{
