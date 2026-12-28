@@ -6,9 +6,12 @@
  *
  * Sources:
  *  - IBM 5100 Maintenance Information Manual, SY31-0405-3, Fourth Edition (October 1979), International Business Machines Corporation
+ *  - IBM 5100 BASIC Reference Manual, SA21-9217-3 (July 1977), International Business Machines Corporation
+ *  - IBM 5110 System Maintenance Analysis Procedures, SY31-0553-2 (January 1979), International Business Machines Corporation
  *
  * TODO:
  *  - display registers
+ *  - process check
  *  - device address f
  *  - tape controller
  *  - disk controller
@@ -34,6 +37,8 @@
 //#define VERBOSE (LOG_GENERAL)
 #include "logmacro.h"
 
+#include "ibm5110.lh"
+
 namespace {
 
 class ibm5100_state : public driver_device
@@ -51,11 +56,15 @@ public:
 		, m_conf(*this, "CONF")
 		, m_disp(*this, "DISP")
 		, m_lang(*this, "LANG")
+		, m_restart(*this, "RESTART")
+		, m_leds(*this, "led%u", 0U)
 	{
 	}
 
 	void common(machine_config &config);
 	void ibm5100(machine_config &config);
+
+	DECLARE_INPUT_CHANGED_MEMBER(restart);
 
 protected:
 	// driver_device implementation
@@ -83,6 +92,8 @@ protected:
 
 	void daf_ctl_w(u8 data);
 
+	void update_leds();
+
 	required_device<palm_device> m_cpu;
 	required_device<screen_device> m_screen;
 	required_device<ibm5100_keyboard_device> m_kbd;
@@ -96,6 +107,9 @@ protected:
 	required_ioport m_conf;
 	required_ioport m_disp;
 	required_ioport m_lang;
+	required_ioport m_restart;
+
+	output_finder<2> m_leds; // in process, process check
 
 	u8 m_getb_bus;
 
@@ -193,6 +207,8 @@ void ibm5100_state::machine_reset()
 	m_bio_ff = 0;
 
 	m_nxr_address = 0;
+
+	update_leds();
 
 	// install configured rws
 	unsigned const rws_cards = (m_conf->read() & 3) + 1;
@@ -358,6 +374,8 @@ void ibm5110_state::ibm5110(machine_config &config)
 
 	PALETTE(config, "palette", palette_device::MONOCHROME);
 	GFXDECODE(config, "gfx", "palette", g2);
+
+	config.set_default_layout(layout_ibm5110);
 }
 
 u32 ibm5100_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, rectangle const &cliprect)
@@ -444,6 +462,8 @@ void ibm5100_state::da0_ctl_w(u8 data)
 		m_bio_ff |= BIO_DO;
 	else if (!BIT(data, 3))
 		m_bio_ff &= ~BIO_DO;
+
+	update_leds();
 }
 
 void ibm5110_state::da0_ctl_w(u8 data)
@@ -678,6 +698,29 @@ void ibm5100_state::daf_ctl_w(u8 data)
 	//  2   reset da=b
 	//  1   reset da=c
 	//  0   reset da=d
+
+	update_leds();
+}
+
+void ibm5100_state::update_leds()
+{
+	/*
+	 * The IN PROCESS indicator shows that the system is operating while the
+	 * display is turned off. PROCESS CHECK indicates a detected malfunction,
+	 * which is not emulated. Both are lit while the RESTART switch is held.
+	 */
+	bool const restart = BIT(m_restart->read(), 0);
+
+	m_leds[0] = restart || (m_bio_ff & BIO_DO);
+	m_leds[1] = restart;
+}
+
+INPUT_CHANGED_MEMBER(ibm5100_state::restart)
+{
+	if (newval)
+		machine().schedule_soft_reset();
+
+	update_leds();
 }
 
 ROM_START(ibm5100)
@@ -778,21 +821,24 @@ static INPUT_PORTS_START(ibm5100)
 	PORT_CONFSETTING(0x0f, "C4 - APL/BASIC 64K")
 
 	PORT_START("DISP")
-	PORT_CONFNAME(0x01, 0x00, "Reverse")
+	PORT_CONFNAME(0x01, 0x00, "Reverse") PORT_TOGGLE
 	PORT_CONFSETTING(0x00, "Black on White")
 	PORT_CONFSETTING(0x01, "White on Black")
-	PORT_CONFNAME(0x02, 0x00, "Display")
+	PORT_CONFNAME(0x02, 0x00, "Display") PORT_TOGGLE
 	PORT_CONFSETTING(0x00, "Normal")
 	PORT_CONFSETTING(0x02, "Registers")
-	PORT_CONFNAME(0x0c, 0x00, "Columns")
+	PORT_CONFNAME(0x0c, 0x00, "Columns") PORT_TOGGLE
 	PORT_CONFSETTING(0x04, "L32")
 	PORT_CONFSETTING(0x00, "64")
 	PORT_CONFSETTING(0x0c, "R32")
 
 	PORT_START("LANG")
-	PORT_CONFNAME(0x40, 0x40, "Language")
+	PORT_CONFNAME(0x40, 0x40, "Language") PORT_TOGGLE
 	PORT_CONFSETTING(0x00, "APL")   PORT_CONDITION("CONF", 0x04, EQUALS, 0x04)
 	PORT_CONFSETTING(0x40, "BASIC") PORT_CONDITION("CONF", 0x08, EQUALS, 0x08)
+
+	PORT_START("RESTART")
+	PORT_BIT(0x01, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("Restart") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ibm5100_state::restart), 0)
 INPUT_PORTS_END
 
 static INPUT_PORTS_START(ibm5110)

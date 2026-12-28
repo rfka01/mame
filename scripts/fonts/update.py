@@ -19,22 +19,30 @@ Usage:  python3 scripts/fonts/update.py [--check]
 """
 
 import hashlib
+import io
 import os
 import sys
+import tarfile
 import urllib.request
 
 GOOGLE_FONTS = 'https://raw.githubusercontent.com/google/fonts/main/'
+DEJAVU = 'https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2#dejavu-fonts-ttf-2.37/'
 
 # file in fonts/ : (source URL, SHA-256)
+# a file inside a tar archive is given as archive URL#member
 FONTS = {
 	'Carlito-Italic.ttf': (
 		GOOGLE_FONTS + 'ofl/carlito/Carlito-Italic.ttf',
 		'0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c'),
+	'DejaVuSans-Regular.ttf': (
+		DEJAVU + 'ttf/DejaVuSans.ttf',
+		'7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954'),
 }
 
 # licence file in fonts/ : source URL (no checksum, text may be reformatted upstream)
 LICENSES = {
 	'Carlito-OFL.txt': GOOGLE_FONTS + 'ofl/carlito/OFL.txt',
+	'DejaVuSans-LICENSE.txt': DEJAVU + 'LICENSE',
 }
 
 
@@ -47,8 +55,13 @@ def sha256(path):
 
 
 def fetch(url):
+	url, _, member = url.partition('#')
 	with urllib.request.urlopen(url) as r:
-		return r.read()
+		data = r.read()
+	if member:
+		with tarfile.open(fileobj=io.BytesIO(data)) as t:
+			data = t.extractfile(member).read()
+	return data
 
 
 def main(argv):
