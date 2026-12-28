@@ -42,6 +42,10 @@ public:
 	void esc_opcode_w(u32 data);
 	void esc_data_w(u32 data);
 
+	// Option Select 4 (70h-7Fh)
+	u8 sel4_r(offs_t offset);
+	void sel4_w(offs_t offset, u8 data);
+
 protected:
 	virtual void device_start() override ATTR_COLD;
 
@@ -63,6 +67,8 @@ class device_rainbow_memopt_interface : public device_interface
 public:
 	virtual void esc_opcode_w(u32 data) { }
 	virtual void esc_data_w(u32 data) { }
+	virtual u8 sel4_r(offs_t offset) { return 0xff; }
+	virtual void sel4_w(offs_t offset, u8 data) { }
 
 protected:
 	device_rainbow_memopt_interface(machine_config const &mconfig, device_t &device);

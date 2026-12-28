@@ -5345,6 +5345,8 @@ if BUSES["RAINBOW100"] then
 		MAME_DIR .. "src/devices/bus/rainbow100/pc100gfx.h",
 		MAME_DIR .. "src/devices/bus/rainbow100/rd51.cpp",
 		MAME_DIR .. "src/devices/bus/rainbow100/rd51.h",
+		MAME_DIR .. "src/devices/bus/rainbow100/univation.cpp",
+		MAME_DIR .. "src/devices/bus/rainbow100/univation.h",
 	}
 end
 

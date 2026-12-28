@@ -58,6 +58,7 @@ resets the 8088.
 COLOR GRAPHICS OPTION: see bus/rainbow100/pc100gfx.cpp
 RD51 HARD DISK CONTROLLER: see bus/rainbow100/rd51.cpp
 CORVUS HARD DISKS: see bus/rainbow100/corvus.cpp
+UNIVATION HARD DISK ADAPTER: see bus/rainbow100/univation.cpp
 EXTENDED COMMUNICATIONS OPTION: see bus/rainbow100/extcomm.cpp
 CLIKCLOK REAL TIME CLOCK: see bus/rainbow100/clikclok.cpp
 
@@ -746,7 +747,8 @@ void rainbow_base_state::rainbow8088_base_io(address_map &map)
 	// 0x60 -> 0x6f ***** RD51 HD. CONTROLLER   / Option Select 2.
 	map(0x60, 0x6f).mirror(0x100).rw(m_bundle, FUNC(rainbow_bundle_slot_device::sel2_r), FUNC(rainbow_bundle_slot_device::sel2_w));
 	// ===========================================================
-	// 0x70 -> 0x7f ***** Option Select 4
+	// 0x70 -> 0x7f ***** Option Select 4 (Univation hard disk)
+	map(0x70, 0x7f).mirror(0x100).rw(m_memopt, FUNC(rainbow_memopt_slot_device::sel4_r), FUNC(rainbow_memopt_slot_device::sel4_w));
 	// ===========================================================
 }
 
@@ -1283,7 +1285,7 @@ void rainbow_modela_state::machine_start()
 	m_ram_size = m_ram->size();
 	if (m_ram_size > 0x40000 && !m_memopt->present())
 	{
-		osd_printf_warning("Rainbow 100-A: more than 256K RAM needs -memopt adapter or -memopt 8087, using 256K\n");
+		osd_printf_warning("Rainbow 100-A: more than 256K RAM needs -memopt adapter, 8087 or univation, using 256K\n");
 		m_ram_size = 0x40000;
 	}
 
@@ -2055,6 +2057,7 @@ void rainbow_modelb_state::rainbow_modelb(machine_config &config)
 // (PCIXX-AB) : 192 K ( " )  *
 // Totals to 256 K on a 100-A. A 100-B memory card does not fit directly.
 // It needs the memory adapter 54-16535 (-memopt adapter, or -memopt 8087), for up to 832 K.
+// The Univation board has a jumper for the 100-A.
 
 // * DEC changed the way signals are handled on J6 (memory connector) later:
 //  "Whether a PC100-A or PC100-B memory module is installed on the PC100-B system module
