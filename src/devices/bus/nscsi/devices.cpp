@@ -3,6 +3,7 @@
 
 #include "emu.h"
 
+#include "bus/nscsi/acb4000.h"
 #include "bus/nscsi/acb4070.h"
 #include "bus/nscsi/applecd.h"
 #include "bus/nscsi/cd.h"
@@ -37,6 +38,7 @@ void default_scsi_devices(device_slot_interface &device)
 	device.option_add("s1410", NSCSI_S1410);
 	device.option_add("sa1403d", NSCSI_SA1403D);
 	device.option_add("dtc510", NSCSI_DTC510);
+	device.option_add("acb4000a", NSCSI_ACB4000A);
 	device.option_add("acb4070", NSCSI_ACB4070);
 	device.option_add("d9060hd", NSCSI_D9060HD);
 	device.option_add("omti5100", NSCSI_OMTI5100);
