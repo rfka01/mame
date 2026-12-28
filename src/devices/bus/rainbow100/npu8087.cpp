@@ -70,7 +70,8 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD
 	{
 		I8087(config, m_npu, DERIVED_CLOCK(1, 1));
-		m_npu->set_space_88(memspace(), AS_PROGRAM);
+		if (has_slot())     // not the case for -listxml
+			m_npu->set_space_88(memspace(), AS_PROGRAM);
 		m_npu->irq().set([this] (int state) { nmi_w(state); });
 		m_npu->busy().set([this] (int state) { ready_w(state); });
 	}

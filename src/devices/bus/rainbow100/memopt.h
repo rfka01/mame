@@ -67,6 +67,7 @@ public:
 protected:
 	device_rainbow_memopt_interface(machine_config const &mconfig, device_t &device);
 
+	bool has_slot() const { return m_slot != nullptr; }
 	required_address_space const &memspace() const { return m_slot->m_space; }
 
 	void nmi_w(int state) { m_slot->m_nmi_cb(state); }
