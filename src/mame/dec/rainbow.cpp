@@ -2200,8 +2200,11 @@ ROM_END
 // It is *likely* that the sole differences between 5.05 and 5.03 affect terminal emulation.
 
 // The part numbers of the ROMs are unknown. They are not in the ROMs, in EK-RB100-TM, SB-100IP-3, the User's Service
-// Guide EK-P100E-SV (April 1985) or print set MP-01722-01. 23-073e5 and 23-074e5 are probably something else, see
-// the 100-B: version 5.05 has the same table of selectable character sets as the 100-B ROMs, without the technical one.
+// Guide EK-P100E-SV (April 1985) or print set MP-01722-01.
+// A magazine notice on the Rainbow 190 ("DEC Offers Rainbow 190") says that the machine has technical character set ROMs
+// with 96 letters and symbols. 23-073e5, 23-074e5 and the chargen 23-063e3 (see the 100-B) may therefore belong to the
+// 190 as well. Against that, version 5.05 has the same table of selectable character sets as the 100-B ROMs, without the
+// technical one. Only the labels of a real 190 can settle this.
 // The character generator was not dumped, that of the 100-B is assumed.
 
 ROM_START(rainbow190)
