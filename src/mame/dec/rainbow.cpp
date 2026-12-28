@@ -46,8 +46,8 @@ NOTE: use -c none parameter for no compression. No more than 8 heads or 1024 cyl
 Booting from a properly formatted winchester with "W" works. To boot without the menu, choose the drive on the
 AUTO-BOOT page of SETUP (Next Screen, then cursor up) and save it with SHIFT-S.
 
-PRINTER: the default of SETUP and of the emulated printer is 4800 baud, 8N1. Example: -prin out.txt
-The power-up self test also sends its test data to the printer port, so the output starts with garbage.
+PRINTER: the default of SETUP and of the emulated printers is 4800 baud, 8N1. Example: -printer printer -prin out.txt
+A DEC LA50 (needs its ROMs, prints pages into the snapshot folder): -printer la50
 
 A restart with SETUP, CTRL-SETUP can show MESSAGE 16 -interrupts off- on the 100-B before the machine starts normally.
 This is a race in the firmware: while it initializes the keyboard 8251, DTR is off for a moment and changes the
@@ -388,6 +388,7 @@ protected:
 	void prt_rcv_w(int state);
 	void kbd_rcv_w(int state);
 	void update_rxd();
+	void update_txd();
 	void dbrg_fr_w(int state);
 	void dbrg_ft_w(int state);
 
@@ -1118,10 +1119,19 @@ void rainbow_base_state::update_rxd()
 	m_kbd8251->write_rxd(loopback ? m_prt_txd : m_kbd_rcv);
 }
 
+// The test data does not leave the machine, the outputs are idle during the loopback (E34, E86, E90)
+void rainbow_base_state::update_txd()
+{
+	bool const loopback = BIT(m_diagnostic, 5);
+	m_comm_port->write_txd(loopback || m_comm_txd);
+	m_printer_port->write_txd(loopback || m_prt_txd);
+	m_lk201->rx_w(loopback || m_kbd_txd);
+}
+
 void rainbow_base_state::comm_txd_w(int state)
 {
 	m_comm_txd = state;
-	m_comm_port->write_txd(state);
+	update_txd();
 	if (BIT(m_diagnostic, 5))
 		update_rxd();
 }
@@ -1136,7 +1146,7 @@ void rainbow_base_state::comm_rcv_w(int state)
 void rainbow_base_state::prt_txd_w(int state)
 {
 	m_prt_txd = state;
-	m_printer_port->write_txd(state);
+	update_txd();
 	m_fdc->raw_read_w(state);
 	if (BIT(m_diagnostic, 5))
 		update_rxd();
@@ -1834,7 +1844,10 @@ void rainbow_base_state::diagnostic_w(uint8_t data) // 8088 (port 0A WRITTEN). F
 	if (BIT(changed, 4))
 		update_diag_loopback();
 	if (BIT(changed, 5))
+	{
 		update_rxd();
+		update_txd();
+	}
 }
 
 // KEYBOARD
@@ -1849,7 +1862,7 @@ void rainbow_base_state::update_kbd_irq()
 void rainbow_base_state::kbd_tx(int state)
 {
 	m_kbd_txd = state;
-	m_lk201->rx_w(state);
+	update_txd();
 	if (BIT(m_diagnostic, 5))
 		update_rxd();
 }
