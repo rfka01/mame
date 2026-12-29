@@ -1011,6 +1011,22 @@ void i386_device::i386_ins_generic(int size)
 
 	ead = i386_translate(ES, m_address_size ? REG32(EDI) : REG16(DI), 1 );
 
+	// the destination is checked before the port is read: a page fault restarts
+	// the instruction, and reading the port again would take one more item from
+	// the device (Windows NT reads ATAPI data into pages that are not present)
+	for (uint32_t ea = ead; ; ea = ead + size - 1)
+	{
+		offs_t address = ea;
+		uint32_t error;
+		if (!translate_address(m_CPL, TR_WRITE, &address, &error))
+		{
+			address = ea;
+			PF_THROW(error);
+		}
+		if ((ea != ead) || !((ead ^ (ead + size - 1)) & ~0xfff))
+			break;
+	}
+
 	switch(size) {
 	case 1:
 		vb = READPORT8(REG16(DX));
