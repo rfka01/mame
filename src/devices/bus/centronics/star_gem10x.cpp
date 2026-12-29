@@ -365,8 +365,10 @@ void star_gem10x_device::device_start()
 
 void star_gem10x_device::device_reset()
 {
-	m_strobe_ff = false;
-	m_maincpu->set_input_line(UPD7810_INTF1, CLEAR_LINE);
+	// set at power on (assumed), so BUSY lasts until the firmware asks for the first
+	// byte: it clears the flip-flop, pulses /ACK, then reads what the host has sent
+	m_strobe_ff = true;
+	m_maincpu->set_input_line(UPD7810_INTF1, ASSERT_LINE);
 	m_cr_last_step = machine().time();
 	m_cr_period = attotime::never;
 	m_power_on = machine().time();
@@ -382,8 +384,8 @@ INPUT_CHANGED_MEMBER(star_gem10x_device::power_switch)
 	if (newval)
 	{
 		m_maincpu->pulse_input_line(INPUT_LINE_RESET, attotime::zero);
-		m_strobe_ff = false;
-		m_maincpu->set_input_line(UPD7810_INTF1, CLEAR_LINE);
+		m_strobe_ff = true;
+		m_maincpu->set_input_line(UPD7810_INTF1, ASSERT_LINE);
 		m_power_on = machine().time();
 		m_power_cycled = true;
 		update_outputs();
