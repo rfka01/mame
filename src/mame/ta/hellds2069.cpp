@@ -55,6 +55,7 @@
 #include "video/tms9927.h"
 
 #include "screen.h"
+#include "softlist_dev.h"
 #include "speaker.h"
 
 #include "formats/hxchfe_dsk.h"
@@ -747,6 +748,8 @@ void hellds2069_state::hellds2069(machine_config &config)
 	FD1791(config, m_fdc, 4_MHz_XTAL / 4);
 	FLOPPY_CONNECTOR(config, m_floppy[0], hellds2069_floppies, "525dd", hellds2069_formats).enable_sound(true);
 	FLOPPY_CONNECTOR(config, m_floppy[1], hellds2069_floppies, "525dd", hellds2069_formats).enable_sound(true);
+
+	SOFTWARE_LIST(config, "flop_list").set_original("hellds2069_flop");
 
 	pic8259_device &pic(PIC8259(config, "pic"));
 	pic.out_int_callback().set_inputline(m_maincpu, I8085_INTR_LINE);

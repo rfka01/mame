@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<!DOCTYPE softwarelist SYSTEM "softwarelist.dtd">
+<!--
+license:CC0-1.0
+
+Dr.-Ing. Rudolf Hell DS 2069 disks
+
+40 tracks, two sides, 16 sectors of 256 bytes, MFM.
+To boot a disk, type B and Return at the monitor prompt.
+-->
+
+<softwarelist name="hellds2069_flop" description="Hell DS 2069 disk images">
+
+	<software name="cpm62k">
+		<description>CP/M 2.2 (62K, disk 1)</description>
+		<year>1983?</year>
+		<publisher>Digital Research</publisher>
+		<notes><![CDATA[
+CP/M vers 2.2/2.1, TPA at 0100h.
+Contains YM (YMODEM file transfer on the first V.24 port).
+After booting, type LF and Return to load the character set ASCII.SRI; nothing is readable before that.
+Year from the disk utility DISK.COM (05/05/1983). Working disk of Helmut Wiertalla with later additions, the newest dated 20 October 2015.
+]]></notes>
+		<part name="flop1" interface="floppy_5_25">
+			<dataarea name="flop" size="1004544">
+				<rom name="ds2069_1cpm0100.hfe" size="1004544" crc="19690be3" sha1="234d627c5ba2e7c5292b17eb6537bcc800a72f9c"/>
+			</dataarea>
+		</part>
+	</software>
+
+	<software name="cpm62ka" cloneof="cpm62k">
+		<description>CP/M 2.2 (62K, disk 2)</description>
+		<year>1983?</year>
+		<publisher>Digital Research</publisher>
+		<notes><![CDATA[
+CP/M vers 2.2/2.1, TPA at 0100h.
+Same system as cpm62k with a different set of utilities, including hardware test sources.
+After booting, type LF and Return to load the character set ASCII.SRI; nothing is readable before that.
+Year from the disk utility DISK.COM (05/05/1983). Working disk of Helmut Wiertalla with later additions, the newest dated 18 April 2015.
+]]></notes>
+		<part name="flop1" interface="floppy_5_25">
+			<dataarea name="flop" size="1004544">
+				<rom name="ds2069_2cpm0100.hfe" size="1004544" crc="3935315b" sha1="2af804e2ddf7457d6f49215f9a0ae135d2ebe7af"/>
+			</dataarea>
+		</part>
+	</software>
+
+	<software name="cpm48k">
+		<description>CP/M 2.2 (48K)</description>
+		<year>198?</year>
+		<publisher>Digital Research</publisher>
+		<notes><![CDATA[
+CP/M vers 2.2/1.3, TPA at 4300h.
+There is no character set on this disk. To get readable text, boot cpm62k and run LF, then change to this disk, reset the machine and boot again.
+Working disk of Helmut Wiertalla with later additions, the newest dated 30 November 2014.
+]]></notes>
+		<part name="flop1" interface="floppy_5_25">
+			<dataarea name="flop" size="1004544">
+				<rom name="ds2069_3_cpm4300.hfe" size="1004544" crc="af4751d7" sha1="b5f71df13553bf90da13ece641a2ad18f25c8686"/>
+			</dataarea>
+		</part>
+	</software>
+
+	<software name="sipro">
+		<description>SIPRO</description>
+		<year>1985</year>
+		<publisher>Dr.-Ing. Rudolf Hell</publisher>
+		<notes><![CDATA[
+Text entry software for the Digiset phototypesetters. Loads its own character set.
+Copyright on the disk: (C) IAI 80,81,82,85 HELL.
+]]></notes>
+		<part name="flop1" interface="floppy_5_25">
+			<dataarea name="flop" size="1004544">
+				<rom name="ds2069_sipro_04.hfe" size="1004544" crc="637d6e5f" sha1="ae6433c68dc984ed47664402525ced9c0a36244c"/>
+			</dataarea>
+		</part>
+	</software>
+
+</softwarelist>
