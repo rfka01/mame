@@ -125,6 +125,8 @@ private:
 		m_bitmap_printer->set_led_state(bitmap_printer_device::LED_READY, m_ready_led);
 	}
 
+	void paper_supply_w(int state);
+
 	void lx810l_mem(address_map &map) ATTR_COLD;
 
 	required_device<cpu_device> m_maincpu;
@@ -163,6 +165,7 @@ private:
 	// paper: 4-phase stepper, 1/216" per full step
 	int m_pf_angle;
 	int m_pf_half;
+	int m_fanfold_edge;     // full steps, front edge of the continuous paper past the paper end sensor
 
 	attotime m_power_on;
 	bool m_power_cycled;

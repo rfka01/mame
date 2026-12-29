@@ -44,6 +44,7 @@ constexpr double LEFT_OFFSET = 0.115;   // paper edge to the home sensor edge: c
 										// of continuous paper (user's guide: left margin 13 mm)
 constexpr double SHEET_TOP = 8.5 / 25.4;   // the loading feed leaves the first line 8.5 mm from the top (minimum top margin)
 constexpr double SHEET_SENSOR = 1.78 - SHEET_TOP;   // single sheets: paper end sensor to print line, from the loading feed of 1.78"
+constexpr double FANFOLD_STANDBY = 0.5;    // continuous paper waits this far before the paper end sensor (placeholder)
 constexpr double CR_LAG = 0.000167;     // the head lags the rotor by this time (s) plus CR_SHIFT steps;
 constexpr double CR_SHIFT = 0.15;       // both found from bidirectional draft (full steps) and NLQ (half steps)
 constexpr int CR_LEFT = -40;            // left stop, steps from the home sensor edge
@@ -184,6 +185,7 @@ void epson_lx810l_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::impact_9pin());
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x0f, bitmap_printer_device::PAPER_FANFOLD_11);
+	m_bitmap_printer->paper_callback().set(FUNC(epson_lx810l_device::paper_supply_w));
 	m_bitmap_printer->set_sheet_load_offset(SHEET_SENSOR);
 	m_bitmap_printer->set_sheet_top(SHEET_TOP);
 }
@@ -316,7 +318,15 @@ uint8_t epson_lx810l_device::keys_held() const
 
 bool epson_lx810l_device::paper_sensor() const
 {
-	return m_bitmap_printer->paper_present();
+	// continuous paper is seen when LOAD/EJECT has fed it in from the standby position
+	return m_bitmap_printer->paper_present() && (m_bitmap_printer->single_sheet() || (m_fanfold_edge >= 0));
+}
+
+void epson_lx810l_device::paper_supply_w(int state)
+{
+	// new continuous paper is put on the tractor: it is in the standby position
+	if (state)
+		m_fanfold_edge = -int(FANFOLD_STANDBY * VDPI);
 }
 
 
@@ -364,6 +374,7 @@ epson_lx810l_device::epson_lx810l_device(const machine_config &mconfig, device_t
 	m_cr_step_start(200),
 	m_pf_angle(-1),
 	m_pf_half(0),
+	m_fanfold_edge(int((SHEET_SENSOR + SHEET_TOP) * VDPI)),
 	m_power_cycled(false)
 {
 }
@@ -400,6 +411,7 @@ void epson_lx810l_device::device_start()
 	save_item(NAME(m_cr_period));
 	save_item(NAME(m_pf_angle));
 	save_item(NAME(m_pf_half));
+	save_item(NAME(m_fanfold_edge));
 	save_item(NAME(m_power_on));
 	save_item(NAME(m_power_cycled));
 }
@@ -580,6 +592,15 @@ void epson_lx810l_device::pf_stepper(uint8_t data)
 			else
 				m_bitmap_printer->m_ypos = std::max(m_bitmap_printer->min_ypos(), m_bitmap_printer->m_ypos - 1);
 			m_bitmap_printer->check_new_page();
+
+			// continuous paper: its front edge, printed pages are torn off
+			if (!m_bitmap_printer->single_sheet() && m_bitmap_printer->paper_supplied())
+			{
+				bool const in = m_fanfold_edge >= 0;
+				m_fanfold_edge = std::clamp(m_fanfold_edge + ((now > old) ? 1 : -1), -int(FANFOLD_STANDBY * VDPI), m_bitmap_printer->sheet_rows());
+				if (!in && (m_fanfold_edge >= 0))
+					m_bitmap_printer->load_fanfold(-int(std::lround(SHEET_SENSOR * VDPI)));
+			}
 		}
 	}
 	m_pf_angle = angle;

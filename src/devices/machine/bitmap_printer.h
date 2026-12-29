@@ -107,6 +107,10 @@ public:
 	// a tray printer can pick a sheet
 	bool sheet_ready() const { return !m_paper_out && sheet_in(); }
 
+	// new fanfold paper comes in, its top edge at ypos from the print line (negative:
+	// not there yet); the page in the printer is filed
+	void load_fanfold(int ypos);
+
 	// a sheet has left the printer without being filed as a page
 	void sheet_gone() { if (sheet_handling()) m_sheet_loaded = false; }
 

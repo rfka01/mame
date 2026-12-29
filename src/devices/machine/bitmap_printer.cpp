@@ -1279,6 +1279,20 @@ void bitmap_printer_device::file_prev_page()
 	}
 }
 
+void bitmap_printer_device::load_fanfold(int ypos)
+{
+	if (!m_paper_mask || !m_sheet_fanfold)
+		return;
+	write_snapshot_to_file();
+	apply_paper();
+	m_page_bitmap.fill(paper_color);
+	m_spill.fill(paper_color);
+	m_clear_pos = m_page_bitmap.height();
+	m_newpage_flag = 0;
+	m_ypos = ypos;
+	touch();
+}
+
 bool bitmap_printer_device::fanfold_break()
 {
 	int const rows = page_rows();
