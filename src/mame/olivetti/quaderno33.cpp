@@ -501,6 +501,12 @@ void quaderno33_state::kbc_command_w(u8 data)
 	case 0xff:
 		break;
 
+	case 0xd1: // write output port
+		m_kbc_state = 4;
+		m_kbc_data_count = 1;
+		m_keybc->command_w(data);
+		break;
+
 	case 0x8c: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97:
 	case 0xa0: case 0xa3:
 		m_kbc_state = 3;
@@ -532,6 +538,11 @@ void quaderno33_state::kbc_data_w(u8 data)
 		break;
 	case 3:
 		LOGREGS("%s: KBC command %02X data %02X\n", machine().describe_context(), m_kbc_cmd, data);
+		break;
+	case 4:
+		// bits 4 and 5 drive the interrupt outputs of the IBM controller, DOS
+		// sets them when it switches A20 and no key would be received any more
+		m_keybc->data_w(data & 0xcf);
 		break;
 	default:
 		m_keybc->data_w(data);
