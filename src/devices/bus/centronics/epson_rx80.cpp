@@ -217,9 +217,6 @@ static INPUT_PORTS_START( epson_rx80 )
 	PORT_BIT( 0x80, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("RX-80 Power switch (off/on)") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(epson_rx80_device::power_switch), 0)
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x06, 0x00, "Keys held at power on" )
 	PORT_CONFSETTING(    0x00, "None" )
 	PORT_CONFSETTING(    0x04, "LINE FEED (self test)" )
@@ -433,7 +430,7 @@ u8 epson_rx80_device::keys_held() const
 
 bool epson_rx80_device::paper_loaded()
 {
-	bool const paper = BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+	bool const paper = m_bitmap_printer->paper_present();
 	m_paper_led = !paper;
 	output_perror(!paper);
 	return paper;

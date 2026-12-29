@@ -31,8 +31,8 @@
 
     Single sheets come from the cassette: the firmware turns the paper
     feed motor back to pick a sheet and feeds it until the paper sensor
-    sees it, then on to the top of form. With "always loaded" sheets the
-    cassette is modelled here, the bitmap printer files a page whenever
+    sees it, then on to the top of form. When the supply never runs out,
+    the cassette is modelled here, the bitmap printer files a page whenever
     a sheet's trailing edge passes the print line.
 
     TODO:
@@ -122,7 +122,6 @@ private:
 	required_device<i2cmem_device> m_eeprom;
 	required_device<bitmap_printer_device> m_bitmap_printer;
 	required_ioport m_panel;
-	required_ioport m_config;
 	output_finder<3> m_led;
 
 	void update_centronics();
@@ -159,10 +158,6 @@ INPUT_PORTS_START( ap3250 )
 	PORT_BIT(0x20, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Form Feed / No")
 	PORT_BIT(0x40, IP_ACTIVE_LOW, IPT_UNUSED)
 
-	PORT_START("CONFIG")
-	PORT_CONFNAME(0x01, 0x01, "Paper loaded")
-	PORT_CONFSETTING(   0x00, DEF_STR(No))
-	PORT_CONFSETTING(   0x01, DEF_STR(Yes))
 INPUT_PORTS_END
 
 ioport_constructor epson_ap3250_device::device_input_ports() const
@@ -201,7 +196,6 @@ epson_ap3250_device::epson_ap3250_device(const machine_config &mconfig, const ch
 	m_eeprom(*this, "eeprom"),
 	m_bitmap_printer(*this, "bitmap_printer"),
 	m_panel(*this, "PANEL"),
-	m_config(*this, "CONFIG"),
 	m_led(*this, "ap3250_led%u", 0U)
 {
 }
@@ -276,6 +270,7 @@ void epson_ap3250_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::impact_24pin());
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x0f, bitmap_printer_device::PAPER_LETTER);   // cassette; fanfold with the push tractor
+	m_bitmap_printer->set_sheet_cassette(true);
 	m_bitmap_printer->set_sheet_load_offset(SHEET_SENSOR);
 	m_bitmap_printer->set_sheet_top(SHEET_TOP);
 
@@ -379,7 +374,7 @@ int epson_ap3250_device::sheet_rows() const
 
 bool epson_ap3250_device::paper_sensor() const
 {
-	if (!BIT(m_config->read(), 0))
+	if (!m_bitmap_printer->paper_supplied())
 		return false;
 	int const sensor = int(std::lround(SHEET_SENSOR * VDPI));
 

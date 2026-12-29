@@ -53,9 +53,8 @@ INPUT_PORTS_START(bitmap_printer)
 INPUT_PORTS_END
 
 
-INPUT_PORTS_START(bitmap_printer_paper)
-	PORT_INCLUDE(bitmap_printer)
-
+// paper formats
+static INPUT_PORTS_START(bitmap_printer_format_all)
 	PORT_START("PAPER")
 	PORT_CONFNAME(0x07, 0x00, "Paper format") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
 	PORT_CONFSETTING(0x00, "Printer default")
@@ -66,11 +65,95 @@ INPUT_PORTS_START(bitmap_printer_paper)
 	PORT_CONFNAME(0x08, 0x00, "Green bar fanfold paper") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
 	PORT_CONFSETTING(0x00, DEF_STR( No ))
 	PORT_CONFSETTING(0x08, DEF_STR( Yes ))
-	PORT_CONFNAME(0x50, 0x50, "Single sheet supply") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
-	PORT_CONFSETTING(0x50, "Always loaded (printer sees endless paper)")
-	PORT_CONFSETTING(0x10, "Sheet feeder (paper sensor sees each sheet)")
-	PORT_CONFSETTING(0x00, "Insert each sheet by hand")
-	PORT_BIT(0x20, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("Insert sheet") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::insert_sheet), 0)
+INPUT_PORTS_END
+
+static INPUT_PORTS_START(bitmap_printer_format_fanfold)
+	PORT_START("PAPER")
+	PORT_CONFNAME(0x07, 0x00, "Paper format") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
+	PORT_CONFSETTING(0x00, "Printer default")
+	PORT_CONFSETTING(0x01, "Fanfold 240 mm x 12\"")
+	PORT_CONFSETTING(0x02, "Fanfold 9.5\" x 11\"")
+	PORT_CONFNAME(0x08, 0x00, "Green bar fanfold paper") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
+	PORT_CONFSETTING(0x00, DEF_STR( No ))
+	PORT_CONFSETTING(0x08, DEF_STR( Yes ))
+INPUT_PORTS_END
+
+static INPUT_PORTS_START(bitmap_printer_format_sheets)
+	PORT_START("PAPER")
+	PORT_CONFNAME(0x07, 0x00, "Paper format") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
+	PORT_CONFSETTING(0x00, "Printer default")
+	PORT_CONFSETTING(0x03, "A4 single sheets")
+	PORT_CONFSETTING(0x04, "Letter single sheets")
+INPUT_PORTS_END
+
+// paper supply: rolls and fanfold paper are there or not
+static INPUT_PORTS_START(bitmap_printer_supply_endless)
+	PORT_START("SUPPLY")
+	PORT_CONFNAME(0x03, 0x00, "Paper supply") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
+	PORT_CONFSETTING(0x00, "Never runs out")
+	PORT_CONFSETTING(0x03, "Out of paper")
+INPUT_PORTS_END
+
+// a printer that picks its sheets from a tray
+static INPUT_PORTS_START(bitmap_printer_supply_tray)
+	PORT_START("SUPPLY")
+	PORT_CONFNAME(0x03, 0x00, "Paper supply") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
+	PORT_CONFSETTING(0x00, "Never runs out")
+	PORT_CONFSETTING(0x02, "One sheet at a time (Insert sheet)")
+	PORT_CONFSETTING(0x03, "Out of paper")
+	PORT_BIT(0x04, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("Insert sheet") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::insert_sheet), 0)
+INPUT_PORTS_END
+
+// fanfold paper or single sheets; fanfold paper never runs out with any setting but the last
+static INPUT_PORTS_START(bitmap_printer_supply_all)
+	PORT_START("SUPPLY")
+	PORT_CONFNAME(0x03, 0x00, "Paper supply") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::paper_changed), 0)
+	PORT_CONFSETTING(0x00, "Never runs out")
+	PORT_CONFSETTING(0x01, "Single sheets from a sheet feeder")
+	PORT_CONFSETTING(0x02, "One sheet at a time (Insert sheet)")
+	PORT_CONFSETTING(0x03, "Out of paper")
+	PORT_BIT(0x04, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("Insert sheet") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bitmap_printer_device::insert_sheet), 0)
+INPUT_PORTS_END
+
+static INPUT_PORTS_START(bitmap_printer_roll)
+	PORT_INCLUDE(bitmap_printer)
+	PORT_INCLUDE(bitmap_printer_supply_endless)
+INPUT_PORTS_END
+
+static INPUT_PORTS_START(bitmap_printer_fanfold)
+	PORT_INCLUDE(bitmap_printer)
+	PORT_INCLUDE(bitmap_printer_format_fanfold)
+	PORT_INCLUDE(bitmap_printer_supply_endless)
+INPUT_PORTS_END
+
+static INPUT_PORTS_START(bitmap_printer_tray)
+	PORT_INCLUDE(bitmap_printer)
+	PORT_INCLUDE(bitmap_printer_format_sheets)
+	PORT_INCLUDE(bitmap_printer_supply_tray)
+INPUT_PORTS_END
+
+static INPUT_PORTS_START(bitmap_printer_all)
+	PORT_INCLUDE(bitmap_printer)
+	PORT_INCLUDE(bitmap_printer_format_all)
+	PORT_INCLUDE(bitmap_printer_supply_all)
+INPUT_PORTS_END
+
+// fanfold paper, or sheets that the printer picks from its own cassette
+static INPUT_PORTS_START(bitmap_printer_cassette)
+	PORT_INCLUDE(bitmap_printer)
+	PORT_INCLUDE(bitmap_printer_format_all)
+	PORT_INCLUDE(bitmap_printer_supply_tray)
+INPUT_PORTS_END
+
+// no paper sensor
+static INPUT_PORTS_START(bitmap_printer_fanfold_nosensor)
+	PORT_INCLUDE(bitmap_printer)
+	PORT_INCLUDE(bitmap_printer_format_fanfold)
+INPUT_PORTS_END
+
+static INPUT_PORTS_START(bitmap_printer_all_nosensor)
+	PORT_INCLUDE(bitmap_printer)
+	PORT_INCLUDE(bitmap_printer_format_all)
 INPUT_PORTS_END
 
 namespace {
@@ -96,7 +179,19 @@ const paper_format paper_formats[bitmap_printer_device::PAPER_FORMATS] =
 
 ioport_constructor bitmap_printer_device::device_input_ports() const
 {
-	return m_paper_mask ? INPUT_PORTS_NAME(bitmap_printer_paper) : INPUT_PORTS_NAME(bitmap_printer);
+	// only what the printer's mechanism can take is offered
+	bool const fanfold = m_paper_mask & ((1 << PAPER_FANFOLD_12) | (1 << PAPER_FANFOLD_11));
+	bool const sheets = m_paper_mask & ((1 << PAPER_A4) | (1 << PAPER_LETTER));
+	if (!m_paper_mask)
+		return m_paper_sensor ? INPUT_PORTS_NAME(bitmap_printer_roll) : INPUT_PORTS_NAME(bitmap_printer);
+	else if (!sheets)
+		return m_paper_sensor ? INPUT_PORTS_NAME(bitmap_printer_fanfold) : INPUT_PORTS_NAME(bitmap_printer_fanfold_nosensor);
+	else if (!fanfold)
+		return INPUT_PORTS_NAME(bitmap_printer_tray);
+	else if (m_cassette)
+		return INPUT_PORTS_NAME(bitmap_printer_cassette);
+	else
+		return m_paper_sensor ? INPUT_PORTS_NAME(bitmap_printer_all) : INPUT_PORTS_NAME(bitmap_printer_all_nosensor);
 }
 
 //-------------------------------------------------
@@ -136,6 +231,8 @@ bitmap_printer_device::bitmap_printer_device(const machine_config &mconfig, devi
 	m_bottom_margin_ioport(*this, "BOTTOMMARGIN"),
 	m_draw_marks_ioport(*this, "DRAWMARKS"),
 	m_paper_ioport(*this, "PAPER"),
+	m_supply_ioport(*this, "SUPPLY"),
+	m_paper_cb(*this),
 	m_printhead_color(0x00EE00),
 	m_printhead_bordercolor(0xEE0000),
 	m_printhead_bordersize(2),
@@ -170,6 +267,8 @@ bitmap_printer_device::bitmap_printer_device(const machine_config &mconfig, devi
 	m_view_serial(1),
 	m_view_cached_serial(0),
 	m_view_cached_scroll(0),
+	m_paper_sensor(false),
+	m_cassette(false),
 	m_paper_mask(0),
 	m_paper_default(PAPER_FANFOLD_11),
 	m_sheet_height(0),
@@ -179,6 +278,7 @@ bitmap_printer_device::bitmap_printer_device(const machine_config &mconfig, devi
 	m_greenbar(false),
 	m_unlimited_sheets(true),
 	m_always_loaded(true),
+	m_paper_out(false),
 	m_sheet_loaded(true),
 	m_load_offset(0.0),
 	m_sheet_at_power_on(false),
@@ -191,6 +291,7 @@ bitmap_printer_device::bitmap_printer_device(const machine_config &mconfig, devi
 void bitmap_printer_device::set_paper_formats(u8 mask, int default_format)
 {
 	m_paper_mask = mask;
+	m_paper_sensor = true;
 	m_paper_default = default_format;
 
 	// the page bitmap must hold the longest sheet
@@ -203,6 +304,9 @@ void bitmap_printer_device::set_paper_formats(u8 mask, int default_format)
 
 void bitmap_printer_device::apply_paper()
 {
+	// out of paper: a sheet or page already in the printer is still printed and filed
+	u8 const supply = m_supply_ioport ? (m_supply_ioport->read() & 0x03) : SUPPLY_ENDLESS;
+	m_paper_out = (supply == SUPPLY_OUT);
 	if (!m_paper_mask)
 		return;
 
@@ -218,16 +322,19 @@ void bitmap_printer_device::apply_paper()
 	m_sheet_fanfold = p.fanfold;
 	m_sensor_rows = int(std::lround(m_load_offset * m_vdpi));
 	m_greenbar = p.fanfold && BIT(cfg, 3);
-	m_unlimited_sheets = BIT(cfg, 4) || BIT(cfg, 6);
-	m_always_loaded = BIT(cfg, 6);
-	if (m_always_loaded)
+	m_unlimited_sheets = (supply != SUPPLY_BY_HAND);
+	m_always_loaded = (supply == SUPPLY_ENDLESS) || (supply == SUPPLY_OUT);
+	if (supply == SUPPLY_ENDLESS)
 		m_sheet_loaded = true;
 	touch();
 }
 
 INPUT_CHANGED_MEMBER(bitmap_printer_device::paper_changed)
 {
+	bool const old = m_paper_out;
 	apply_paper();
+	if (m_paper_out != old)
+		m_paper_cb(m_paper_out ? 0 : 1);
 }
 
 INPUT_CHANGED_MEMBER(bitmap_printer_device::insert_sheet)
@@ -241,7 +348,7 @@ void bitmap_printer_device::load_sheet()
 {
 	m_sheet_loaded = true;
 	m_page_bitmap.fill(paper_color);
-	m_clear_pos = 0;
+	m_clear_pos = m_page_bitmap.height();   // blank all over: ink printed before the first feed stays
 
 	// the top edge of the new sheet rests at the paper sensor
 	if (m_sensor_rows > 0)
@@ -464,6 +571,7 @@ void bitmap_printer_device::device_start()
 	save_item(NAME(m_feed_hi));
 	save_item(NAME(m_feed_lo));
 	save_item(NAME(m_sheet_loaded));
+	save_item(NAME(m_paper_out));
 
 	m_feeder_timer = timer_alloc(FUNC(bitmap_printer_device::feed_sheet), this);
 }

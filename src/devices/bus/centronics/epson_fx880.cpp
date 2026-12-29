@@ -262,6 +262,7 @@ void epson_fx880_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::impact_9pin());
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x03, bitmap_printer_device::PAPER_FANFOLD_11);
+	m_bitmap_printer->set_paper_sensor(false);   // not known
 
 	config.set_default_layout(layout_epson_fx880);
 

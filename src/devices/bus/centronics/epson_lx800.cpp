@@ -234,9 +234,6 @@ INPUT_PORTS_START( epson_lx800 )
 	PORT_DIPSETTING(   0x08, DEF_STR(On))
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x06, 0x00, "Keys held at power on" )
 	PORT_CONFSETTING(    0x00, "None" )
 	PORT_CONFSETTING(    0x02, "LINE FEED (self test)" )
@@ -427,7 +424,7 @@ void epson_lx800_device::reso_w(int state)
 u8 epson_lx800_device::pa_r()
 {
 	u8 const keys = m_panel->read() & ~keys_held();
-	bool const paper = BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+	bool const paper = m_bitmap_printer->paper_present();
 
 	u8 data = 0x47 | 0x80;          // parallel interface
 	if (BIT(keys, 2))

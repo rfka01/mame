@@ -476,6 +476,8 @@ void hp_dj320_device::paper_step(int dir)
 			m_bitmap_printer->m_ypos = m_bitmap_printer->sheet_rows() + 1000;
 			m_bitmap_printer->check_new_page();
 		}
+		else
+			m_bitmap_printer->sheet_gone();
 		m_sheet = false;
 		m_sheet_inked = false;
 		m_sheet_time = machine().time();
@@ -913,7 +915,7 @@ u8 hp_dj320_device::port_r(offs_t offset)
 		data = (data & 0xbf) | (m_nozzle_sense ? 0x40 : 0x00);
 		// bit 3: paper sensor
 		{
-			if (!m_sheet && m_bitmap_printer->sheet_in() && ((machine().time() - m_sheet_time) > attotime::from_seconds(2)))
+			if (!m_sheet && m_bitmap_printer->sheet_ready() && ((machine().time() - m_sheet_time) > attotime::from_seconds(2)))
 			{
 				// a sheet pushed into the slot up to the rollers (placeholder: two seconds after the last one left)
 				LOG("sheet in\n");

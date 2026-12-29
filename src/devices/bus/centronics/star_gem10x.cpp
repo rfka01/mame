@@ -252,9 +252,6 @@ static INPUT_PORTS_START( star_gem10x )
 	PORT_DIPSETTING(    0x08, DEF_STR( Off ) )
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x02, 0x00, "L.F held at power on (self test)" )
 	PORT_CONFSETTING(    0x00, DEF_STR( No ) )
 	PORT_CONFSETTING(    0x02, DEF_STR( Yes ) )
@@ -399,7 +396,7 @@ INPUT_CHANGED_MEMBER(star_gem10x_device::power_switch)
 
 bool star_gem10x_device::paper_present() const
 {
-	return BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+	return m_bitmap_printer->paper_present();
 }
 
 u8 star_gem10x_device::sel_r(offs_t offset)

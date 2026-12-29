@@ -192,7 +192,7 @@ void mps1230_device::device_add_mconfig(machine_config &config)
 	m_maincpu->pc_in_cb().set(FUNC(mps1230_device::pc_r));
 	m_maincpu->pc_out_cb().set(FUNC(mps1230_device::pc_w));
 	m_maincpu->rxd_func().set([this] () { return has_iec() ? m_bus->data_r() : 1; });
-	m_maincpu->an1_func().set_ioport("PAPER");
+	m_maincpu->an1_func().set([this] () { return m_bitmap_printer->paper_present() ? 0xff : 0x00; });
 	m_maincpu->an2_func().set([this] () { return BIT(m_panel->read(), 0) ? 0xff : 0x00; });
 
 	EEPROM_93C06_16BIT(config, m_eeprom);
@@ -202,6 +202,7 @@ void mps1230_device::device_add_mconfig(machine_config &config)
 		m_eeprom->default_data(EEPROM_DEFAULT_SERIAL, sizeof(EEPROM_DEFAULT_SERIAL));
 
 	BITMAP_PRINTER(config, m_bitmap_printer, PAPER_WIDTH, PAPER_HEIGHT, PAPER_HDPI, PAPER_VDPI);
+	m_bitmap_printer->set_paper_sensor(true);
 	m_bitmap_printer->set_pf_stepper_ratio(1, 2);
 }
 
@@ -216,11 +217,6 @@ static INPUT_PORTS_START( mps1230 )
 	PORT_BIT( 0x3e, IP_ACTIVE_LOW, IPT_UNUSED )
 	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Line Feed")
 	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Form Feed")
-
-	PORT_START("PAPER")
-	PORT_CONFNAME( 0xff, 0xff, "Paper" )
-	PORT_CONFSETTING( 0x00, "Out" )
-	PORT_CONFSETTING( 0xff, "Loaded" )
 INPUT_PORTS_END
 
 

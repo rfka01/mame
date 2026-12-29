@@ -160,9 +160,6 @@ static INPUT_PORTS_START( star_nl10 )
 	PORT_DIPSETTING(    0xe0, "Spain" )
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x1c, 0x00, "Keys held at power on" )
 	PORT_CONFSETTING(    0x00, "None" )
 	PORT_CONFSETTING(    0x04, "ON LINE (short self test)" )
@@ -400,7 +397,7 @@ void star_nl10i_device::port2_w(u8 data)
 
 u8 star_nl10i_device::port5_r()
 {
-	bool const paper = BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+	bool const paper = m_bitmap_printer->paper_present();
 	return paper ? 0xff : 0xfb;  // P52: paper sensor
 }
 

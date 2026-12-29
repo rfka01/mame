@@ -203,9 +203,6 @@ INPUT_PORTS_START( hpdj540 )
 	PORT_CONFSETTING(0x00, DEF_STR(None))
 	PORT_CONFSETTING(0x01, "Black (HP 51626A)")
 	PORT_CONFSETTING(0x02, "Colour (HP 51625A)")
-	PORT_CONFNAME(0x04, 0x00, "Paper in tray")
-	PORT_CONFSETTING(0x00, DEF_STR(Yes))
-	PORT_CONFSETTING(0x04, DEF_STR(No))
 	PORT_CONFNAME(0x08, 0x00, "Access door")
 	PORT_CONFSETTING(0x00, "Closed")
 	PORT_CONFSETTING(0x08, "Open")
@@ -837,7 +834,7 @@ void hp_dj540_device::paper_step(int dir)
 	if (!m_sheet)
 	{
 		m_out_steps = (dir > 0) ? (from_rest ? 0 : m_out_steps + 1) : 0;
-		if ((dir > 0) && (from_rest || (m_out_steps > EJECT_TAIL)) && !BIT(m_config->read(), 2) && (m_cr_pos > PICK_CARRIAGE))
+		if ((dir > 0) && (from_rest || (m_out_steps > EJECT_TAIL)) && m_bitmap_printer->sheet_ready() && (m_cr_pos > PICK_CARRIAGE))
 		{
 			m_out_steps = 0;
 			m_bitmap_printer->page_started();   // the paper view runs with the new sheet

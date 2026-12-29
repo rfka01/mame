@@ -10,9 +10,12 @@
     *   printhead position given in m_xpos and m_ypos
     *   also provides a cr_stepper and a pf_stepper
     *   moving the cr_stepper/pf_stepper will update m_xpos/m_ypos according to ratio specified
-    *   single sheets: always loaded (the printer sees endless paper, each new
-        sheet starts like a loaded one), from a sheet feeder or inserted by hand,
-        with a paper sensor and the distance from the sensor to the print line
+    *   paper supply, one setting for all printers that offers what the mechanism
+        can take: never runs out (the printer sees endless paper, each new single
+        sheet starts like a loaded one; a tray is always full), sheet feeder, one
+        sheet at a time, out of paper
+    *   single sheets with a paper sensor and the distance from the sensor to the
+        print line
     *   the paper screen keeps the physical proportions of the paper (width,
         visible height, horizontal and vertical resolution); set_paper_view()
         sets the visible height in inches; printers with a dot style are shown
@@ -86,9 +89,30 @@ public:
 	};
 	void set_paper_formats(u8 mask, int default_format);
 
+	// the printer has a paper sensor and so a "Paper supply" setting; set by
+	// set_paper_formats, printers with fixed paper or without a sensor say so
+	// after that (configuration time only)
+	void set_paper_sensor(bool sensor) { m_paper_sensor = sensor; }
+
+	// a printer for fanfold paper and sheets that picks the sheets from its own
+	// cassette: no sheet feeder to choose (configuration time only)
+	void set_sheet_cassette(bool cassette) { m_cassette = cassette; }
+
+	// "Paper supply" changed: 1 = there is paper, 0 = out of paper
+	auto paper_callback() { return m_paper_cb.bind(); }
+
+	// there is paper to take: not "out of paper"
+	bool paper_supplied() const { return !m_paper_out; }
+
+	// a tray printer can pick a sheet
+	bool sheet_ready() const { return !m_paper_out && sheet_in(); }
+
+	// a sheet has left the printer without being filed as a page
+	void sheet_gone() { if (sheet_handling()) m_sheet_loaded = false; }
+
 	// paper sensor: a single sheet's trailing edge passes it the load offset before
 	// the end of the sheet reaches the print line
-	bool paper_present() const { return sheet_in() && (!sheet_handling() || (m_ypos < m_sheet_height - m_sensor_rows)); }
+	bool paper_present() const { return !m_paper_out && sheet_in() && (!sheet_handling() || (m_ypos < m_sheet_height - m_sensor_rows)); }
 	bool sheet_in() const { return !m_paper_mask || m_sheet_fanfold || m_sheet_loaded; }
 
 	// the printer handles single sheets (friction feed, paper sensor sees each sheet);
@@ -191,6 +215,8 @@ private:
 	required_ioport m_bottom_margin_ioport;
 	required_ioport m_draw_marks_ioport;
 	optional_ioport m_paper_ioport;
+	optional_ioport m_supply_ioport;
+	devcb_write_line m_paper_cb;
 
 	bitmap_rgb32 m_page_bitmap; // page bitmap
 	bitmap_rgb32 m_roll_bitmap; // continuous feed: rows retired from the page bitmap, held until a lap is ready to write
@@ -244,6 +270,11 @@ private:
 	u32 m_view_cached_serial;
 	int m_view_cached_scroll;
 
+	// paper supply
+	enum : u8 { SUPPLY_ENDLESS = 0, SUPPLY_FEEDER, SUPPLY_BY_HAND, SUPPLY_OUT };
+	bool m_paper_sensor;     // the printer has a paper sensor: "Paper supply" setting
+	bool m_cassette;         // sheets come from the printer's own cassette
+
 	// selectable paper
 	u8 m_paper_mask;         // formats the mechanism takes, 0 = fixed paper (old behaviour)
 	int m_paper_default;
@@ -259,6 +290,7 @@ private:
 	std::function<void (printer_page_canvas &)> m_paper_texture;
 	bool m_unlimited_sheets;
 	bool m_always_loaded;
+	bool m_paper_out;
 	bool m_sheet_loaded;
 	double m_load_offset;
 	bool m_sheet_at_power_on;

@@ -181,9 +181,6 @@ INPUT_PORTS_START( la50 )
 	PORT_CONFNAME( 0x20, 0x00, "Access cover" )
 	PORT_CONFSETTING(    0x00, "Closed" )
 	PORT_CONFSETTING(    0x20, "Open" )
-	PORT_CONFNAME( 0x40, 0x00, "Paper" )
-	PORT_CONFSETTING(    0x00, "Loaded" )
-	PORT_CONFSETTING(    0x40, "Out" )
 
 	// open = 1, the defaults are the factory settings
 	PORT_START("SW1")

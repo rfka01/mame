@@ -416,9 +416,6 @@ const tiny_rom_entry *epson_ex800_base::device_rom_region() const
 	PORT_DIPSETTING(   0xc0, "300") \
 	\
 	PORT_START("CONFIG") \
-	PORT_CONFNAME(0x01, 0x01, "Paper") \
-	PORT_CONFSETTING(   0x00, "Empty") \
-	PORT_CONFSETTING(   0x01, "Loaded") \
 	PORT_CONFNAME(0x06, 0x00, "Keys held at power on") \
 	PORT_CONFSETTING(   0x00, "None") \
 	PORT_CONFSETTING(   0x02, "LINE FEED (self test, draft)") \
@@ -883,7 +880,7 @@ u8 epson_ex800_base::gate7a_r(offs_t offset)
 	case 1:
 		{
 			u8 const keys = m_panel->read() & ~keys_held();
-			bool const paper = BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+			bool const paper = m_bitmap_printer->paper_present();
 			u8 data = 0x20;
 			if (BIT(keys, 1))
 				data |= 0x01;   // FORM FEED

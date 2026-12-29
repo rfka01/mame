@@ -259,9 +259,6 @@ INPUT_PORTS_START( hpdj550c )
 	PORT_DIPSETTING(   0x03, "None (DTR)")
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME(0x01, 0x01, "Paper in the IN tray")
-	PORT_CONFSETTING(   0x00, DEF_STR(No))
-	PORT_CONFSETTING(   0x01, DEF_STR(Yes))
 	PORT_CONFNAME(0x02, 0x02, "Black print cartridge") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(hp_dj550c_device::cartridge_changed), 0)
 	PORT_CONFSETTING(   0x00, "Not installed")
 	PORT_CONFSETTING(   0x02, "Installed")
@@ -789,7 +786,7 @@ void hp_dj550c_device::step(int motor, u8 coils)
 void hp_dj550c_device::paper_step(int dir)
 {
 	// the paper motor picks a sheet while the carriage is pressed against the right stop
-	if (!m_sheet && (dir > 0) && (m_cpos > CR_PICK) && BIT(m_config->read(), 0))
+	if (!m_sheet && (dir > 0) && (m_cpos > CR_PICK) && m_bitmap_printer->sheet_ready())
 	{
 		m_sheet = true;
 		m_sheet_pos = -PICK_DISTANCE;

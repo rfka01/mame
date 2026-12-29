@@ -113,7 +113,6 @@ public:
 
 	DECLARE_INPUT_CHANGED_MEMBER(online_key);
 	DECLARE_INPUT_CHANGED_MEMBER(power_switch);
-	DECLARE_INPUT_CHANGED_MEMBER(paper_changed) { update_outputs(); }
 
 protected:
 	virtual void device_start() override ATTR_COLD;
@@ -253,9 +252,6 @@ static INPUT_PORTS_START( epson_lx86 )
 	PORT_DIPSETTING(    0x08, "Sounds" )
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(epson_lx86_device::paper_changed), 0)
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x06, 0x00, "Keys held at power on" )
 	PORT_CONFSETTING(    0x00, DEF_STR( None ) )
 	PORT_CONFSETTING(    0x04, "LF/DRAFT (draft self test)" )
@@ -337,6 +333,7 @@ void epson_lx86_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::impact_9pin());
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x0f, bitmap_printer_device::PAPER_FANFOLD_11);
+	m_bitmap_printer->paper_callback().set([this] (int state) { update_outputs(); });
 
 	config.set_default_layout(layout_epson_lx86);
 
@@ -404,7 +401,7 @@ INPUT_CHANGED_MEMBER(epson_lx86_device::power_switch)
 
 bool epson_lx86_device::paper_present() const
 {
-	return BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+	return m_bitmap_printer->paper_present();
 }
 
 bool epson_lx86_device::keys_held(u8 mask) const

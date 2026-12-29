@@ -207,9 +207,6 @@ static INPUT_PORTS_START( epson_lx810 )
 	PORT_BIT(0x01, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME("Power switch (off/on)") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(epson_lx810l_device::power_switch), 0)
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x06, 0x00, "Keys held at power on" )
 	PORT_CONFSETTING(    0x00, "None" )
 	PORT_CONFSETTING(    0x02, "LINE FEED (self test, draft)" )
@@ -319,7 +316,7 @@ uint8_t epson_lx810l_device::keys_held() const
 
 bool epson_lx810l_device::paper_sensor() const
 {
-	return BIT(m_config_ioport->read(), 0) && m_bitmap_printer->paper_present();
+	return m_bitmap_printer->paper_present();
 }
 
 

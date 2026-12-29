@@ -148,9 +148,6 @@ static INPUT_PORTS_START( nixdorf_md16 )
 	PORT_DIPSETTING(      0x2000, "Alternative" )
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x06, 0x00, "Keys held at power on" )
 	PORT_CONFSETTING(    0x00, "None" )
 	PORT_CONFSETTING(    0x02, "FORM FEED (demonstration)" )
@@ -398,7 +395,7 @@ u8 nixdorf_md16_device::an0_r()
 
 u8 nixdorf_md16_device::an2_r()
 {
-	bool const paper = BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+	bool const paper = m_bitmap_printer->paper_present();
 	return paper ? 0x20 : 0xe0;  // paper sensor
 }
 

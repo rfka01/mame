@@ -171,7 +171,7 @@ private:
 	void update_busy();
 	void fire();
 	double head_x() const;
-	bool paper() const { return BIT(m_config->read(), 2) && m_bitmap_printer->paper_present(); }
+	bool paper() const { return m_bitmap_printer->paper_present(); }
 	u8 dip_pair(int first, int second) const;
 	u8 an_r(int channel);
 };
@@ -249,9 +249,6 @@ INPUT_PORTS_START( c200gx )
 	PORT_DIPSETTING(    0x80, DEF_STR( On ) )
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x04, 0x04, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x04, "Loaded" )
 	PORT_CONFNAME( 0x03, 0x00, "Command-Vue II menu switch" )    // PA5, PA6 while e003 bit 6 is clear
 	PORT_CONFSETTING(    0x02, "INSTALL" )
 	PORT_CONFSETTING(    0x03, "FONT" )

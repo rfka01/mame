@@ -750,6 +750,7 @@ void siemens_pt88s_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::inkjet(0.0125));
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x0f, bitmap_printer_device::PAPER_FANFOLD_12);
+	m_bitmap_printer->set_paper_sensor(false);   // not known
 }
 
 

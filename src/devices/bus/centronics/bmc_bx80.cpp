@@ -91,7 +91,6 @@ public:
 	virtual void input_data6(int state) override { if (state) m_data |= 0x40; else m_data &= ~0x40; }
 	virtual void input_data7(int state) override { if (state) m_data |= 0x80; else m_data &= ~0x80; }
 
-	DECLARE_INPUT_CHANGED_MEMBER(paper_changed);
 
 protected:
 	virtual void device_start() override ATTR_COLD;
@@ -171,9 +170,7 @@ const tiny_rom_entry *bmc_bx80_device::device_rom_region() const
 INPUT_PORTS_START( bx80 )
 	PORT_START("PANEL")
 	PORT_BIT(0x01, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("On Line")
-	PORT_CONFNAME(0x02, 0x02, "Paper") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(bmc_bx80_device::paper_changed), 0)
-	PORT_CONFSETTING(   0x00, "Empty")
-	PORT_CONFSETTING(   0x02, "Loaded")
+	PORT_BIT(0x02, IP_ACTIVE_LOW, IPT_UNUSED)    // paper sensor
 	PORT_BIT(0x04, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Line Feed")
 	PORT_BIT(0x08, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Form Feed")
 	PORT_BIT(0xf0, IP_ACTIVE_LOW, IPT_UNUSED)
@@ -300,6 +297,7 @@ void bmc_bx80_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::impact_9pin());
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x03, bitmap_printer_device::PAPER_FANFOLD_11);
+	m_bitmap_printer->paper_callback().set(FUNC(bmc_bx80_device::update_paper));
 
 
 	SPEAKER(config, "mono").front_center();
@@ -457,12 +455,7 @@ void bmc_bx80_device::carriage_step(int dir)
 void bmc_bx80_device::device_reset()
 {
 	m_led[0] = 1;   // POWER
-	update_paper(BIT(m_panel->read(), 1));
-}
-
-INPUT_CHANGED_MEMBER(bmc_bx80_device::paper_changed)
-{
-	update_paper(newval);
+	update_paper(m_bitmap_printer->paper_present());
 }
 
 void bmc_bx80_device::update_paper(int state)
@@ -520,7 +513,7 @@ u8 bmc_bx80_device::bus_r()
 	// INS A,BUS: gate array 1 puts switches or sensors on the bus (P20 / P21 low)
 	u8 data = 0xff;
 	if (!BIT(m_p2, 0))
-		data &= m_panel->read();
+		data &= m_panel->read() & (m_bitmap_printer->paper_present() ? 0xff : 0xfd);
 	if (!BIT(m_p2, 1))
 		data &= m_sw1->read();
 	if (!machine().side_effects_disabled())

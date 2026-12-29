@@ -43,7 +43,6 @@ protected:
 	required_device<i8031_device> m_maincpu;
 	required_device<bitmap_printer_device> m_bitmap_printer;
 	required_ioport m_panel;
-	required_ioport m_sensors;
 	required_ioport m_conf;
 
 private:

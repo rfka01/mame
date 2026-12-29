@@ -408,9 +408,6 @@ static INPUT_PORTS_START( epson_fx80 )
 	PORT_DIPSETTING(    0x10, DEF_STR( On ) )
 
 	PORT_START("CONFIG")
-	PORT_CONFNAME( 0x01, 0x01, "Paper" )
-	PORT_CONFSETTING(    0x00, "Empty" )
-	PORT_CONFSETTING(    0x01, "Loaded" )
 	PORT_CONFNAME( 0x06, 0x00, "Keys held at power on" )
 	PORT_CONFSETTING(    0x00, "None" )
 	PORT_CONFSETTING(    0x02, "LINE FEED (self test)" )
@@ -765,7 +762,7 @@ u8 epson_fx80_device::an1_r()
 
 u8 epson_fx80_device::an3_r()
 {
-	bool const paper = BIT(m_config->read(), 0) && m_bitmap_printer->paper_present();
+	bool const paper = m_bitmap_printer->paper_present();
 	m_paper_led = !paper;
 	output_perror(!paper);
 	return paper ? 0xff : 0x00;

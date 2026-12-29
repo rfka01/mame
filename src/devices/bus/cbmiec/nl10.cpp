@@ -148,6 +148,7 @@ void star_nl10_device::device_add_mconfig(machine_config &config)
 
 	BITMAP_PRINTER(config, m_bitmap_printer, PAPER_WIDTH, PAPER_HEIGHT, PAPER_HDPI, PAPER_VDPI);
 	m_bitmap_printer->set_continuous_feed(true);
+	m_bitmap_printer->set_paper_sensor(true);
 	m_bitmap_printer->set_pf_stepper_ratio(1, 2);
 }
 
@@ -182,9 +183,6 @@ static INPUT_PORTS_START( nl10 )
 	PORT_CONFSETTING( 0xc0, "Single Sheet" )
 	PORT_CONFSETTING( 0x80, "Sprocket Feed" )
 	PORT_CONFSETTING( 0x00, "Release" )
-	PORT_CONFNAME( 0x04, 0x04, "Paper" )
-	PORT_CONFSETTING( 0x00, "Out" )
-	PORT_CONFSETTING( 0x04, "Loaded" )
 INPUT_PORTS_END
 
 
@@ -469,7 +467,7 @@ void star_nl10_device::p2_w(u8 data)
 
 u8 star_nl10_device::p5_r()
 {
-	return 0xf9 | (m_sensors->read() & 0x04) | iface_p5_r();
+	return 0xf9 | (m_bitmap_printer->paper_present() ? 0x04 : 0x00) | iface_p5_r();
 }
 
 

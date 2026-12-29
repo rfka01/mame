@@ -196,9 +196,6 @@ static INPUT_PORTS_START( cgp220 )
 	PORT_DIPSETTING(   0x05, "5")
 	PORT_DIPSETTING(   0x06, "6")
 	PORT_DIPSETTING(   0x07, "7")
-	PORT_CONFNAME(0x08, 0x00, "Paper")
-	PORT_CONFSETTING(  0x00, "Loaded")
-	PORT_CONFSETTING(  0x08, "Empty")
 	PORT_DIPNAME(0x10, 0x00, "Serial Baud Rate")
 	PORT_DIPSETTING(   0x00, "600")
 	PORT_DIPSETTING(   0x10, "2400")
@@ -245,6 +242,7 @@ void cgp220_device::device_add_mconfig(machine_config &config)
 
 	BITMAP_PRINTER(config, m_bitmap_printer, PAPER_WIDTH, PAPER_HEIGHT, DPI, DPI);
 	m_bitmap_printer->set_continuous_feed(true);
+	m_bitmap_printer->set_paper_sensor(true);
 
 	// paper pixels are square, not the default 4:3 screen
 	screen_device &paper = *m_bitmap_printer->subdevice<screen_device>("screen");
@@ -380,7 +378,7 @@ void cgp220_device::control_w(u8 data)
 
 u8 cgp220_device::status_r()
 {
-	return (m_switches->read() & 0x5f) | (m_serial ? 0x20 : 0x00) | (m_rxd << 7);
+	return (m_switches->read() & 0x57) | (m_bitmap_printer->paper_present() ? 0x00 : 0x08) | (m_serial ? 0x20 : 0x00) | (m_rxd << 7);
 }
 
 

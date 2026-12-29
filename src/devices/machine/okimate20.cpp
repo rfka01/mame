@@ -103,11 +103,6 @@ INPUT_PORTS_START( okimate20 )
 	PORT_CONFSETTING(    0x16, "3" )
 	PORT_CONFSETTING(    0x0e, "4 (dark)" )
 
-	PORT_START("SENSORS")
-	PORT_CONFNAME( 0x10, 0x10, "Paper" )
-	PORT_CONFSETTING(    0x10, "Loaded" )
-	PORT_CONFSETTING(    0x00, "Out" )
-
 	PORT_START("CONF")
 	PORT_CONFNAME( 0x03, 0x00, "Ribbon" ) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(okimate20_base_device::ribbon_changed), 0)
 	PORT_CONFSETTING(    0x00, "Black" )
@@ -121,7 +116,6 @@ okimate20_base_device::okimate20_base_device(const machine_config &mconfig, devi
 	m_maincpu(*this, "maincpu"),
 	m_bitmap_printer(*this, "bitmap_printer"),
 	m_panel(*this, "PANEL"),
-	m_sensors(*this, "SENSORS"),
 	m_conf(*this, "CONF"),
 	m_ready_led(*this, "okimate_ready_led"),
 	m_io_base(io_base),
@@ -160,6 +154,7 @@ void okimate20_base_device::device_add_mconfig(machine_config &config)
 	m_maincpu->port_out_cb<3>().set([this] (u8 data) { port3_w(data); });
 
 	BITMAP_PRINTER(config, m_bitmap_printer, int(PAPER_WIDTH * HDPI), int(PAPER_HEIGHT * VDPI), HDPI, VDPI);
+	m_bitmap_printer->set_paper_sensor(true);
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_dot_style(printer_dot_style::thermal(1.0 / HDPI, 1.0 / VDPI));
 	// the head in the paper view, marked with the ribbon: black, or the yellow, magenta and
@@ -405,7 +400,7 @@ u8 okimate20_base_device::io_r(offs_t offset)
 	case 1:
 		// bit 0: select key (low = pressed), bit 3: module, bit 4: paper, bit 5 must be high,
 		// bit 6: home sensor (low at home)
-		data = 0xa6 | (m_panel->read() & 0x01) | (module_id() & 0x08) | (m_sensors->read() & 0x10) | ((m_cr_pos > 0) ? 0x40 : 0x00);
+		data = 0xa6 | (m_panel->read() & 0x01) | (module_id() & 0x08) | (m_bitmap_printer->paper_present() ? 0x10 : 0x00) | ((m_cr_pos > 0) ? 0x40 : 0x00);
 		break;
 	case 2:
 		// acknowledges the carriage step interrupt
