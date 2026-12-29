@@ -44,9 +44,11 @@
     - real C&T chip type (65510/65520/65530?), LCD panel modes
     - PCMCIA controller
     - status LCD, audio recorder with its keys, keyboard layout
-    - the hard disk is only found if the CMOS RAM already holds its type
-      (register 12h); with type 0 the POST waits for IRQ14 while it is
-      masked
+
+    With drive type 0 in the CMOS RAM (register 12h) the POST never finds a
+    hard disk, because it waits for IRQ14 while the interrupt is masked.
+    With any other type it identifies the disk and corrects the type.  The
+    setup cannot change it, so the default CMOS contents include one.
 
     The BIOS only accepts hard disks with these cylinders/heads in the
     IDENTIFY data ("Disk 1 not Recognized"): 653/2 (types 1 and 2), 823/4,
@@ -759,6 +761,33 @@ ROM_START( quaderno33 )
 	ROMX_LOAD("bios107.uk", 0x00000, 0x40000, BAD_DUMP CRC(328a759b) SHA1(7a4d3b978dc944b39aa18039bbc659acb779d451), ROM_BIOS(3))
 	ROM_SYSTEM_BIOS(4, "usa", "BIOS 1.07, USA (rebuilt)")
 	ROMX_LOAD("bios107.usa", 0x00000, 0x40000, BAD_DUMP CRC(ed88670e) SHA1(732cc5ffbcd9149a66645fda47e59571292ea46b), ROM_BIOS(4))
+
+	// default CMOS RAM contents, see above for the hard disk type
+	ROM_REGION(0x80, "wd7600:rtc", ROMREGION_ERASE00)
+	ROM_FILL(0x0a, 1, 0x26)
+	ROM_FILL(0x0b, 1, 0x02)
+	ROM_FILL(0x10, 1, 0x40) // floppy drive 1.44 MB
+	ROM_FILL(0x12, 1, 0x30) // hard disk type 3
+	ROM_FILL(0x14, 1, 0x01) // equipment
+	ROM_FILL(0x15, 1, 0x80) // 640K base memory
+	ROM_FILL(0x16, 1, 0x02)
+	ROM_FILL(0x18, 1, 0x0d)
+	ROM_FILL(0x1b, 1, 0x40) // setup options
+	ROM_FILL(0x1c, 1, 0x78)
+	ROM_FILL(0x1d, 1, 0x12)
+	ROM_FILL(0x1e, 1, 0x24)
+	ROM_FILL(0x1f, 1, 0x02)
+	ROM_FILL(0x20, 1, 0x5a)
+	ROM_FILL(0x21, 1, 0x03)
+	ROM_FILL(0x22, 2, 0x06)
+	ROM_FILL(0x24, 1, 0x18)
+	ROM_FILL(0x25, 1, 0x04) // boot ROM-DOS, drive C:
+	ROM_FILL(0x29, 5, 0xff)
+	ROM_FILL(0x2e, 1, 0x07) // checksum
+	ROM_FILL(0x2f, 1, 0x70)
+	ROM_FILL(0x31, 1, 0x0d) // extended memory found by the POST
+	ROM_FILL(0x32, 1, 0x20) // century
+	ROM_FILL(0x36, 1, 0x44)
 ROM_END
 
 } // anonymous namespace
