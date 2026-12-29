@@ -23,7 +23,7 @@ Year from the disk utility DISK.COM (05/05/1983). Working disk of Helmut Wiertal
 ]]></notes>
 		<part name="flop1" interface="floppy_5_25">
 			<dataarea name="flop" size="1004544">
-				<rom name="ds2069_1cpm0100.hfe" size="1004544" crc="19690be3" sha1="234d627c5ba2e7c5292b17eb6537bcc800a72f9c"/>
+				<rom name="ds2069_1cpm0100.hfe" size="1004544" crc="19690be3" sha1="234d627c5ba2e7c5292b17eb6537bcc800a72f9c" status="baddump"/>
 			</dataarea>
 		</part>
 	</software>
@@ -40,7 +40,7 @@ Year from the disk utility DISK.COM (05/05/1983). Working disk of Helmut Wiertal
 ]]></notes>
 		<part name="flop1" interface="floppy_5_25">
 			<dataarea name="flop" size="1004544">
-				<rom name="ds2069_2cpm0100.hfe" size="1004544" crc="3935315b" sha1="2af804e2ddf7457d6f49215f9a0ae135d2ebe7af"/>
+				<rom name="ds2069_2cpm0100.hfe" size="1004544" crc="3935315b" sha1="2af804e2ddf7457d6f49215f9a0ae135d2ebe7af" status="baddump"/>
 			</dataarea>
 		</part>
 	</software>
@@ -56,7 +56,7 @@ Working disk of Helmut Wiertalla with later additions, the newest dated 30 Novem
 ]]></notes>
 		<part name="flop1" interface="floppy_5_25">
 			<dataarea name="flop" size="1004544">
-				<rom name="ds2069_3_cpm4300.hfe" size="1004544" crc="af4751d7" sha1="b5f71df13553bf90da13ece641a2ad18f25c8686"/>
+				<rom name="ds2069_3_cpm4300.hfe" size="1004544" crc="af4751d7" sha1="b5f71df13553bf90da13ece641a2ad18f25c8686" status="baddump"/>
 			</dataarea>
 		</part>
 	</software>
