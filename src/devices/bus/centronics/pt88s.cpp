@@ -28,12 +28,17 @@
     followed by character generators.
     With port C bit 6 set the writes and reads go to I/O instead:
       8000       latch (copy at FD7Ah, 53h at power on): bits 2-4 drive the
-                 panel lamps, bits 0-1 are set from the FT0 handler
+                 panel lamps, bit 1 the buzzer (1 kHz from the FT0 handler, two
+                 seconds for an alarm); bit 0 gets the same two seconds after
+                 power on, its use is not known
       A000       latch (copy at FD7Bh): H4 bank or RAM, see above
       E000/E001  8251 data/control, the host interface
     Main CPU ports: PA reads the interface module jumpers once (PC5 low),
     PB0-PB4 are outputs, PB5-PB7 inputs; AN0-AN3 (switches, read at power
-    on) and AN4-AN7 (keys, scanned) are used with a 80h threshold.
+    on) and AN4-AN7 (scanned) are used with a 80h threshold: AN4-AN6 are
+    the keys, AN7 the paper end sensor (high without paper: eight more lines
+    are printed, then the alarm lamp blinks, the buzzer sounds and the
+    printer goes off line).
 
     The two CPUs talk over their serial ports at CLK/24 (8 data bits, even
     parity, 2 stop bits); the main CPU takes the mechanism CPU's clock.
@@ -77,9 +82,12 @@
     -A4 PC-D); the other three are not dumped.
 
     TODO:
-    - the buzzer is not found yet; which latch bit is which lamp
-    - main CPU AN0 and AN7, PB6 and PB7
-    - what the analogue inputs measure (they get placeholder levels)
+    - which latch bit is which lamp; BEL does not sound the buzzer with any of
+      the switches that are not known
+    - main CPU AN0, PB6 and PB7
+    - what the analogue inputs measure (they get placeholder levels): AN1 or
+      AN2 of the mechanism CPU too low is an alarm at once, one of them may
+      be the ink monitor
     - INPUT PRIME, SELECT, PAPER END and FAULT
     - nozzle cover
     - the Epson, IBM PC and PC-D program modules
@@ -92,6 +100,9 @@
 #include "cpu/upd7810/upd7810.h"
 #include "machine/bitmap_printer.h"
 #include "machine/i8251.h"
+#include "sound/spkrdev.h"
+
+#include "speaker.h"
 
 #define LOG_IO   (1U << 1)
 
@@ -106,6 +117,7 @@ constexpr int HDPI = 360;
 constexpr int VDPI = 288;                  // paper half steps: the firmware counts in 1/432", 1.5 per half step
 constexpr double PAPER_WIDTH = 9.5;
 constexpr double PAPER_HEIGHT = 12.0;
+constexpr double SHEET_SENSOR = 4.0 / 3;    // paper end sensor to print line: the firmware prints eight more lines without paper
 constexpr double LEFT_OFFSET = 0.5;        // paper edge to the home sensor edge (placeholder)
 
 // carriage
@@ -145,6 +157,7 @@ private:
 	required_device<upd78c10_device> m_mechcpu;
 	required_device<i8251_device> m_usart;
 	required_device<bitmap_printer_device> m_bitmap_printer;
+	required_device<speaker_sound_device> m_speaker;
 	required_region_ptr<u8> m_h4;
 	required_ioport m_sw1;
 	required_ioport m_sw2;
@@ -228,6 +241,7 @@ siemens_pt88s_device::siemens_pt88s_device(const machine_config &mconfig, const 
 	m_mechcpu(*this, "mechcpu"),
 	m_usart(*this, "usart"),
 	m_bitmap_printer(*this, "bitmap_printer"),
+	m_speaker(*this, "speaker"),
 	m_h4(*this, "h4"),
 	m_sw1(*this, "SW1"),
 	m_sw2(*this, "SW2"),
@@ -420,6 +434,8 @@ void siemens_pt88s_device::main_w(offs_t offset, u8 data)
 
 void siemens_pt88s_device::latch8000_w(u8 data)
 {
+	m_speaker->level_w(BIT(data, 1));
+
 	// bits 2-4: panel lamps as set from FD63h-FD65h (bit 4 is low when lit)
 	m_latch8000 = data;
 	m_lamps[0] = BIT(data, 2);
@@ -587,14 +603,14 @@ u8 siemens_pt88s_device::main_an_r(int n)
 	//          (above 80h is off), AN0 counts below 80h and is not known
 	// AN4-AN7: scanned all the time with ANM = 08h by the INTE0/INTE1
 	//          handler; AN4-AN6 are the keys (below 80h is pressed), AN7
-	//          counts above 80h and raises an error, not known yet
+	//          is the paper end sensor (above 80h: no paper)
 	u8 const sw = m_sw2->read();
 	switch (n)
 	{
 	case 0: return BIT(sw, 7) ? 0xff : 0x00;
 	case 1: case 2: case 3: return BIT(sw, n + 2) ? 0xff : 0x00;
 	case 4: case 5: case 6: return BIT(m_keys->read(), n - 4) ? 0x00 : 0xff;
-	default: return 0x00;
+	default: return m_bitmap_printer->paper_present() ? 0x00 : 0xff;
 	}
 }
 
@@ -750,7 +766,10 @@ void siemens_pt88s_device::device_add_mconfig(machine_config &config)
 	m_bitmap_printer->set_dot_style(printer_dot_style::inkjet(0.0125));
 	m_bitmap_printer->set_paper_view(3.0);
 	m_bitmap_printer->set_paper_formats(0x0f, bitmap_printer_device::PAPER_FANFOLD_12);
-	m_bitmap_printer->set_paper_sensor(false);   // not known
+	m_bitmap_printer->set_sheet_load_offset(SHEET_SENSOR);
+
+	SPEAKER(config, "mono").front_center();
+	SPEAKER_SOUND(config, m_speaker).add_route(ALL_OUTPUTS, "mono", 0.5);
 }
 
 
