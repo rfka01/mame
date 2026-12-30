@@ -847,6 +847,12 @@ void device_ata_mass_storage_device_interface::process_command()
 		set_irq(ASSERT_LINE);
 		break;
 
+	case IDE_COMMAND_CHECK_POWER_MODE:
+		// the disk never spins down: report active or idle (Windows NT 4.0 SP6 atapi.sys asks)
+		m_sector_count = 0xff;
+		set_irq(ASSERT_LINE);
+		break;
+
 	default:
 		device_ata_hle_interface::process_command();
 		break;
