@@ -29,6 +29,8 @@
 
     References:
     - Siemens PC-D Servicehandbuch, L22957-A4430-P201-1-92 and P202-1-92
+    - https://www.geekdot.com/siemens-pc-x/ (PC-X, SINIX, the X8 jumper that
+      selects the MMU type for SINIX before or from 1.2A)
 
     TODO:
     - parity error and bus timeout address register
@@ -576,8 +578,12 @@ INPUT_PORTS_END
 static INPUT_PORTS_START(pcx)
 	PORT_INCLUDE(pcd)
 
+	// The emulated machine is a later board, built for the SINIX that came
+	// with version 1.2A; its X8 jumper selects the 1.2 MMU.  See
+	// https://www.geekdot.com/siemens-pc-x/ .  "None" leaves SINIX stalled
+	// while loading from the hard disk.
 	PORT_START("MMU")
-	PORT_CONFNAME(0x03, 0x00, "MMU Type")
+	PORT_CONFNAME(0x03, 0x02, "MMU Type")
 	PORT_CONFSETTING(   0x00, DEF_STR(None))
 	PORT_CONFSETTING(   0x01, "SINIX 1.0")
 	PORT_CONFSETTING(   0x02, "SINIX 1.2")
