@@ -6,10 +6,13 @@
 
 #pragma once
 
+#include "bus/pci/pci_slot.h"
 #include "machine/pci.h"
 #include "video/ati_mach32.h"
 
-class atirage_device : public pci_device
+// a PCI card device, so boards with the chip on board can still offer it in a slot
+// that can be emptied (the BIOS disables it when a PCI video card is found)
+class atirage_device : public pci_card_device
 {
 public:
 	atirage_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
@@ -35,6 +38,8 @@ protected:
 	uint64_t io_window_start, uint64_t io_window_end, uint64_t io_offset, address_space *io_space) override;
 	virtual void config_map(address_map &map) override ATTR_COLD;
 
+	bool m_big_endian_fb = true;    // 15/32 bpp pixel byte order in VRAM (Mac)
+	u32 m_fb_size = 0x600000;       // frame buffer behind the linear aperture
 	required_device<mach64_device> m_mach64;
 	required_device<screen_device> m_screen;
 
@@ -76,14 +81,19 @@ private:
 	void draw_cursor(bitmap_rgb32 &bitmap, const rectangle &cliprect);
 
 	void draw_rectangle();
+	void gui_traj_cntl_w(u32 data);
+	void set_gui_engine(u32 data);
 	bool dst_pixel(int x, int y, u32 src, u32 mix);
 	u32 src_pixel(int x, int y);
+	bool src_mono_bit(int x, int y);
 	bool pattern_bit(int x, int y) const;
+	u32 clr_pattern_pixel(int x, int y) const;
 	void host_data_w(u32 data);
 
 	// destination walker for a host data transfer that is waiting to be fed
 	bool m_host_active;
 	bool m_host_mono;
+	u32 m_gui_engine_writes;   // DP_SET_GUI_ENGINE writes since the last operation, for the engine log
 	int m_host_x, m_host_y;
 	int m_host_start_x, m_host_col;
 	int m_host_width, m_host_lines;
@@ -144,6 +154,8 @@ public:
 	atirageiidvd_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 
 protected:
+	atirageiidvd_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
+
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
@@ -151,12 +163,30 @@ protected:
 	virtual void map_extra(uint64_t memory_window_start, uint64_t memory_window_end, uint64_t memory_offset, address_space *memory_space,
 	uint64_t io_window_start, uint64_t io_window_end, uint64_t io_offset, address_space *io_space) override;
 
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
+
 	u8 vram_r(offs_t offset);
 	void vram_w(offs_t offset, uint8_t data);
 	void legacy_io_map(address_map &map) ATTR_COLD;
 
 private:
 	required_memory_region m_vga_rom;
+	required_ioport m_config;
+	u32 m_vram_size;
+
+	offs_t vga_aperture_addr(offs_t offset, u32 sel) const;
+};
+
+// 3D Rage Pro (Turbo) AGP 2X card for PCs, with VGA BIOS and the legacy VGA interface
+class atiragepro_agp_device : public atirageiidvd_device
+{
+public:
+	atiragepro_agp_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+
+protected:
+	virtual void device_start() override ATTR_COLD;
+	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 };
 
 class atiragepro_device : public atirage_device
@@ -173,5 +203,6 @@ DECLARE_DEVICE_TYPE(ATI_RAGEII, atirageii_device)
 DECLARE_DEVICE_TYPE(ATI_RAGEIIC, atirageiic_device)
 DECLARE_DEVICE_TYPE(ATI_RAGEIIDVD, atirageiidvd_device)
 DECLARE_DEVICE_TYPE(ATI_RAGEPRO, atiragepro_device)
+DECLARE_DEVICE_TYPE(ATI_RAGEPRO_AGP, atiragepro_agp_device)
 
 #endif

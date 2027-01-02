@@ -33,8 +33,9 @@
 #define LOG_CRTC        (1U << 2)
 #define LOG_DAC         (1U << 3)
 #define LOG_ENGINE      (1U << 4)
+#define LOG_UNHANDLED   (1U << 5)   // engine setups that aren't emulated, kept on for -log
 
-#define VERBOSE (0)
+#define VERBOSE (LOG_UNHANDLED)
 #include "logmacro.h"
 
 DEFINE_DEVICE_TYPE(ATI_MACH64VT, atimach64vt_device, "mach64vt", "ATI mach64 VT PCI")
@@ -42,6 +43,7 @@ DEFINE_DEVICE_TYPE(ATI_RAGEII, atirageii_device, "rageii", "ATI Rage II PCI")
 DEFINE_DEVICE_TYPE(ATI_RAGEIIC, atirageiic_device, "rageiic", "ATI Rage IIC PCI")
 DEFINE_DEVICE_TYPE(ATI_RAGEIIDVD, atirageiidvd_device, "rageiidvd", "ATI Rage II+ DVD PCI")
 DEFINE_DEVICE_TYPE(ATI_RAGEPRO, atiragepro_device, "ragepro", "ATI Rage Pro PCI")
+DEFINE_DEVICE_TYPE(ATI_RAGEPRO_AGP, atiragepro_agp_device, "ragepro_agp", "ATI 3D Rage Pro Turbo AGP 2X")
 
 static constexpr u32 CRTC_H_TOTAL_DISP  = 0x000 >> 2;
 static constexpr u32 CRTC_V_TOTAL_DISP  = 0x008 >> 2;
@@ -59,6 +61,9 @@ static constexpr u32 CUR_HORZ_VERT_OFF  = 0x070 >> 2;
 static constexpr u32 CRTC_DAC_BASE      = 0x0c0 >> 2;
 static constexpr u32 DAC_CNTL           = 0x0c4 >> 2;
 static constexpr u32 GEN_TEST_CNTL      = 0x0d0 >> 2;
+static constexpr u32 MEM_VGA_WP_SEL     = 0x0b4 >> 2;
+static constexpr u32 MEM_VGA_RP_SEL     = 0x0b8 >> 2;
+static constexpr u32 CONFIG_CNTL        = 0x0dc >> 2;
 static constexpr u32 CONFIG_CHIP_ID     = 0x0e0 >> 2;
 static constexpr u32 DST_OFF_PITCH      = 0x100 >> 2;
 static constexpr u32 DST_X              = 0x104 >> 2;
@@ -96,12 +101,21 @@ static constexpr u32 SC_LEFT_RIGHT      = 0x2a8 >> 2;
 static constexpr u32 SC_TOP             = 0x2ac >> 2;
 static constexpr u32 SC_BOTTOM          = 0x2b0 >> 2;
 static constexpr u32 SC_TOP_BOTTOM      = 0x2b4 >> 2;
+static constexpr u32 USR1_DST_OFF_PITCH = 0x2b8 >> 2;
+static constexpr u32 USR2_DST_OFF_PITCH = 0x2bc >> 2;
 static constexpr u32 DP_BKGD_CLR        = 0x2c0 >> 2;
 static constexpr u32 DP_FRGD_CLR        = 0x2c4 >> 2;
 static constexpr u32 DP_WRITE_MSK       = 0x2c8 >> 2;
 static constexpr u32 DP_PIX_WIDTH       = 0x2d0 >> 2;
 static constexpr u32 DP_MIX             = 0x2d4 >> 2;
 static constexpr u32 DP_SRC             = 0x2d8 >> 2;
+static constexpr u32 DP_FRGD_CLR_MIX    = 0x2dc >> 2;
+static constexpr u32 DP_FRGD_BKGD_CLR   = 0x2e0 >> 2;
+static constexpr u32 DST_X_Y            = 0x2e8 >> 2;
+static constexpr u32 DST_WIDTH_HEIGHT   = 0x2ec >> 2;
+static constexpr u32 DP_SET_GUI_ENGINE  = 0x2fc >> 2;
+static constexpr u32 CLR_CMP_CLR        = 0x300 >> 2;
+static constexpr u32 CLR_CMP_MSK        = 0x304 >> 2;
 static constexpr u32 CLR_CMP_CNTL       = 0x308 >> 2;
 static constexpr u32 FIFO_STAT          = 0x310 >> 2;
 static constexpr u32 GUI_TRAJ_CNTL      = 0x330 >> 2;
@@ -172,11 +186,11 @@ void atirage_device::device_add_mconfig(machine_config &config)
 
 	ATIMACH64(config, m_mach64);
 	m_mach64->set_screen("screen");
-	m_mach64->set_vram_size(0x600000);
+	m_mach64->set_vram_size(m_fb_size);
 }
 
 atirage_device::atirage_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
-	: pci_device(mconfig, type, tag, owner, clock),
+	: pci_card_device(mconfig, type, tag, owner, clock),
 	m_mach64(*this, "vga"),
 	m_screen(*this, "screen"),
 	read_gpio(*this, 0),
@@ -208,9 +222,23 @@ atirageiic_device::atirageiic_device(const machine_config &mconfig, const char *
 }
 
 atirageiidvd_device::atirageiidvd_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: atirage_device(mconfig, ATI_RAGEIIDVD, tag, owner, clock)
-	, m_vga_rom(*this, "vga_rom")
+	: atirageiidvd_device(mconfig, ATI_RAGEIIDVD, tag, owner, clock)
 {
+}
+
+atirageiidvd_device::atirageiidvd_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock)
+	: atirage_device(mconfig, type, tag, owner, clock)
+	, m_vga_rom(*this, "vga_rom")
+	, m_config(*this, "CONFIG")
+	, m_vram_size(0x200000)
+{
+}
+
+atiragepro_agp_device::atiragepro_agp_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: atirageiidvd_device(mconfig, ATI_RAGEPRO_AGP, tag, owner, clock)
+{
+	// up to 8 MB SGRAM/SDRAM
+	m_fb_size = 0x800000;
 }
 
 atiragepro_device::atiragepro_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
@@ -225,10 +253,15 @@ void atirage_device::io_map(address_map& map)
 
 void atirage_device::mem_map(address_map& map)
 {
-	map(0x00000000, 0x005fffff).rw(m_mach64, FUNC(mach64_device::framebuffer_r), FUNC(mach64_device::framebuffer_w));
+	// with 8 MB the register blocks at the top of the 8 MB aperture hide the last 2 KB
+	map(0x00000000, std::min<u32>(m_fb_size, 0x7ff800) - 1).rw(m_mach64, FUNC(mach64_device::framebuffer_r), FUNC(mach64_device::framebuffer_w));
 	map(0x007ff800, 0x007ffbff).rw(FUNC(atirage_device::regs_1_read), FUNC(atirage_device::regs_1_write));
 	map(0x007ffc00, 0x007fffff).rw(FUNC(atirage_device::regs_0_read), FUNC(atirage_device::regs_0_write));
 	map(0x00800000, 0x00dfffff).rw(m_mach64, FUNC(mach64_device::framebuffer_r), FUNC(mach64_device::framebuffer_w));
+	// the register blocks also sit at the top of the second 8 MB half of the 16 MB aperture;
+	// the Windows 98 ati_m64 driver uses this copy (CONFIG_CHIP_ID at +FFFCE0)
+	map(0x00fff800, 0x00fffbff).rw(FUNC(atirage_device::regs_1_read), FUNC(atirage_device::regs_1_write));
+	map(0x00fffc00, 0x00ffffff).rw(FUNC(atirage_device::regs_0_read), FUNC(atirage_device::regs_0_write));
 }
 
 void atirage_device::reg_map(address_map& map)
@@ -245,7 +278,7 @@ void atirage_device::config_map(address_map &map)
 
 void atirage_device::device_start()
 {
-	pci_device::device_start();
+	pci_card_device::device_start();
 
 	add_map(0x1000000, M_MEM | M_PREF, FUNC(atirage_device::mem_map));   // 16 MB memory map
 	add_map(0x100, M_IO, FUNC(atirage_device::io_map));     // 256 byte I/O map
@@ -278,6 +311,7 @@ void atirage_device::device_start()
 	m_user_cfg = 8;
 	m_irq_active = false;
 	m_host_active = false;
+	m_gui_engine_writes = 0;
 	m_host_mono = false;
 	m_host_x = m_host_y = m_host_start_x = m_host_col = 0;
 	m_host_width = m_host_lines = 0;
@@ -387,22 +421,47 @@ void atirageiic_device::device_start()
 void atirageiidvd_device::device_start()
 {
 	// Mach64 GT-B [3D Rage II+ DVD]
-	// TODO: verify subvendor ID & revision
-	set_ids(0x10024755, 0x00, 0x030000, 0x10026987);
+	// IDs from a PCI scan of the onboard chip of a UMAX PC 2100: revision 9Ah,
+	// subsystem 1002:4755
+	set_ids(0x10024755, 0x9a, 0x030000, 0x10024755);
+	// a PC card: every pixel format is little-endian in VRAM
+	m_big_endian_fb = false;
+	// a PCI slot card gets no clock from its slot; the PLL reference crystal is 14.318 MHz
+	if (!clock())
+		set_unscaled_clock(14.318181_MHz_XTAL);
 	atirage_device::device_start();
-	revision = 0x3a;
+	revision = 0x9a;
 	m_regs0[CONFIG_CHIP_ID] = 0x4755 | (u32(revision) << 24);
 
 	// TODO: opt-in Mach64 legacy x86 memory & i/o VGA bridge control
 	command = 0;
 
-	add_rom((u8 *)m_vga_rom->base(), 0x8000);
-	expansion_rom_base = 0xc0000;
+	// no ROM for onboard chips, the mainboard BIOS shadows its own copy to C0000
+	if (m_vga_rom->as_u8(0) == 0x55)
+	{
+		add_rom((u8 *)m_vga_rom->base(), 0x8000);
+		expansion_rom_base = 0xc0000;
+	}
+}
+
+static INPUT_PORTS_START( atirageiidvd )
+	PORT_START("CONFIG")
+	PORT_CONFNAME( 0x03, 0x01, "Video RAM" )
+	PORT_CONFSETTING(    0x01, "2 MB" )
+	PORT_CONFSETTING(    0x02, "4 MB" )
+INPUT_PORTS_END
+
+ioport_constructor atirageiidvd_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME( atirageiidvd );
 }
 
 void atirageiidvd_device::device_reset()
 {
 	atirage_device::device_reset();
+	// installed SGRAM; the VGA BIOS sizes it through the paged VGA aperture
+	const u32 cfg = m_config->read();
+	m_vram_size = (cfg & 0x04) ? 0x800000 : (cfg & 0x02) ? 0x400000 : 0x200000;
 	// TODO: verify actual x86 BAR defaults
 	// p5txla starts up with (unmapped) writes at I/O $6100, eventually relocating BAR1 to $6300.
 	// 2mbsgr VGA BIOS (at least, PC=c1c2d) does an inefficient CONFIG_CHIP_ID scan of the I/O
@@ -424,6 +483,7 @@ ROM_START( atirageiidvd )
 	ROMX_LOAD( "4mbsgr.vbi", 0x0000, 0xc000, CRC(e974821f) SHA1(185557cec469f54e15cbe30241bd1af56ed303d2), ROM_BIOS(1) )
 	ROM_SYSTEM_BIOS( 2, "4mbedo", "ATI Mach64 GTB 4mb EDO 113-38801-101 1997/02/12" )
 	ROMX_LOAD( "4mbedo.vbi", 0x0000, 0x8800, CRC(0c344b72) SHA1(a068ef73d56b5fc200076283d32676b818404f1b), ROM_BIOS(2) )
+	ROM_SYSTEM_BIOS( 3, "onboard", "No ROM (onboard chip, VGA BIOS in the system BIOS)" )
 ROM_END
 
 const tiny_rom_entry *atirageiidvd_device::device_rom_region() const
@@ -431,13 +491,36 @@ const tiny_rom_entry *atirageiidvd_device::device_rom_region() const
 	return ROM_NAME(atirageiidvd);
 }
 
+// With CONFIG_CNTL bit 2 (CFG_MEM_VGA_AP_EN) set, the VGA aperture is a packed view of the
+// frame buffer: two 32 KB windows, paged by MEM_VGA_WP_SEL (writes) and MEM_VGA_RP_SEL (reads),
+// bits 7:0 for A0000-A7FFF and 23:16 for A8000-AFFFF.  The VGA BIOS sizes the memory this way
+// (pattern per 2 MB at pages 7Eh/5Eh/3Eh/1Eh); without the paging all pages aliased, every size
+// failed and MEM_CNTL ended at 1 MB, which the Windows drivers then rejected.
+offs_t atirageiidvd_device::vga_aperture_addr(offs_t offset, u32 sel) const
+{
+	const u32 page = BIT(sel, BIT(offset, 15) ? 16 : 0, 8);
+	return (page << 15) | (offset & 0x7fff);
+}
+
 uint8_t atirageiidvd_device::vram_r(offs_t offset)
 {
+	if (BIT(m_regs0[CONFIG_CNTL], 2))
+	{
+		// beyond the installed memory the address wraps, as on the real chip
+		const offs_t addr = vga_aperture_addr(offset, m_regs0[MEM_VGA_RP_SEL]) & (m_vram_size - 1);
+		return m_mach64->get_framebuffer_addr()[addr];
+	}
 	return downcast<mach64_device *>(m_mach64.target())->mem_r(offset);
 }
 
 void atirageiidvd_device::vram_w(offs_t offset, uint8_t data)
 {
+	if (BIT(m_regs0[CONFIG_CNTL], 2))
+	{
+		const offs_t addr = vga_aperture_addr(offset, m_regs0[MEM_VGA_WP_SEL]) & (m_vram_size - 1);
+		m_mach64->get_framebuffer_addr()[addr] = data;
+		return;
+	}
 	downcast<mach64_device *>(m_mach64.target())->mem_w(offset, data);
 }
 
@@ -459,6 +542,41 @@ void atirageiidvd_device::map_extra(uint64_t memory_window_start, uint64_t memor
 		io_space->install_device(0x03b0, 0x03df, *this, &atirageiidvd_device::legacy_io_map);
 		io_space->install_readwrite_handler(0x01ce, 0x01cf, read8sm_delegate(*m_mach64, FUNC(mach64_device::ati_port_ext_r)), write8sm_delegate(*m_mach64, FUNC(mach64_device::ati_port_ext_w)));
 	}
+}
+
+// 3D Rage Pro Turbo AGP 2X, ATI PN 109-49800-10 (1998), 215R3DUA33, 8 MB SDRAM; IDs from
+// an lspci of that card: 1002:4742 (GB) revision 5Ch
+void atiragepro_agp_device::device_start()
+{
+	atirageiidvd_device::device_start();
+	// TODO: subsystem ID not known
+	set_ids(0x10024742, 0x5c, 0x030000, 0x10024742);
+	revision = 0x5c;
+	m_regs0[CONFIG_CHIP_ID] = 0x4742 | (u32(revision) << 24);
+}
+
+static INPUT_PORTS_START( atiragepro_agp )
+	PORT_START("CONFIG")
+	PORT_CONFNAME( 0x07, 0x04, "Video RAM" )
+	PORT_CONFSETTING(    0x01, "2 MB" )
+	PORT_CONFSETTING(    0x02, "4 MB" )
+	PORT_CONFSETTING(    0x04, "8 MB" )
+INPUT_PORTS_END
+
+ioport_constructor atiragepro_agp_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME( atiragepro_agp );
+}
+
+ROM_START( atiragepro_agp )
+	ROM_REGION32_LE( 0x10000, "vga_rom", ROMREGION_ERASEFF )
+	// label RGPRO AGP 49801 101
+	ROM_LOAD( "113-49801-101.bin", 0x0000, 0x8000, CRC(c6652145) SHA1(5fcaccfbeea316a7fcc06b0055f45cfefcaad53e) )
+ROM_END
+
+const tiny_rom_entry *atiragepro_agp_device::device_rom_region() const
+{
+	return ROM_NAME(atiragepro_agp);
 }
 
 void atiragepro_device::device_start()
@@ -601,7 +719,10 @@ void atirage_device::update_irq()
 	if (active != m_irq_active)
 	{
 		m_irq_active = active;
-		write_irq(active ? ASSERT_LINE : CLEAR_LINE);
+		if (!write_irq.isunset())
+			write_irq(active ? ASSERT_LINE : CLEAR_LINE);
+		else if (m_pci_slot)
+			irq_pin_w(0, active ? ASSERT_LINE : CLEAR_LINE); // INTA# through the PCI slot
 	}
 }
 
@@ -648,6 +769,12 @@ u32 atirage_device::regs_0_read(offs_t offset, u32 mem_mask)
 
 		case GUI_STAT:
 			return GUI_FIFO_ENTRIES << 16;
+
+		case CONFIG_CNTL:
+			// On PCI parts CFG_MEM_AP_LOC (bits 15:4) reflects bits 31:22 of the memory BAR and
+			// CFG_MEM_AP_SIZE (bits 1:0) reads 2, the 16 MB BAR holding two 8 MB apertures.
+			// The Windows drivers read the linear aperture from here.
+			return (m_regs0[CONFIG_CNTL] & ~0x0000fff3) | (BIT(bank_infos[0].adr, 22, 10) << 4) | 2;
 	}
 
 	return m_regs0[offset];
@@ -655,6 +782,7 @@ u32 atirage_device::regs_0_read(offs_t offset, u32 mem_mask)
 
 void atirage_device::regs_0_write(offs_t offset, u32 data, u32 mem_mask)
 {
+
 	// 80s/90s Apple loved to write to read-only things, often as a way to trigger a
 	// logic analyzer / in-circuit emulator.
 	if (offset == CONFIG_CHIP_ID)
@@ -678,6 +806,11 @@ void atirage_device::regs_0_write(offs_t offset, u32 data, u32 mem_mask)
 		m_regs0[CRTC_INT_CNTL] = value;
 		update_irq();
 		return;
+	}
+
+	if (offset == DP_MIX)
+	{
+		LOGMASKED(LOG_ENGINE, "DP_MIX = %08x & %08x\n", data, mem_mask);
 	}
 
 	if ((offset >= HOST_DATA0) && (offset <= HOST_DATA15))
@@ -742,20 +875,41 @@ void atirage_device::regs_0_write(offs_t offset, u32 data, u32 mem_mask)
 			break;
 
 		case GUI_TRAJ_CNTL:
-			m_regs0[DST_CNTL] = BIT(data, 0, 16);
-			m_regs0[SRC_CNTL] = BIT(data, 16, 3)                // PATT_EN, PATT_ROT_EN, LINEAR_EN
-					| (BIT(data, 29) << 3)                      // SRC_BYTE_ALIGN
-					| (BIT(data, 19) << 4)                      // SRC_LINE_X_DIR
-					| (BIT(data, 20) << 5);                     // SRC_TRACK_DST
-			m_regs0[PAT_CNTL] = BIT(data, 23, 3);               // MONO_EN, CLR_4x2_EN, CLR_8x1_EN
-			m_regs0[HOST_CNTL] = BIT(data, 26)                  // HOST_BYTE_ALIGN
-					| (BIT(data, 28) << 1);                     // HOST_BIG_ENDIAN_EN
+			gui_traj_cntl_w(m_regs0[GUI_TRAJ_CNTL]);
+			break;
+
+		// composites of the colour and mix registers: the Windows drivers set the mix of a
+		// fill through DP_FRGD_CLR_MIX (XOR passes of the three-operand ROPs) and the two
+		// colours of a mono pattern through DP_FRGD_BKGD_CLR
+		case DP_FRGD_CLR_MIX:
+			m_regs0[DP_FRGD_CLR] = BIT(m_regs0[DP_FRGD_CLR_MIX], 0, 16);
+			m_regs0[DP_MIX] = (BIT(m_regs0[DP_FRGD_CLR_MIX], 16, 5) << 16) | BIT(m_regs0[DP_FRGD_CLR_MIX], 24, 5);
+			break;
+
+		case DP_FRGD_BKGD_CLR:
+			m_regs0[DP_FRGD_CLR] = BIT(m_regs0[DP_FRGD_BKGD_CLR], 0, 16);
+			m_regs0[DP_BKGD_CLR] = BIT(m_regs0[DP_FRGD_BKGD_CLR], 16, 16);
+			break;
+
+		case DP_SET_GUI_ENGINE:
+			set_gui_engine(m_regs0[DP_SET_GUI_ENGINE]);
+			break;
+
+		case DST_X_Y:
+			m_regs0[DST_X] = BIT(data, 0, 14);
+			m_regs0[DST_Y] = BIT(data, 16, 15);
 			break;
 
 		// Initiator registers: writing one of these starts a rectangle blit
 		case DST_HEIGHT_WIDTH:
 			m_regs0[DST_HEIGHT] = BIT(data, 0, 15);
 			m_regs0[DST_WIDTH] = BIT(data, 16, 14);
+			draw_rectangle();
+			break;
+
+		case DST_WIDTH_HEIGHT:
+			m_regs0[DST_WIDTH] = BIT(data, 0, 14);
+			m_regs0[DST_HEIGHT] = BIT(data, 16, 15);
 			draw_rectangle();
 			break;
 
@@ -812,25 +966,27 @@ static u32 pixel_mask(u32 bytes)
 	return (bytes >= 4) ? 0xffffffffU : ((1U << (bytes * 8)) - 1);
 }
 
-static bool pixel_is_be(u32 code)
+// On the Macs 15 and 32 bpp pixels sit in VRAM in big-endian order, the way MacOS
+// writes them; PC drivers keep every format little-endian.
+static bool pixel_is_be(u32 code, bool big_endian)
 {
-	return (code == 3) || (code == 6);
+	return big_endian && ((code == 3) || (code == 6));
 }
 
-static u32 read_pixel(const u8 *p, u32 code)
+static u32 read_pixel(const u8 *p, u32 code, bool big_endian)
 {
 	switch (pixel_bytes(code))
 	{
 		case 1: return p[0];
-		case 2: return pixel_is_be(code) ? ((p[0] << 8) | p[1]) : ((p[1] << 8) | p[0]);
-		case 4: return pixel_is_be(code)
+		case 2: return pixel_is_be(code, big_endian) ? ((p[0] << 8) | p[1]) : ((p[1] << 8) | p[0]);
+		case 4: return pixel_is_be(code, big_endian)
 				? ((u32(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3])
 				: ((u32(p[3]) << 24) | (p[2] << 16) | (p[1] << 8) | p[0]);
 	}
 	return 0;
 }
 
-static void write_pixel(u8 *p, u32 code, u32 value)
+static void write_pixel(u8 *p, u32 code, u32 value, bool big_endian)
 {
 	switch (pixel_bytes(code))
 	{
@@ -839,15 +995,15 @@ static void write_pixel(u8 *p, u32 code, u32 value)
 			break;
 
 		case 2:
-			p[pixel_is_be(code) ? 0 : 1] = value >> 8;
-			p[pixel_is_be(code) ? 1 : 0] = value;
+			p[pixel_is_be(code, big_endian) ? 0 : 1] = value >> 8;
+			p[pixel_is_be(code, big_endian) ? 1 : 0] = value;
 			break;
 
 		case 4:
-			p[pixel_is_be(code) ? 0 : 3] = value >> 24;
-			p[pixel_is_be(code) ? 1 : 2] = value >> 16;
-			p[pixel_is_be(code) ? 2 : 1] = value >> 8;
-			p[pixel_is_be(code) ? 3 : 0] = value;
+			p[pixel_is_be(code, big_endian) ? 0 : 3] = value >> 24;
+			p[pixel_is_be(code, big_endian) ? 1 : 2] = value >> 16;
+			p[pixel_is_be(code, big_endian) ? 2 : 1] = value >> 8;
+			p[pixel_is_be(code, big_endian) ? 3 : 0] = value;
 			break;
 	}
 }
@@ -903,9 +1059,22 @@ bool atirage_device::dst_pixel(int x, int y, u32 src, u32 mix)
 
 	u8 *const vram = m_mach64->get_framebuffer_addr();
 	const u32 mask = m_regs0[DP_WRITE_MSK] & pixel_mask(bytes);
-	const u32 dst = read_pixel(&vram[addr], code);
+	const u32 dst = read_pixel(&vram[addr], code, m_big_endian_fb);
+
+	// Colour compare: a pixel isn't written when the compare comes out true.  CLR_CMP_FN
+	// 1 = always true, 4 = true if not equal, 5 = true if equal; CLR_CMP_SRC 0 = the
+	// destination, 1 = the source before the mix (drivers use it for transparent blits).
+	const u32 cmp_fn = BIT(m_regs0[CLR_CMP_CNTL], 0, 3);
+	if (cmp_fn != 0)
+	{
+		const u32 cmp_mask = m_regs0[CLR_CMP_MSK] & pixel_mask(bytes);
+		const u32 val = (BIT(m_regs0[CLR_CMP_CNTL], 24, 2) == 1) ? src : dst;
+		const bool equal = (val & cmp_mask) == (m_regs0[CLR_CMP_CLR] & cmp_mask);
+		if ((cmp_fn == 1) || ((cmp_fn == 4) && !equal) || ((cmp_fn == 5) && equal))
+			return false;
+	}
 	const u32 res = apply_mix(mix, src, dst);
-	write_pixel(&vram[addr], code, (dst & ~mask) | (res & mask));
+	write_pixel(&vram[addr], code, (dst & ~mask) | (res & mask), m_big_endian_fb);
 	return true;
 }
 
@@ -916,6 +1085,17 @@ bool atirage_device::pattern_bit(int x, int y) const
 	const u32 bits = BIT(line, BIT(y, 0, 2) * 8, 8);
 	const int col = x & 7;
 	return BIT(bits, BIT(m_regs0[DP_PIX_WIDTH], 24) ? col : (7 - col));
+}
+
+// One pixel of an 8 bpp colour pattern, aligned to the screen like the mono pattern.
+// 4x2: PAT_REG0 holds the four pixels of the even lines, PAT_REG1 those of the odd lines;
+// 8x1: PAT_REG0 holds pixels 0-3 and PAT_REG1 pixels 4-7 of every line.  The leftmost
+// pixel sits in the low byte.
+u32 atirage_device::clr_pattern_pixel(int x, int y) const
+{
+	if (BIT(m_regs0[PAT_CNTL], 1))
+		return BIT(BIT(y, 0) ? m_regs0[PAT_REG1] : m_regs0[PAT_REG0], (x & 3) * 8, 8);
+	return BIT(BIT(x, 2) ? m_regs0[PAT_REG1] : m_regs0[PAT_REG0], (x & 3) * 8, 8);
 }
 
 // Read one source pixel for a blit
@@ -933,7 +1113,22 @@ u32 atirage_device::src_pixel(int x, int y)
 		return 0;
 	}
 
-	return read_pixel(&m_mach64->get_framebuffer_addr()[addr], code);
+	return read_pixel(&m_mach64->get_framebuffer_addr()[addr], code, m_big_endian_fb);
+}
+
+// Read one bit of a 1 bpp blit source; the pitch is still in 8-pixel units
+bool atirage_device::src_mono_bit(int x, int y)
+{
+	const u32 pitch = BIT(m_regs0[SRC_OFF_PITCH], 22, 10);     // bytes per line
+	const u32 addr = (BIT(m_regs0[SRC_OFF_PITCH], 0, 20) * 8) + (u32(y) * pitch) + (u32(x) >> 3);
+	if (addr >= m_mach64->get_framebuffer_size())
+	{
+		return false;
+	}
+
+	const u8 bits = m_mach64->get_framebuffer_addr()[addr];
+	const int col = x & 7;
+	return BIT(bits, BIT(m_regs0[DP_PIX_WIDTH], 24) ? col : (7 - col));
 }
 
 // Host data is a single register aliased over sixteen consecutive addresses for burst
@@ -979,7 +1174,7 @@ void atirage_device::host_data_w(u32 data)
 			{
 				bytes[b] = BIT(data, b * 8, 8);
 			}
-			dst_pixel(m_host_x, m_host_y, read_pixel(&bytes[lane * host_bytes], host_code), frgd_mix);
+			dst_pixel(m_host_x, m_host_y, read_pixel(&bytes[lane * host_bytes], host_code, m_big_endian_fb), frgd_mix);
 		}
 		i++;
 
@@ -1008,12 +1203,112 @@ void atirage_device::host_data_w(u32 data)
 	}
 }
 
+// GUI_TRAJ_CNTL is a composite of DST_CNTL, SRC_CNTL, PAT_CNTL and HOST_CNTL
+void atirage_device::gui_traj_cntl_w(u32 data)
+{
+	m_regs0[GUI_TRAJ_CNTL] = data;
+	m_regs0[DST_CNTL] = BIT(data, 0, 16);
+	m_regs0[SRC_CNTL] = BIT(data, 16, 3)                // PATT_EN, PATT_ROT_EN, LINEAR_EN
+			| (BIT(data, 29) << 3)                      // SRC_BYTE_ALIGN
+			| (BIT(data, 19) << 4)                      // SRC_LINE_X_DIR
+			| (BIT(data, 20) << 5);                     // SRC_TRACK_DST
+	m_regs0[PAT_CNTL] = BIT(data, 23, 3);               // MONO_EN, CLR_4x2_EN, CLR_8x1_EN
+	m_regs0[HOST_CNTL] = BIT(data, 26)                  // HOST_BYTE_ALIGN
+			| (BIT(data, 28) << 1);                     // HOST_BIG_ENDIAN_EN
+}
+
+// DP_SET_GUI_ENGINE presets the destination and source setup and, through
+// SET_DRAWING_COMBO, DP_SRC, DP_MIX and GUI_TRAJ_CNTL in one write (Rage II and later).
+// The Windows ati_m64 driver draws to the screen this way.
+void atirage_device::set_gui_engine(u32 data)
+{
+	m_gui_engine_writes++;
+	LOGMASKED(LOG_ENGINE, "DP_SET_GUI_ENGINE %08x, DP_MIX was %08x\n", data, m_regs0[DP_MIX]);
+	// DP_SRC, DP_MIX, GUI_TRAJ_CNTL per SET_DRAWING_COMBO (3D RAGE LT PRO RRG table 5-12)
+	static constexpr u32 combos[16][3] = {
+		{ 0,       0,        0          },  // 0: undefined, left alone
+		{ 0x00100, 0x070003, 0x00000023 },  // 1: default screen blit
+		{ 0x00200, 0x070007, 0x00000003 },  // 2: colour host data blit
+		{ 0x20100, 0x070007, 0x00000003 },  // 3: mono host data blit
+		{ 0x00100, 0x070007, 0x00000023 },  // 4: solid pattern PATCOPY
+		{ 0x10100, 0x070007, 0x01000003 },  // 5: mono pattern PATCOPY
+		{ 0x00100, 0x070007, 0x00000003 },  // 6: solid ROPs
+		{ 0x00300, 0x070007, 0x00030003 },  // 7: pattern ROPs
+		{ 0x00300, 0x070007, 0x00000000 },  // 8: screen to screen copy
+		{ 0x00300, 0x070007, 0x00000001 },  // 9: screen to screen copy
+		{ 0x00300, 0x070007, 0x00000002 },  // A: screen to screen copy
+		{ 0x00300, 0x070007, 0x00000003 },  // B: screen to screen copy
+		{ 0x20100, 0x070003, 0x1004001b },  // C: mono expand blit
+		{ 0x20100, 0x070003, 0x0004001b },  // D: text blit
+		{ 0,       0,        0          },  // E: not documented
+		{ 0x00300, 0x070007, 0x0004001b },  // F: 8x8 colour brush
+	};
+	static constexpr u16 pitches[16] = {
+		0, 320, 352, 384, 640, 800, 896, 512, 1024, 1152, 1280, 400, 832, 1600, 448, 2048 };
+
+	const u32 dst_pix = BIT(data, 3, 3);
+	const u32 src_pix = BIT(data, 6) ? dst_pix : 0;
+	// The LT PRO manual clears DP_HOST_PIX_WIDTH and DP_BYTE_PIX_ORDER here; the host width
+	// follows the destination instead so that colour host blits (combo 2) keep working.
+	m_regs0[DP_PIX_WIDTH] = dst_pix | (src_pix << 8) | (dst_pix << 16);
+
+	// fixed state for every DP_SET_GUI_ENGINE write: scissors fully open, all planes
+	// writable, colour compare off, trajectories reset
+	m_regs0[DST_X] = m_regs0[DST_Y] = 0;
+	m_regs0[DST_WIDTH] = m_regs0[DST_HEIGHT] = 0;
+	m_regs0[SRC_X] = m_regs0[SRC_Y] = 0;
+	m_regs0[SRC_X_START] = m_regs0[SRC_Y_START] = 0;
+	m_regs0[SC_LEFT] = 0;
+	m_regs0[SC_RIGHT] = 0x1fff;
+	m_regs0[SC_TOP] = 0;
+	m_regs0[SC_BOTTOM] = 0x3fff;
+	m_regs0[DP_WRITE_MSK] = 0xffffffff;
+	m_regs0[CLR_CMP_CNTL] = 0;
+
+	const bool by_2 = BIT(data, 14);
+	u32 offset;     // in 64 bit words
+	switch (BIT(data, 7, 3))
+	{
+		case 6:  offset = BIT(m_regs0[USR1_DST_OFF_PITCH], 0, 20); break;
+		case 7:  offset = BIT(m_regs0[USR2_DST_OFF_PITCH], 0, 20); break;
+		case 5:  offset = 0; break;
+		default: offset = BIT(data, 7, 3) * (256 * 1024 / 8); break;
+	}
+	u32 pitch;      // in 8 pixel units
+	const u32 pitch_sel = BIT(data, 10, 4);
+	if (pitch_sel == 0)
+		pitch = BIT(m_regs0[by_2 ? USR2_DST_OFF_PITCH : USR1_DST_OFF_PITCH], 22, 10);
+	else
+		pitch = (pitches[pitch_sel] / 8) << (by_2 ? 1 : 0);
+	m_regs0[DST_OFF_PITCH] = offset | (pitch << 22);
+	m_regs0[SRC_OFF_PITCH] = BIT(data, 15) ? m_regs0[DST_OFF_PITCH] : 0;
+
+	switch (BIT(data, 16, 2))
+	{
+		case 0: m_regs0[SRC_HEIGHT1] = m_regs0[SRC_HEIGHT2] = 8; m_regs0[SRC_WIDTH1] = m_regs0[SRC_WIDTH2] = 8; break;
+		case 1: m_regs0[SRC_HEIGHT1] = m_regs0[SRC_HEIGHT2] = 1; m_regs0[SRC_WIDTH1] = m_regs0[SRC_WIDTH2] = 32; break;
+		case 2: m_regs0[SRC_HEIGHT1] = m_regs0[SRC_HEIGHT2] = 8; m_regs0[SRC_WIDTH1] = m_regs0[SRC_WIDTH2] = 24; break;
+	}
+
+	const u32 combo = BIT(data, 20, 4);
+	if (combos[combo][1])
+	{
+		m_regs0[DP_SRC] = combos[combo][0];
+		m_regs0[DP_MIX] = combos[combo][1];
+		gui_traj_cntl_w(combos[combo][2]);
+	}
+	else
+	{
+		LOGMASKED(LOG_ENGINE, "DP_SET_GUI_ENGINE: drawing combo %x not handled\n", combo);
+	}
+}
+
 void atirage_device::draw_rectangle()
 {
 	const u32 dst_bytes = pixel_bytes(BIT(m_regs0[DP_PIX_WIDTH], 0, 4));
 	if (dst_bytes == 0)
 	{
-		LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled DP_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
+		LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled DP_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
 		return;
 	}
 	const u32 clr_mask = pixel_mask(dst_bytes);
@@ -1026,18 +1321,27 @@ void atirage_device::draw_rectangle()
 	const u32 bkgd_src = BIT(m_regs0[DP_SRC], 0, 3);
 
 	// A monochrome source picks the foreground or background half of the data path per pixel.
-	if ((mono_src != MONO_ALWAYS_1) && (mono_src != MONO_HOST) && (mono_src != MONO_PATTERN))
+	if ((mono_src != MONO_ALWAYS_1) && (mono_src != MONO_HOST) && (mono_src != MONO_PATTERN) && (mono_src != MONO_BLIT))
 	{
-		LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled DP_MONO_SRC %d\n", mono_src);
+		LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled DP_MONO_SRC %d\n", mono_src);
+		return;
+	}
+
+	// A monochrome blit source is a 1 bpp bitmap in VRAM (Windows draws menu arrows,
+	// check marks and greyed text from such bitmaps).
+	const bool mono_blit = (mono_src == MONO_BLIT);
+	if (mono_blit && (BIT(m_regs0[DP_PIX_WIDTH], 8, 4) != 0))
+	{
+		LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled mono blit from DP_SRC_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
 		return;
 	}
 
 	// Color expansion only makes sense when both halves come from a color register.
-	if (((mono_src == MONO_HOST) || (mono_src == MONO_PATTERN))
+	if (((mono_src == MONO_HOST) || (mono_src == MONO_PATTERN) || mono_blit)
 			&& (((frgd_src != SRC_FRGD_CLR) && (frgd_src != SRC_BKGD_CLR))
 				|| ((bkgd_src != SRC_FRGD_CLR) && (bkgd_src != SRC_BKGD_CLR))))
 	{
-		LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled mono expansion sources %d/%d\n",
+		LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled mono expansion sources %d/%d\n",
 				frgd_src, bkgd_src);
 		return;
 	}
@@ -1051,7 +1355,16 @@ void atirage_device::draw_rectangle()
 		case SRC_HOST:
 			if ((mono_src != MONO_HOST) && (pixel_bytes(BIT(m_regs0[DP_PIX_WIDTH], 16, 4)) != dst_bytes))
 			{
-				LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled DP_HOST_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
+				LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled DP_HOST_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
+				return;
+			}
+			break;
+
+		case SRC_PATTERN:
+			// colour patterns are 8 bpp only: 4x2 or 8x1 pixels held in PAT_REG0/1
+			if ((dst_bytes != 1) || !(m_regs0[PAT_CNTL] & 6))
+			{
+				LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled colour pattern, DP_PIX_WIDTH %08x PAT_CNTL %x\n", m_regs0[DP_PIX_WIDTH], m_regs0[PAT_CNTL]);
 				return;
 			}
 			break;
@@ -1059,19 +1372,19 @@ void atirage_device::draw_rectangle()
 		case SRC_BLIT:
 			if (pixel_bytes(BIT(m_regs0[DP_PIX_WIDTH], 8, 4)) != dst_bytes)
 			{
-				LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled DP_SRC_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
+				LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled DP_SRC_PIX_WIDTH %08x\n", m_regs0[DP_PIX_WIDTH]);
 				return;
 			}
 			break;
 
 		default:
-			LOGMASKED(LOG_ENGINE, "draw_rectangle: unhandled DP_FRGD_SRC %d\n", frgd_src);
+			LOGMASKED(LOG_UNHANDLED, "draw_rectangle: unhandled DP_FRGD_SRC %d\n", frgd_src);
 			return;
 	}
 
-	if (BIT(m_regs0[CLR_CMP_CNTL], 0, 3) != 0)
+	if ((BIT(m_regs0[CLR_CMP_CNTL], 0, 3) != 0) && (BIT(m_regs0[CLR_CMP_CNTL], 24, 2) > 1))
 	{
-		LOGMASKED(LOG_ENGINE, "draw_rectangle: colour compare %08x ignored\n", m_regs0[CLR_CMP_CNTL]);
+		LOGMASKED(LOG_UNHANDLED, "draw_rectangle: colour compare against source %d ignored\n", BIT(m_regs0[CLR_CMP_CNTL], 24, 2));
 	}
 
 	const int width = BIT(m_regs0[DST_WIDTH], 0, 14);
@@ -1081,8 +1394,12 @@ void atirage_device::draw_rectangle()
 	const int x_step = BIT(m_regs0[DST_CNTL], 0) ? 1 : -1;  // DST_X_DIR, 1 = left to right
 	const int y_step = BIT(m_regs0[DST_CNTL], 1) ? 1 : -1;  // DST_Y_DIR, 1 = top to bottom
 
-	LOGMASKED(LOG_ENGINE, "fill %dx%d at %d,%d dir %d/%d colour %02x mix %x\n",
-			width, height, start_x, start_y, x_step, y_step, src, BIT(m_regs0[DP_MIX], 16, 5));
+	LOGMASKED(LOG_ENGINE, "op %dx%d at %d,%d dir %d/%d dst_off %08x gui_engine %d src %08x pix %08x mix %08x frgd %x bkgd %x cmp %08x/%x/%x src_off %08x src %d,%d w1 %d h1 %d cntl %x pat %x %08x %08x host %x\n",
+			width, height, start_x, start_y, x_step, y_step, m_regs0[DST_OFF_PITCH], m_gui_engine_writes, m_regs0[DP_SRC], m_regs0[DP_PIX_WIDTH], m_regs0[DP_MIX],
+			m_regs0[DP_FRGD_CLR], m_regs0[DP_BKGD_CLR], m_regs0[CLR_CMP_CNTL], m_regs0[CLR_CMP_CLR], m_regs0[CLR_CMP_MSK],
+			m_regs0[SRC_OFF_PITCH], BIT(m_regs0[SRC_X], 0, 14), BIT(m_regs0[SRC_Y], 0, 15), BIT(m_regs0[SRC_WIDTH1], 0, 14), BIT(m_regs0[SRC_HEIGHT1], 0, 15),
+			m_regs0[SRC_CNTL], m_regs0[PAT_CNTL], m_regs0[PAT_REG0], m_regs0[PAT_REG1], m_regs0[HOST_CNTL]);
+	m_gui_engine_writes = 0;
 
 	// HACK? Ahead of every line of text the MacOS ATI driver executes a single-line fill at the
 	// left edge of the screen that's exactly one 64 bit word wide.  Possibly a workaround for a
@@ -1141,6 +1458,9 @@ void atirage_device::draw_rectangle()
 	const u32 bkgd_clr = (bkgd_src == SRC_FRGD_CLR)
 			? (m_regs0[DP_FRGD_CLR] & clr_mask) : (m_regs0[DP_BKGD_CLR] & clr_mask);
 	const bool mono_pat = (mono_src == MONO_PATTERN);
+	const bool clr_pat = (frgd_src == SRC_PATTERN) && !mono_pat && (mono_src != MONO_BLIT);
+	const bool src_traj = (frgd_src == SRC_BLIT) || mono_blit;
+	bool mono_set = true;
 
 	for (int iy = 0; iy < height; iy++)
 	{
@@ -1149,11 +1469,14 @@ void atirage_device::draw_rectangle()
 
 		for (int ix = 0; ix < width; ix++)
 		{
-			if (frgd_src == SRC_BLIT)
+			if (src_traj)
 			{
 				if (line_visible)
 				{
-					src = linear_en ? src_pixel(int(linear), 0) : src_pixel(sx, sy);
+					if (mono_blit)
+						mono_set = linear_en ? src_mono_bit(int(linear), 0) : src_mono_bit(sx, sy);
+					else
+						src = linear_en ? src_pixel(int(linear), 0) : src_pixel(sx, sy);
 				}
 
 				// the source is still consumed even if the destination is clipped
@@ -1173,20 +1496,20 @@ void atirage_device::draw_rectangle()
 			{
 				const int x = start_x + (ix * x_step);
 
-				if (mono_pat)
+				if (mono_pat || mono_blit)
 				{
-					const bool set = pattern_bit(x, y);
+					const bool set = mono_pat ? pattern_bit(x, y) : mono_set;
 					dst_pixel(x, y, set ? frgd_clr : bkgd_clr, set ? frgd_mix : bkgd_mix);
 				}
 				else
 				{
-					dst_pixel(x, y, src, frgd_mix);
+					dst_pixel(x, y, clr_pat ? clr_pattern_pixel(x, y) : src, frgd_mix);
 				}
 			}
 		}
 
 		// The destination advancing in Y restarts the X traversal and steps the source Y.
-		if ((frgd_src == SRC_BLIT) && !linear_en)
+		if (src_traj && !linear_en)
 		{
 			sx = src_x0;
 			x_span = width1;
@@ -1363,16 +1686,26 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 	switch (m_format)
 	{
 		case 2: // 8 bpp (also can be a weird 2/2/3 direct color mode)
+		{
+			// with DAC_CNTL bit 8 (DAC_8BIT_EN) clear the palette is 6 bits per gun, as in VGA
+			u32 palette[256];
+			const bool dac_8bit = BIT(m_regs0[DAC_CNTL], 8);
+			for (int i = 0; i < 256; i++)
+			{
+				const u32 c = m_dac_colors[i];
+				palette[i] = dac_8bit ? c : u32(rgb_t(pal6bit(BIT(c, 16, 8)), pal6bit(BIT(c, 8, 8)), pal6bit(BIT(c, 0, 8))));
+			}
 			for (u32 y = 0; y < m_vres; y++)
 			{
 				const u8 *src = &vram[pitch * y];
 				u32 *dst = &bitmap.pix(y, 0);
 				for (u32 x = 0; x < m_hres; x++)
 				{
-					*dst++ = m_dac_colors[src[x]];
+					*dst++ = palette[src[x]];
 				}
 			}
 			break;
+		}
 
 		case 3: // 15 bpp (5,5,5) aka MacOS "thousands of colors"
 			for (u32 y = 0; y < m_vres; y++)
@@ -1381,7 +1714,7 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 				u32 *dst = &bitmap.pix(y, 0);
 				for (u32 x = 0; x < m_hres; x++, src += 2)
 				{
-					const u16 pixel = (src[0] << 8) | src[1];
+					const u16 pixel = m_big_endian_fb ? ((src[0] << 8) | src[1]) : ((src[1] << 8) | src[0]);
 					*dst++ = rgb_t(pal5bit(pixel >> 10), pal5bit(pixel >> 5), pal5bit(pixel));
 				}
 			}
@@ -1400,6 +1733,17 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 			}
 			break;
 
+		case 5: // 24 bpp, B, G, R in memory
+			for (u32 y = 0; y < m_vres; y++)
+			{
+				const u8 *src = &vram[pitch * 3 * y];
+				u32 *dst = &bitmap.pix(y, 0);
+				for (u32 x = 0; x < m_hres; x++, src += 3)
+				{
+					*dst++ = rgb_t(src[2], src[1], src[0]);
+				}
+			}
+			break;
 		case 6: // 32 bpp aka MacOS "millions of colors"
 			for (u32 y = 0; y < m_vres; y++)
 			{
@@ -1407,7 +1751,8 @@ u32 atirage_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 				u32 *dst = &bitmap.pix(y, 0);
 				for (u32 x = 0; x < m_hres; x++, src += 4)
 				{
-					*dst++ = rgb_t(src[1], src[2], src[3]);  // memory order is A, R, G, B
+					// memory order is A, R, G, B on the Macs, B, G, R, A on PCs
+					*dst++ = m_big_endian_fb ? rgb_t(src[1], src[2], src[3]) : rgb_t(src[2], src[1], src[0]);
 				}
 			}
 			break;
