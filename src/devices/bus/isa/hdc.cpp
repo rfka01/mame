@@ -174,6 +174,32 @@ static INPUT_PORTS_START( mc0109a )
 	PORT_BIT(     0x01, 0x01, IPT_UNUSED )
 INPUT_PORTS_END
 
+// the switches are read by the WD IDE Superbios at 322h, like on the MC0109A
+static INPUT_PORTS_START( xta_onboard )
+	PORT_START("HDD")
+	PORT_BIT(     0x80, 0x80, IPT_UNUSED )
+	PORT_CONFNAME( 0x40, 0x40, "IRQ level")
+	PORT_CONFSETTING(    0x40, "5" )
+	PORT_CONFSETTING(    0x00, "2" )
+	PORT_CONFNAME( 0x30, 0x30, "Drive parameter table")
+	PORT_CONFSETTING(    0x30, "Translated" )
+	PORT_CONFSETTING(    0x20, "Dynamic" )
+	PORT_CONFSETTING(    0x10, "Native" )
+	PORT_CONFNAME( 0x03, 0x00, "Type of 1st drive")
+	PORT_CONFSETTING(    0x00, "0 (612/4 or 615/4)" )
+	PORT_CONFSETTING(    0x01, "1 (615/6 or 782/3)" )
+	PORT_CONFSETTING(    0x02, "2 (977/5 or 782/4)" )
+	PORT_CONFSETTING(    0x03, "3 (615/4 or 782/2)" )
+	PORT_CONFNAME( 0x0c, 0x0c, "Type of 2nd drive")
+	PORT_CONFSETTING(    0x00, "0 (612/4 or 615/4)" )
+	PORT_CONFSETTING(    0x04, "1 (615/6 or 782/3)" )
+	PORT_CONFSETTING(    0x08, "2 (977/5 or 782/4)" )
+	PORT_CONFSETTING(    0x0c, "3 (615/4 or 782/2)" )
+
+	PORT_START("ROM")
+	PORT_BIT(     0x01, 0x00, IPT_UNUSED ) // the Superbios is in the system BIOS
+INPUT_PORTS_END
+
 DEFINE_DEVICE_TYPE(XT_HDC,     xt_hdc_device, "xt_hdc", "Generic PC-XT Fixed Disk Controller")
 DEFINE_DEVICE_TYPE(EC1841_HDC, ec1841_device, "ec1841_hdc", "EC1841 Fixed Disk Controller")
 DEFINE_DEVICE_TYPE(ST11M_HDC,  st11m_device,  "st11m",  "Seagate ST11M Fixed Disk Controller")
@@ -570,6 +596,24 @@ void xt_hdc_device::execute_writesbuff()
 
 
 
+// fill the sectors of one track or of all tracks from the given one to the end
+// of the disk with the contents of the sector buffer (bad track marks are not kept)
+void xt_hdc_device::execute_format(bool whole_drive)
+{
+	harddisk_image_device *disk = pc_hdc_file(m_drv);
+	if (!disk)
+		return;
+
+	const auto &info = disk->get_info();
+	uint32_t const first = (m_cylinder[m_drv] * info.heads + m_head[m_drv]) * info.sectors;
+	uint32_t const last = whole_drive ? (info.cylinders * info.heads * info.sectors) : (first + info.sectors);
+
+	LOGMASKED(LOG_HDC_STATUS, "%s hdc format D:%d C:%d H:%d %s\n", machine().describe_context(), m_drv, m_cylinder[m_drv], m_head[m_drv], whole_drive ? "to end of drive" : "track");
+
+	for (uint32_t lba = first; lba < last; lba++)
+		disk->write(lba, m_hdcdma_data);
+}
+
 void xt_hdc_device::get_drive()
 {
 	m_drv = BIT(m_buffer[1], 5);
@@ -645,9 +689,18 @@ TIMER_CALLBACK_MEMBER(xt_hdc_device::process_command)
 			break;
 
 		case CMD_FORMATDRV:
-		case CMD_VERIFY:
 		case CMD_FORMATTRK:
 		case CMD_FORMATBAD:
+			get_chsn();
+			if (test_ready())
+				execute_format(m_current_cmd == CMD_FORMATDRV);
+			if (no_dma())
+			{
+				pc_hdc_result(true);
+			}
+			break;
+
+		case CMD_VERIFY:
 		case CMD_SEEK:
 		case CMD_DRIVEDIAG:
 			get_chsn();
@@ -939,6 +992,7 @@ void xt_hdc_device::set_ready()
 DEFINE_DEVICE_TYPE(ISA8_HDC,        isa8_hdc_device,        "isa_hdc",        "Fixed Disk Controller Card")
 DEFINE_DEVICE_TYPE(ISA8_HDC_EC1841, isa8_hdc_ec1841_device, "isa_hdc_ec1841", "EC1841 HDC Card")
 DEFINE_DEVICE_TYPE(ISA8_MC0109A,    isa8_mc0109a_device,    "isa_mc0109a",    "Amstrad MC0109A XTA Hard Disk Adapter")
+DEFINE_DEVICE_TYPE(ISA8_XTA_ONBOARD, isa8_xta_onboard_device, "isa_xta_onboard", "On-board XTA Hard Disk Interface")
 
 //-------------------------------------------------
 //  device_add_mconfig - add device configuration
@@ -990,6 +1044,11 @@ ioport_constructor isa8_mc0109a_device::device_input_ports() const
 	return INPUT_PORTS_NAME( mc0109a );
 }
 
+ioport_constructor isa8_xta_onboard_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME( xta_onboard );
+}
+
 //**************************************************************************
 //  LIVE DEVICE
 //**************************************************************************
@@ -1019,6 +1078,11 @@ isa8_hdc_ec1841_device::isa8_hdc_ec1841_device(const machine_config &mconfig, co
 
 isa8_mc0109a_device::isa8_mc0109a_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
 	isa8_hdc_device(mconfig, ISA8_MC0109A, tag, owner, clock)
+{
+}
+
+isa8_xta_onboard_device::isa8_xta_onboard_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+	isa8_hdc_device(mconfig, ISA8_XTA_ONBOARD, tag, owner, clock)
 {
 }
 

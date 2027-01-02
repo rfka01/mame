@@ -223,8 +223,8 @@ void msm58321_device::device_start()
 	m_clock_timer = timer_alloc(FUNC(msm58321_device::clock_tick), this);
 	m_clock_timer->adjust(clocks_to_attotime(32768/1024), 0, clocks_to_attotime(32768/1024));
 
-	// busy signal active period is approximately 427 µs
-	m_busy_timer = timer_alloc(FUNC(msm58321_device::release_busy), this);
+	// busy signal active period is approximately 427 µs before the counter update
+	m_busy_timer = timer_alloc(FUNC(msm58321_device::assert_busy), this);
 	m_busy_timer->adjust(clocks_to_attotime(32768 - 14), 0, clocks_to_attotime(32768));
 
 	// standard signal active period is approximately 122 µs
@@ -279,9 +279,10 @@ TIMER_CALLBACK_MEMBER(msm58321_device::clock_tick)
 			advance_seconds();
 		}
 
-		if (!m_busy)
+		// the update is done, release 'busy' unless the reset register is being written
+		if (m_busy && (!m_cs1 || !m_cs2 || !m_write || m_address != REGISTER_RESET))
 		{
-			m_busy = 1;
+			m_busy = 0;
 			m_busy_handler(m_busy);
 		}
 	}
@@ -289,15 +290,30 @@ TIMER_CALLBACK_MEMBER(msm58321_device::clock_tick)
 
 
 //-------------------------------------------------
-//  release_busy - release the 'busy' line after
-//  an appropriate amount of time
+//  sync_busy_timer - line the 'busy' timer up with
+//  the next counter update after the 1 kHz divider
+//  has been reset
 //-------------------------------------------------
 
-TIMER_CALLBACK_MEMBER(msm58321_device::release_busy)
+void msm58321_device::sync_busy_timer()
 {
-	if (!m_cs1 || !m_cs2 || !m_write || m_address != REGISTER_RESET)
+	attotime next = m_clock_timer->remaining() + clocks_to_attotime(32 * (1023 - m_khz_ctr));
+	attotime const lead = clocks_to_attotime(14);
+	next = (next > lead) ? (next - lead) : attotime::zero;
+	m_busy_timer->adjust(next, 0, clocks_to_attotime(32768));
+}
+
+
+//-------------------------------------------------
+//  assert_busy - assert the 'busy' line ahead of
+//  the counter update
+//-------------------------------------------------
+
+TIMER_CALLBACK_MEMBER(msm58321_device::assert_busy)
+{
+	if (!m_busy)
 	{
-		m_busy = 0;
+		m_busy = 1;
 		m_busy_handler(m_busy);
 	}
 }
@@ -485,6 +501,7 @@ void msm58321_device::update_input()
 			default:
 				LOG("MSM58321 Register Write %s (%01x): %01x\n", reg_name(m_address), m_address, data);
 				m_khz_ctr = 0;
+				sync_busy_timer();
 				switch (m_address)
 				{
 				case REGISTER_S10:

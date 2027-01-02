@@ -22,8 +22,15 @@ Driver file for IBM PC, IBM PC XT, and related machines.
 ******************************************************************************/
 
 #include "emu.h"
+#include "machine/fe2010.h"
 #include "machine/genpc.h"
 #include "machine/i8251.h"
+#include "machine/msm58321.h"
+#include "machine/8042kbdc.h"
+#include "machine/ds128x.h"
+#include "machine/pckeybrd.h"
+#include "machine/pic8259.h"
+#include "machine/pit8253.h"
 #include "cpu/i86/i86.h"
 #include "cpu/i86/i186.h"
 #include "cpu/nec/nec.h"
@@ -73,17 +80,18 @@ public:
 	void juko16(machine_config &config) ATTR_COLD;
 	void alphatp50(machine_config &config) ATTR_COLD;
 	void mbc16lt(machine_config &config) ATTR_COLD;
-	void modernxt(machine_config &config) ATTR_COLD;
+	void micro88(machine_config &config) ATTR_COLD;
 	void earthst(machine_config &config) ATTR_COLD;
 	void vpcii(machine_config &config) ATTR_COLD;
 	void fraking(machine_config &config) ATTR_COLD;
 	void ec1847(machine_config &config) ATTR_COLD;
+	void ledgmodd(machine_config &config) ATTR_COLD;
 
 	void init_bondwell() ATTR_COLD;
 
 	DECLARE_INPUT_CHANGED_MEMBER(pc_turbo_callback);
 
-private:
+protected:
 	required_device<cpu_device> m_maincpu;
 
 	double m_turbo_off_speed = 0;
@@ -95,9 +103,79 @@ private:
 	void pc16_io(address_map &map) ATTR_COLD;
 	void pc16_map(address_map &map) ATTR_COLD;
 	void pc8_io(address_map &map) ATTR_COLD;
+	void fe2010_io(address_map &map) ATTR_COLD;
 	void pc8_map(address_map &map) ATTR_COLD;
 	void pc8_flash_map(address_map &map) ATTR_COLD;
 	void zenith_map(address_map &map) ATTR_COLD;
+};
+
+// Sergey Kiselev's XT and Xi 8088: XT style bus with AT style PICs, 8042 keyboard controller and RTC
+class xi8088_state : public pc_state
+{
+public:
+	xi8088_state(const machine_config &mconfig, device_type type, const char *tag) :
+		pc_state(mconfig, type, tag),
+		m_mb(*this, "mb"),
+		m_pic2(*this, "pic2"),
+		m_rtc(*this, "rtc"),
+		m_kbdc(*this, "kbdc"),
+		m_display(*this, "DISPLAY")
+	{ }
+
+	void xi8088(machine_config &config) ATTR_COLD;
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+	virtual void machine_reset() override ATTR_COLD;
+
+private:
+	required_device<pc_noppi_mb_device> m_mb;
+	required_device<pic8259_device> m_pic2;
+	required_device<ds12885_device> m_rtc;
+	required_device<kbdc8042_device> m_kbdc;
+	required_ioport m_display;
+
+	u8 m_portb = 0;
+	u8 m_refresh = 0;
+	bool m_iochck = false;
+
+	u8 portb_r();
+	void portb_w(u8 data);
+	void rtc_addr_w(u8 data);
+	void pit_out1_w(int state);
+	void iochck_w(int state);
+	void update_cpu_clock();
+
+	void xi8088_io(address_map &map) ATTR_COLD;
+};
+
+class ledgmodm_state : public pc_state
+{
+public:
+	ledgmodm_state(const machine_config &mconfig, device_type type, const char *tag) :
+		pc_state(mconfig, type, tag),
+		m_rtc(*this, "rtc"),
+		m_sysstat(*this, "SYSSTAT"),
+		m_fddtype(*this, "FDDTYPE")
+	{ }
+
+	void ledgmodm(machine_config &config) ATTR_COLD;
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+
+private:
+	required_device<msm58321_device> m_rtc;
+	required_ioport m_sysstat;
+	required_ioport m_fddtype;
+
+	u8 m_rtc_data = 0;
+	int m_rtc_busy = 0;
+
+	u8 rtc_r();
+	void rtc_w(u8 data);
+
+	void ledgmodm_io(address_map &map) ATTR_COLD;
 };
 
 void pc_state::pc8_map(address_map &map)
@@ -1729,17 +1807,59 @@ Chipset: Faraday FE2010A
 
 0300-031F Clock port
 
+The Phoenix 3.1x BIOSes time a loop against PIT counter 0 at the start of POST and restart
+POST if the CPU is too fast or too slow; this needs the 8088 prefetch timing in the CPU core.
+
 ******************************************************************************/
+
+void pc_state::fe2010_io(address_map &map)
+{
+	map.unmap_value_high();
+	map(0x0000, 0x00ff).m("mb", FUNC(fe2010_device::map));
+}
+
+void pc_state::ledgmodd(machine_config &config)
+{
+	// the BIOS offers three speeds (Ctrl-Alt-Down/Up, keypad 2/8) and selects the fastest, so a 28.63636 MHz crystal is assumed
+	i8088_cpu_device &maincpu(I8088(config, "maincpu", XTAL(28'636'363)/6));
+	maincpu.set_addrmap(AS_PROGRAM, &pc_state::pc8_map);
+	maincpu.set_addrmap(AS_IO, &pc_state::fe2010_io);
+	maincpu.set_irq_acknowledge_callback("mb:pic8259", FUNC(pic8259_device::inta_cb));
+
+	fe2010a_device &mb(FE2010A(config, "mb", XTAL(28'636'363)));
+	mb.set_cputag(m_maincpu);
+	mb.int_callback().set_inputline(m_maincpu, 0);
+	mb.nmi_callback().set_inputline(m_maincpu, INPUT_LINE_NMI);
+	mb.kbdclk_callback().set("kbd", FUNC(pc_kbdc_device::clock_write_from_mb));
+	mb.kbddata_callback().set("kbd", FUNC(pc_kbdc_device::data_write_from_mb));
+
+	// FIXME: the floppy controller, serial and parallel ports, clock and video are on board
+	ISA8_SLOT(config, "isa1", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "cga", false);
+	ISA8_SLOT(config, "isa2", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "fdc_xt", false);
+	ISA8_SLOT(config, "isa3", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "lpt", false);
+	ISA8_SLOT(config, "isa4", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "com", false);
+	ISA8_SLOT(config, "isa5", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, nullptr, false);
+
+	pc_kbdc_device &kbd(PC_KBDC(config, "kbd", pc_xt_keyboards, STR_KBD_IBM_PC_XT_83));
+	kbd.out_clock_cb().set("mb", FUNC(fe2010_device::keyboard_clock_w));
+	kbd.out_data_cb().set("mb", FUNC(fe2010_device::keyboard_data_w));
+
+	RAM(config, RAM_TAG).set_default_size("640K").set_extra_options("256K, 512K");
+
+	SOFTWARE_LIST(config, "disk_list").set_original("ibm5150");
+}
 
 ROM_START( ledgmodd )
 	ROM_REGION(0x10000, "bios", 0)
-	// 0: blank display
+	// 0: Phoenix 8088 ROM BIOS Version 3.11 - "The Leading Edge Model D with Enhanced Speed", speed via Ctrl-Alt-Down/Up
 	ROM_SYSTEM_BIOS(0, "le", "Leading Edge")
 	ROMX_LOAD( "wildcard_88-the_leading_edge-model_d-le_303-27.bin", 0xc000, 0x4000, CRC(cc05347d) SHA1(c44f3ce56472e0894ab955a14f6a91a3fb876baf), ROM_BIOS(0) )
-	// 1: blank display
+	// 1: Phoenix 8088 ROM BIOS Version 3.10 - "The Leading Edge Model D"
+	// never sets bit 0 (diskette drives present) of the equipment word, which version 3.11 does; MS-DOS 4.01 then
+	// stops with "Bad or missing command interpreter" - unknown whether this is a bad dump or how real hardware copes
 	ROM_SYSTEM_BIOS(1, "daewoo", "Daewoo")
 	ROMX_LOAD( "wildcard_88-the_leading_edge-model_d-daewoo-pn_23096023.bin", 0xc000, 0x4000, CRC(34f5fa32) SHA1(73c0489532a1f9a0b23bdd1865cd8b0c6f131ad9), ROM_BIOS(1) )
-	// 2: Phoenix 8088 ROM BIOS Version 2.52 / P E Nelson - No scancode from keyboard
+	// 2: Phoenix 8088 ROM BIOS Version 2.52 / P E Nelson
 	ROM_SYSTEM_BIOS(2, "wildcard", "Wildcard")
 	ROMX_LOAD( "wildcard7354-1001rev2.52.05.bin", 0x8000, 0x8000, CRC(ea0c4c2f) SHA1(d817f57dd5332a943b33826dbe67b23e4c94a6ca), ROM_BIOS(2) )
 ROM_END
@@ -1747,14 +1867,115 @@ ROM_END
 /******************************************************Leading Edge Model M ***
 
 aka the Sperry PC, the "Sperry HT - 4.71 BIOS" that can be found online is identical to the v.4.71 below
-E-TD10 - TOD Error
-acording to http://www.o3one.org/hwdocs/bios_doc/dosref22.html this machine had AT-like RTC services
 The "M" stood for a Mitsubishi made machine, the "Leading Edge Model D" was made by Daewoo
-Works with the "siemens" config, so instead of duplicating it until more is known we'll use that.
+Otherwise based on the "siemens" config until more is known.
 
-Interrupt 1Ah  Time of Day, Function 02h, 03h, 04h, 05h are valid on the Model M
+Machine specific I/O ports, as far as the BIOS shows:
+02A2  MSM58321 real time clock, see ledgmodm_state::rtc_r/rtc_w
+      the POST waits for a /BUSY pulse ("E-TD10 TOD ERROR" without one)
+00A0  read: jumpers or status, see the SYSSTAT input port; bit 0 set makes the BIOS restart the POST,
+      bit 4 clear makes it skip the clock test, the other bits are used by video, serial and keyboard code
+03F3  read: bits 0-3 set for 80 track diskette drives, which get double stepping for 40 track media
+
+Interrupt 1Ah Time of Day, Function 02h, 03h, 04h, 05h are valid on the Model M (http://www.o3one.org/hwdocs/bios_doc/dosref22.html)
+Unlike the AT, the values are binary and function 04h returns the day of the week in CH, so a generic
+MS-DOS 4.01 shows a wrong date.
 
 ******************************************************************************/
+
+void ledgmodm_state::machine_start()
+{
+	pc_state::machine_start();
+
+	m_rtc->cs1_w(1);
+	m_rtc->cs2_w(1);
+
+	save_item(NAME(m_rtc_data));
+	save_item(NAME(m_rtc_busy));
+}
+
+// MSM58321 at port 2A2h
+// write: bits 0-3 D0-D3, bit 5 WRITE, bit 6 READ, bit 7 ADDRESS WRITE
+// read: bits 0-3 D0-D3, bit 4 /BUSY
+u8 ledgmodm_state::rtc_r()
+{
+	return 0xe0 | (m_rtc_busy ? 0x00 : 0x10) | m_rtc_data;
+}
+
+void ledgmodm_state::rtc_w(u8 data)
+{
+	m_rtc->d0_w(BIT(data, 0));
+	m_rtc->d1_w(BIT(data, 1));
+	m_rtc->d2_w(BIT(data, 2));
+	m_rtc->d3_w(BIT(data, 3));
+	m_rtc->address_write_w(BIT(data, 7));
+	m_rtc->read_w(BIT(data, 6));
+	m_rtc->write_w(BIT(data, 5));
+}
+
+void ledgmodm_state::ledgmodm_io(address_map &map)
+{
+	pc8_io(map);
+	map(0x00a0, 0x00a0).lr8(NAME([this] () { return m_sysstat->read(); })); // writes still go to the NMI mask
+	map(0x02a2, 0x02a2).rw(FUNC(ledgmodm_state::rtc_r), FUNC(ledgmodm_state::rtc_w));
+	map(0x03f3, 0x03f3).lr8(NAME([this] () { return m_fddtype->read(); }));
+}
+
+// port A0h reads back jumpers or status; the meaning of most bits is not known yet
+static INPUT_PORTS_START( ledgmodm )
+	PORT_INCLUDE( pccga )
+
+	PORT_START("SYSSTAT")
+	PORT_DIPNAME( 0x01, 0x00, "Port A0h bit 0" ) // BIOS restarts POST when set
+	PORT_DIPSETTING(    0x00, "0" )
+	PORT_DIPSETTING(    0x01, "1 (POST restarts)" )
+	PORT_DIPNAME( 0x02, 0x02, "Port A0h bit 1" ) // video detection
+	PORT_DIPSETTING(    0x00, "0" )
+	PORT_DIPSETTING(    0x02, "1" )
+	PORT_DIPNAME( 0x04, 0x04, "Port A0h bit 2" ) // video detection, serial and timing code
+	PORT_DIPSETTING(    0x00, "0" )
+	PORT_DIPSETTING(    0x04, "1" )
+	PORT_DIPNAME( 0x08, 0x08, "Port A0h bit 3" ) // serial code
+	PORT_DIPSETTING(    0x00, "0" )
+	PORT_DIPSETTING(    0x08, "1" )
+	PORT_DIPNAME( 0x10, 0x10, "Real time clock" ) // BIOS skips the clock test when clear
+	PORT_DIPSETTING(    0x00, DEF_STR( No ) )
+	PORT_DIPSETTING(    0x10, DEF_STR( Yes ) )
+	PORT_DIPNAME( 0x20, 0x20, "Port A0h bit 5" )
+	PORT_DIPSETTING(    0x00, "0" )
+	PORT_DIPSETTING(    0x20, "1" )
+	PORT_DIPNAME( 0x40, 0x40, "Port A0h bit 6" )
+	PORT_DIPSETTING(    0x00, "0" )
+	PORT_DIPSETTING(    0x40, "1" )
+	PORT_DIPNAME( 0x80, 0x80, "Port A0h bit 7" )
+	PORT_DIPSETTING(    0x00, "0" )
+	PORT_DIPSETTING(    0x80, "1" )
+
+	// port 3F3h: one bit per diskette drive, set for 80 track drives (the BIOS double steps 40 track media on them)
+	PORT_START("FDDTYPE")
+	PORT_CONFNAME( 0x01, 0x00, "Diskette drive A")
+	PORT_CONFSETTING(    0x00, "40 tracks" )
+	PORT_CONFSETTING(    0x01, "80 tracks" )
+	PORT_CONFNAME( 0x02, 0x00, "Diskette drive B")
+	PORT_CONFSETTING(    0x00, "40 tracks" )
+	PORT_CONFSETTING(    0x02, "80 tracks" )
+	PORT_BIT( 0xfc, 0x00, IPT_UNUSED )
+INPUT_PORTS_END
+
+void ledgmodm_state::ledgmodm(machine_config &config)
+{
+	siemens(config);
+	m_maincpu.lookup()->set_addrmap(AS_IO, &ledgmodm_state::ledgmodm_io);
+
+	MSM58321(config, m_rtc, XTAL(32'768));
+	m_rtc->d0_handler().set([this] (int state) { m_rtc_data = (m_rtc_data & ~0x01) | (state ? 0x01 : 0); });
+	m_rtc->d1_handler().set([this] (int state) { m_rtc_data = (m_rtc_data & ~0x02) | (state ? 0x02 : 0); });
+	m_rtc->d2_handler().set([this] (int state) { m_rtc_data = (m_rtc_data & ~0x04) | (state ? 0x04 : 0); });
+	m_rtc->d3_handler().set([this] (int state) { m_rtc_data = (m_rtc_data & ~0x08) | (state ? 0x08 : 0); });
+	m_rtc->busy_handler().set([this] (int state) { m_rtc_busy = state; });
+	m_rtc->set_default_24h(true);
+	m_rtc->set_year0(1900);
+}
 
 ROM_START( ledgmodm )
 	ROM_REGION(0x10000, "bios", 0)
@@ -2153,39 +2374,182 @@ void pc_state::pc8_flash_map(address_map &map)
 	map(0xe0000, 0xfffff).rom().region("bios", 0); // should be Flash memory 29F010/29C010 but can be partially swapped out as UMB for the underlying RAM
 }
 
-void pc_state::modernxt(machine_config &config) // this is just to load the ROMs properly, the XT/AT hardware combination resp. the FE2010A (see notes) needs to be set up
+void pc_state::micro88(machine_config &config)
 {
-	/* basic machine hardware */
-	v20_device &maincpu(V20(config, "maincpu", 8'000'000));
+	// Micro 8088 and NuXT: JP2 selects a 28.63636 MHz crystal by default, needed for 9.54 MHz
+	v20_device &maincpu(V20(config, "maincpu", XTAL(28'636'363)/6));
 	maincpu.set_addrmap(AS_PROGRAM, &pc_state::pc8_flash_map);
-	maincpu.set_addrmap(AS_IO, &pc_state::pc8_io);
+	maincpu.set_addrmap(AS_IO, &pc_state::fe2010_io);
 	maincpu.set_irq_acknowledge_callback("mb:pic8259", FUNC(pic8259_device::inta_cb));
 
-	ibm5160_mb_device &mb(IBM5160_MOTHERBOARD(config, "mb"));
+	fe2010a_device &mb(FE2010A(config, "mb", XTAL(28'636'363)));
 	mb.set_cputag(m_maincpu);
 	mb.int_callback().set_inputline(m_maincpu, 0);
 	mb.nmi_callback().set_inputline(m_maincpu, INPUT_LINE_NMI);
 	mb.kbdclk_callback().set("kbd", FUNC(pc_kbdc_device::clock_write_from_mb));
 	mb.kbddata_callback().set("kbd", FUNC(pc_kbdc_device::data_write_from_mb));
-	mb.set_input_default(DEVICE_INPUT_DEFAULTS_NAME(pccga));
 
-	ISA8_SLOT(config, "isa1", 0, "mb:isa", pc_isa8_cards, "vga", false); // FIXME: determine ISA bus clock
-	ISA8_SLOT(config, "isa2", 0, "mb:isa", pc_isa8_cards, "fdc_at", false); // bios supports HD floppies
-	ISA8_SLOT(config, "isa3", 0, "mb:isa", pc_isa8_cards, "lpt", false);
-	ISA8_SLOT(config, "isa4", 0, "mb:isa", pc_isa8_cards, "com", false);
-	ISA8_SLOT(config, "isa5", 0, "mb:isa", pc_isa8_cards, "xtide", false);
+	ISA8_SLOT(config, "isa1", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "vga", false);
+	ISA8_SLOT(config, "isa2", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "fdc_at", false); // bios supports HD floppies
+	ISA8_SLOT(config, "isa3", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "lpt", false);
+	ISA8_SLOT(config, "isa4", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "com", false);
+	ISA8_SLOT(config, "isa5", XTAL(14'318'181)/3, "mb:isa", pc_isa8_cards, "xtide", false);
 
-	/* keyboard */
+	// the boards have an AT to XT keyboard converter
 	pc_kbdc_device &kbd(PC_KBDC(config, "kbd", pc_xt_keyboards, STR_KBD_IBM_PC_XT_83));
-	kbd.out_clock_cb().set("mb", FUNC(ibm5160_mb_device::keyboard_clock_w));
-	kbd.out_data_cb().set("mb", FUNC(ibm5160_mb_device::keyboard_data_w));
+	kbd.out_clock_cb().set("mb", FUNC(fe2010_device::keyboard_clock_w));
+	kbd.out_data_cb().set("mb", FUNC(fe2010_device::keyboard_data_w));
 
-	/* internal ram */
 	RAM(config, RAM_TAG).set_default_size("640K").set_extra_options("512K");
 }
 
+/*
+    Port 61h (README of https://github.com/skiselev/xi_8088):
+    write: bit 0 timer 2 gate, bit 1 speaker, bit 2 turbo, bit 3 I/O check NMI enable (0 then 1 clears it)
+    read:  bits 0-3 as written, bit 4 toggles with every refresh pulse of timer 1 (15 us),
+           bit 5 timer 2 output, bit 6 I/O check NMI status, bit 7 parity (always 0)
+*/
+
+void xi8088_state::machine_start()
+{
+	pc_state::machine_start();
+
+	save_item(NAME(m_portb));
+	save_item(NAME(m_refresh));
+	save_item(NAME(m_iochck));
+}
+
+void xi8088_state::machine_reset()
+{
+	m_portb = 0;
+	m_iochck = false;
+	m_mb->m_pit8253->write_gate2(0);
+	m_mb->pc_speaker_set_spkrdata(0);
+	update_cpu_clock();
+}
+
+void xi8088_state::update_cpu_clock()
+{
+	// turbo clock comes from an oscillator on the 8284 EFI input, up to 13.33 MHz on the Xi 8088
+	m_maincpu->set_unscaled_clock(BIT(m_portb, 2) ? XTAL(24'000'000) / 3 : XTAL(14'318'181) / 3);
+}
+
+u8 xi8088_state::portb_r()
+{
+	return (m_portb & 0x0f) | (m_refresh ? 0x10 : 0) | (m_mb->pit_out2() ? 0x20 : 0) | (m_iochck ? 0x40 : 0);
+}
+
+void xi8088_state::portb_w(u8 data)
+{
+	u8 const old = m_portb;
+	m_portb = data & 0x0f;
+
+	m_mb->m_pit8253->write_gate2(BIT(data, 0));
+	m_mb->pc_speaker_set_spkrdata(BIT(data, 1));
+	if (BIT(old ^ data, 2))
+		update_cpu_clock();
+	if (!BIT(data, 3))
+		m_iochck = false;
+}
+
+void xi8088_state::iochck_w(int state)
+{
+	if (!state && BIT(m_portb, 3) && !m_iochck)
+	{
+		m_iochck = true;
+		m_maincpu->pulse_input_line(INPUT_LINE_NMI, attotime::zero);
+	}
+}
+
+void xi8088_state::pit_out1_w(int state)
+{
+	if (state)
+		m_refresh ^= 1;
+}
+
+void xi8088_state::rtc_addr_w(u8 data)
+{
+	// bit 7 masks NMI like on the AT
+	m_mb->nmi_enable_w(BIT(data, 7) ? 0x00 : 0x80);
+	m_rtc->address_w(data & 0x7f);
+}
+
+void xi8088_state::xi8088_io(address_map &map)
+{
+	map.unmap_value_high();
+	map(0x0000, 0x00ff).m(m_mb, FUNC(pc_noppi_mb_device::map));
+	map(0x0060, 0x0060).mirror(0x0e).rw(m_kbdc, FUNC(kbdc8042_device::port60_r), FUNC(kbdc8042_device::port60_w));
+	map(0x0061, 0x0061).mirror(0x02).rw(FUNC(xi8088_state::portb_r), FUNC(xi8088_state::portb_w));
+	map(0x0064, 0x0064).mirror(0x08).rw(m_kbdc, FUNC(kbdc8042_device::port64_r), FUNC(kbdc8042_device::port64_w));
+	map(0x0070, 0x0070).mirror(0x0e).w(FUNC(xi8088_state::rtc_addr_w));
+	map(0x0071, 0x0071).mirror(0x0e).rw(m_rtc, FUNC(ds12885_device::data_r), FUNC(ds12885_device::data_w));
+	map(0x00a0, 0x00a1).mirror(0x1e).rw(m_pic2, FUNC(pic8259_device::read), FUNC(pic8259_device::write));
+}
+
+void xi8088_state::xi8088(machine_config &config)
+{
+	v20_device &maincpu(V20(config, "maincpu", XTAL(14'318'181) / 3));
+	maincpu.set_addrmap(AS_PROGRAM, &xi8088_state::pc8_flash_map);
+	maincpu.set_addrmap(AS_IO, &xi8088_state::xi8088_io);
+	maincpu.set_irq_acknowledge_callback("mb:pic8259", FUNC(pic8259_device::inta_cb));
+
+	pc_noppi_mb_device &mb(PCNOPPI_MOTHERBOARD(config, m_mb));
+	mb.set_cputag(m_maincpu);
+	mb.int_callback().set_inputline(m_maincpu, 0);
+	mb.nmi_callback().set_inputline(m_maincpu, INPUT_LINE_NMI);
+
+	// the master PIC cascades to the slave on IRQ2, the ISA bus IRQ2 line is routed to IRQ9
+	pic8259_device &pic1(*mb.subdevice<pic8259_device>("pic8259"));
+	pic1.in_sp_callback().set_constant(1);
+	pic1.read_slave_ack_callback().set([this] (offs_t offset) -> u8 { return (offset == 2) ? m_pic2->acknowledge() : 0x00; });
+
+	PIC8259(config, m_pic2);
+	m_pic2->out_int_callback().set(pic1, FUNC(pic8259_device::ir2_w));
+	m_pic2->in_sp_callback().set_constant(0);
+
+	isa8_device &isa(*mb.subdevice<isa8_device>("isa"));
+	isa.irq2_callback().set(m_pic2, FUNC(pic8259_device::ir1_w));
+	isa.iochck_callback().set(FUNC(xi8088_state::iochck_w));
+
+	mb.subdevice<pit8253_device>("pit8253")->out_handler<1>().append(FUNC(xi8088_state::pit_out1_w));
+
+	DS12885(config, m_rtc, 32.768_kHz_XTAL);
+	m_rtc->irq().set(m_pic2, FUNC(pic8259_device::ir0_w));
+	m_rtc->set_century_index(0x32);
+	m_rtc->set_24hrs(true);
+
+	KBDC8042(config, m_kbdc);
+	m_kbdc->set_keyboard_type(kbdc8042_device::KBDC8042_PS2);
+	m_kbdc->set_interrupt_type(kbdc8042_device::KBDC8042_DOUBLE);
+	m_kbdc->system_reset_callback().set_inputline(m_maincpu, INPUT_LINE_RESET);
+	m_kbdc->input_buffer_full_callback().set("mb:pic8259", FUNC(pic8259_device::ir1_w));
+	m_kbdc->input_buffer_full_mouse_callback().set(m_pic2, FUNC(pic8259_device::ir4_w));
+	m_kbdc->set_keyboard_tag("at_keyboard");
+	m_kbdc->input_port_callback().set([this] () -> u8 { return 0xa0 | m_display->read(); });
+
+	at_keyboard_device &at_keyb(AT_KEYB(config, "at_keyboard", pc_keyboard_device::KEYBOARD_TYPE::AT, 1));
+	at_keyb.keypress().set(m_kbdc, FUNC(kbdc8042_device::keyboard_w));
+
+	ISA8_SLOT(config, "isa1", XTAL(14'318'181) / 3, "mb:isa", pc_isa8_cards, "vga", false);
+	ISA8_SLOT(config, "isa2", XTAL(14'318'181) / 3, "mb:isa", pc_isa8_cards, "fdc_at", false); // bios supports HD floppies
+	ISA8_SLOT(config, "isa3", XTAL(14'318'181) / 3, "mb:isa", pc_isa8_cards, "lpt", false);
+	ISA8_SLOT(config, "isa4", XTAL(14'318'181) / 3, "mb:isa", pc_isa8_cards, "com", false);
+	ISA8_SLOT(config, "isa5", XTAL(14'318'181) / 3, "mb:isa", pc_isa8_cards, "xtide", false);
+
+	RAM(config, RAM_TAG).set_default_size("640K").set_extra_options("512K");
+}
+
+// the BIOS reads the display type from input port bit 6 of the keyboard controller
+static INPUT_PORTS_START( xi8088 )
+	PORT_START("DISPLAY")
+	PORT_CONFNAME( 0x40, 0x40, "Display type" )
+	PORT_CONFSETTING(    0x00, "Monochrome" )
+	PORT_CONFSETTING(    0x40, "Color" )
+INPUT_PORTS_END
+
 ROM_START( sergeysxt )
 	ROM_REGION(0x20000, "bios", 0)
+	// v0.7c doesn't restore DS after initializing extension ROMs (fixed in v0.7e), with the IBM VGA BIOS it loses the mouse and crashes on boot
 	ROM_SYSTEM_BIOS(0, "v0.7c", "v0.7c")
 	ROMX_LOAD( "bios-0.7c.bin", 0x00000, 0x20000, CRC(bbc87eea) SHA1(2d7445cbbae87e6be860c063aceed34085718caf), ROM_BIOS(0))
 	ROM_SYSTEM_BIOS(1, "v0.7e", "v0.7e")
@@ -2196,22 +2560,51 @@ ROM_START( sergeysxt )
 	ROMX_LOAD( "bios-0.8.1-128k-1.0.bin", 0x00000, 0x20000, CRC(6ebda8be) SHA1(b3291da7c0d43f06b2e9f46cb9a4fe0cb9ee8d56), ROM_BIOS(3))
 	ROM_SYSTEM_BIOS(4, "v0.9", "v0.9")
 	ROMX_LOAD( "bios-0.9-128k-1.0.bin", 0x00000, 0x20000, CRC(2010ff32) SHA1(b89a7a0ddb4686bfe17f122cd14e29ae0c121c7e), ROM_BIOS(4))
+	ROM_SYSTEM_BIOS(5, "v1.0.0", "v1.0.0")
+	ROMX_LOAD( "bios-sergey-xt-noide-1.0.0.rom", 0x00000, 0x20000, CRC(d27c411c) SHA1(c84ca46b951efdc7efa7bbeff945a64a161818c0), ROM_BIOS(5))
+	ROM_SYSTEM_BIOS(6, "v1.0.1", "v1.0.1")
+	ROMX_LOAD( "bios-sergey-xt-noide-1.0.1.rom", 0x00000, 0x20000, CRC(04ebfb1d) SHA1(f69c893f6d22b56a7f3098ab50d00c729b369b45), ROM_BIOS(6))
+	ROM_SYSTEM_BIOS(7, "v1.0.2", "v1.0.2")
+	ROMX_LOAD( "bios-sergey-xt-noide-1.0.2.rom", 0x00000, 0x20000, CRC(019ef305) SHA1(9f43abac1e518a20fed1dc2439cc36ccecab4ae2), ROM_BIOS(7))
+	// NVRAM defaults as written by the BIOS after a checksum error: one 1.44 MB drive, color display
+	ROM_REGION(0x80, "rtc", ROMREGION_ERASE00)
+	ROM_FILL(0x10, 1, 0x40)
+	ROM_FILL(0x14, 1, 0x21)
+	ROM_FILL(0x2f, 1, 0x61)
 ROM_END
 
 
 ROM_START( xiprocessor )
-	ROM_REGION(0x20000, "bios", 0)
+	ROM_REGION(0x20000, "bios", 0) // board version 2.0 inverts flash A16, the BIOS is in the first half of the images
 	ROM_SYSTEM_BIOS(0, "v0.7e", "v0.7e")
-	ROMX_LOAD( "bios-0.7e-128k-2.0.bin", 0x00000, 0x20000, CRC(ad041c73) SHA1(d9186cbcd98aa98e24efacdfa6c39b8666ba01eb), ROM_BIOS(0))
+	ROMX_LOAD( "bios-0.7e-128k-2.0.bin", 0x10000, 0x10000, CRC(ad041c73) SHA1(d9186cbcd98aa98e24efacdfa6c39b8666ba01eb), ROM_BIOS(0))
+	ROM_CONTINUE( 0x00000, 0x10000 )
 	ROM_SYSTEM_BIOS(1, "v0.8", "v0.8")
-	ROMX_LOAD( "bios-0.8-128k-2.0.bin", 0x00000, 0x20000, CRC(b75ebdf5) SHA1(f03bd56378535074a29612e0eadaa0257d77bb9f), ROM_BIOS(1))
+	ROMX_LOAD( "bios-0.8-128k-2.0.bin", 0x10000, 0x10000, CRC(b75ebdf5) SHA1(f03bd56378535074a29612e0eadaa0257d77bb9f), ROM_BIOS(1))
+	ROM_CONTINUE( 0x00000, 0x10000 )
 	ROM_SYSTEM_BIOS(2, "v0.8.1", "v0.8.1")
-	ROMX_LOAD( "bios-0.8.1-128k-2.0.bin", 0x00000, 0x20000, CRC(5cb8ecd2) SHA1(1f9a9d35861480b19459f8ab48c459c77c7b97de), ROM_BIOS(2))
+	ROMX_LOAD( "bios-0.8.1-128k-2.0.bin", 0x10000, 0x10000, CRC(5cb8ecd2) SHA1(1f9a9d35861480b19459f8ab48c459c77c7b97de), ROM_BIOS(2))
+	ROM_CONTINUE( 0x00000, 0x10000 )
 	ROM_SYSTEM_BIOS(3, "v0.9", "v0.9")
-	ROMX_LOAD( "bios-0.9-128k-2.0.bin", 0x00000, 0x20000, CRC(e7334d76) SHA1(fb4025accb47f191bc9b526fe5f050c929868ca8), ROM_BIOS(3))
+	ROMX_LOAD( "bios-0.9-128k-2.0.bin", 0x10000, 0x10000, CRC(e7334d76) SHA1(fb4025accb47f191bc9b526fe5f050c929868ca8), ROM_BIOS(3))
+	ROM_CONTINUE( 0x00000, 0x10000 )
+	ROM_SYSTEM_BIOS(4, "v1.0.0", "v1.0.0")
+	ROMX_LOAD( "bios-xi8088-noide-1.0.0.rom", 0x10000, 0x10000, CRC(772a06ea) SHA1(ca2e47691d7bf0e255bac560d6ff32720e451330), ROM_BIOS(4))
+	ROM_CONTINUE( 0x00000, 0x10000 )
+	ROM_SYSTEM_BIOS(5, "v1.0.1", "v1.0.1")
+	ROMX_LOAD( "bios-xi8088-noide-1.0.1.rom", 0x10000, 0x10000, CRC(8e79af39) SHA1(26a55271f48a83b0884299be97a96e53f813a429), ROM_BIOS(5))
+	ROM_CONTINUE( 0x00000, 0x10000 )
+	ROM_SYSTEM_BIOS(6, "v1.0.2", "v1.0.2")
+	ROMX_LOAD( "bios-xi8088-noide-1.0.2.rom", 0x10000, 0x10000, CRC(21ba83a1) SHA1(2fe5a29e7c884497d854a601f31838235e0f3b7b), ROM_BIOS(6))
+	ROM_CONTINUE( 0x00000, 0x10000 )
+	// NVRAM defaults as written by the BIOS after a checksum error: one 1.44 MB drive, color display
+	ROM_REGION(0x80, "rtc", ROMREGION_ERASE00)
+	ROM_FILL(0x10, 1, 0x40)
+	ROM_FILL(0x14, 1, 0x21)
+	ROM_FILL(0x2f, 1, 0x61)
 ROM_END
 
-ROM_START( micro88 ) // constant beep but boots, keyboard not working
+ROM_START( micro88 ) // v0.9.2 needs a video card with its own BIOS, with CGA or MDA it reports EGA/VGA and boot fails
 	ROM_REGION(0x20000, "bios", 0)
 	ROM_SYSTEM_BIOS(0, "v0.9.2", "v0.9.2")
 	ROMX_LOAD( "bios-0.9.2.bin", 0x10000, 0x10000, CRC(ce2da51b) SHA1(c6f7935464369502e42b42768c09e5a115c79d44), ROM_BIOS(0))
@@ -2228,15 +2621,30 @@ ROM_START( micro88 ) // constant beep but boots, keyboard not working
 	ROM_SYSTEM_BIOS(4, "0.9.6", "v0.9.6")
 	ROMX_LOAD( "bios-0.9.6.bin", 0x10000, 0x10000, CRC(8ba6dfc5) SHA1(0652a131268853ac44284c334f340018d4e8659c), ROM_BIOS(4))
 	ROM_IGNORE(0x10000)
+	ROM_SYSTEM_BIOS(5, "0.9.8", "v0.9.8")
+	ROMX_LOAD( "bios-0.9.8.bin", 0x10000, 0x10000, CRC(d9d5d022) SHA1(ee0ff885e854ae968d1b7b51a8ed76b331fe5857), ROM_BIOS(5))
+	ROM_IGNORE(0x10000)
+	ROM_SYSTEM_BIOS(6, "0.9.9", "v0.9.9")
+	ROMX_LOAD( "bios-0.9.9.bin", 0x10000, 0x10000, CRC(5c509970) SHA1(55390ae43fbe1a7e1f5abf81c2491edc2c193bf0), ROM_BIOS(6))
+	ROM_IGNORE(0x10000)
+	ROM_SYSTEM_BIOS(7, "1.0.0", "v1.0.0")
+	ROMX_LOAD( "bios-micro8088-noide-1.0.0.rom", 0x10000, 0x10000, CRC(faeeda7a) SHA1(88865a5cb927ff33a11b35e6a3909f35f8bafa7a), ROM_BIOS(7))
+	ROM_IGNORE(0x10000)
+	ROM_SYSTEM_BIOS(8, "1.0.1", "v1.0.1")
+	ROMX_LOAD( "bios-micro8088-noide-1.0.1.rom", 0x10000, 0x10000, CRC(a1ed6e6b) SHA1(ab63629f3b8f7054759ae3c6c1f4d957acc6779f), ROM_BIOS(8))
+	ROM_IGNORE(0x10000)
+	ROM_SYSTEM_BIOS(9, "1.0.2", "v1.0.2")
+	ROMX_LOAD( "bios-micro8088-noide-1.0.2.rom", 0x10000, 0x10000, CRC(7e237a2a) SHA1(2446cc252c7314a11ced1a53bdee33373a35fc20), ROM_BIOS(9))
+	ROM_IGNORE(0x10000)
 ROM_END
 
 
-ROM_START( mononuxt ) // constant beep but boots, keyboard not working
+ROM_START( mononuxt ) // FIXME: onboard CompactFlash interface at 300h, onboard TVGA9000i
 	ROM_REGION(0x20000, "bios", 0) // These systems have a CF card slot onboard and include the XT-IDE BIOS in the system BIOS
 	ROM_LOAD( "micro8088_bios_0.9.6_plus_xt-ide-cf.bin", 0x00000, 0x20000, CRC(d58f2a1a) SHA1(01b0d75b0ee991c544b9cf40019a358287cafab0))
 ROM_END
 
-ROM_START( mononuxt2 ) // constant beep but boots, keyboard not working
+ROM_START( mononuxt2 ) // FIXME: onboard CompactFlash interface at 300h, RTC, PS/2 mouse
 	ROM_REGION(0x20000, "bios", 0) // first half is V20 compatible, second half 8088/V20 compatible. Other versions can be built
 	ROM_LOAD( "nuxt_128k image_0.9.8_hybrid.bin", 0x00000, 0x20000, CRC(ca22cc53) SHA1(57e04285ca7920afe38366c90d6f0359b398367b))
 ROM_END
@@ -2478,8 +2886,8 @@ COMP( 198?, juko16,         ibm5150, 0,      juko16,         pccga,    pc_state,
 COMP( 1985, kaypro16,       ibm5150, 0,      kaypro16,       pccga,    pc_state, empty_init,    "Kaypro Corporation",              "Kaypro 16",             0 )
 COMP( 198?, kaypropc,       ibm5150, 0,      pccga,          pccga,    pc_state, empty_init,    "Kaypro Corporation",              "PC",                    MACHINE_NOT_WORKING )
 COMP( 198?, kyoxt,          ibm5150, 0,      pccga,          pccga,    pc_state, empty_init,    "Kyocera",                         "XT",                    MACHINE_NOT_WORKING )
-COMP( 198?, ledgmodd,       ibm5150, 0,      pccga,          pccga,    pc_state, empty_init,    "Leading Edge Hardware Products, Inc.", "Model D",          MACHINE_NOT_WORKING )
-COMP( 198?, ledgmodm,       ibm5150, 0,      siemens,        pccga,    pc_state, empty_init,    "Leading Edge Hardware Products, Inc.", "Model M",          MACHINE_NOT_WORKING )
+COMP( 198?, ledgmodd,       ibm5150, 0,      ledgmodd,       pccga,    pc_state, empty_init,    "Leading Edge Hardware Products, Inc.", "Model D",          MACHINE_NOT_WORKING )
+COMP( 198?, ledgmodm,       ibm5150, 0,      ledgmodm,       ledgmodm, ledgmodm_state, empty_init,    "Leading Edge Hardware Products, Inc.", "Model M",          MACHINE_NOT_WORKING )
 COMP( 198?, mpx16,          ibm5150, 0,      pccga,          pccga,    pc_state, empty_init,    "Micromint",                       "MPX-16",                MACHINE_NOT_WORKING )
 COMP( 198?, mpu9088vf,      ibm5150, 0,      pccga,          pccga,    pc_state, empty_init,    "MY-COM",                          "MPU-9088-VF",           MACHINE_NOT_WORKING )
 COMP( 1985, ncrpc4i,        ibm5150, 0,      ncrpc4i,        pccga,    pc_state, empty_init,    "NCR",                             "PC4i",                  MACHINE_NOT_WORKING )
@@ -2507,8 +2915,8 @@ COMP( 1987, zdsupers,       ibm5150, 0,      zenith,         pccga,    pc_state,
 COMP( 198?, zdz150,         ibm5150, 0,      zenith,         pccga,    pc_state, empty_init,    "Zenith Data Systems",             "Z-150 Series",          0 )
 COMP( 198?, zdz160,         ibm5150, 0,      zenith,         pccga,    pc_state, empty_init,    "Zenith Data Systems",             "Z-160 Series",          0 )
 COMP( 1987, zdz180,         ibm5150, 0,      zenith,         pccga,    pc_state, empty_init,    "Zenith Data Systems",             "Z-180 Series",          MACHINE_NOT_WORKING )
-COMP( 2010, sergeysxt,      ibm5150, 0,      modernxt,       pccga,    pc_state, empty_init,    "Sergey Kiselev",                  "Sergey's XT",           MACHINE_NOT_WORKING )
-COMP( 2012, xiprocessor,    ibm5150, 0,      modernxt,       pccga,    pc_state, empty_init,    "Sergey Kiselev",                  "Xi processor board",    MACHINE_NOT_WORKING )
-COMP( 2017, micro88,        ibm5150, 0,      modernxt,       pccga,    pc_state, empty_init,    "Sergey Kiselev",                  "Micro 8088",            MACHINE_NOT_WORKING )
-COMP( 2019, mononuxt,       ibm5150, 0,      modernxt,       pccga,    pc_state, empty_init,    "Monotech",                        "NuXT",                  MACHINE_NOT_WORKING )
-COMP( 2020, mononuxt2,      ibm5150, 0,      modernxt,       pccga,    pc_state, empty_init,    "Monotech",                        "NuXT v2",               MACHINE_NOT_WORKING )
+COMP( 2010, sergeysxt,      ibm5150, 0,      xi8088,         xi8088,   xi8088_state, empty_init,    "Sergey Kiselev",                  "Sergey's XT",           MACHINE_NOT_WORKING )
+COMP( 2012, xiprocessor,    ibm5150, 0,      xi8088,         xi8088,   xi8088_state, empty_init,    "Sergey Kiselev",                  "Xi processor board",    MACHINE_NOT_WORKING )
+COMP( 2017, micro88,        ibm5150, 0,      micro88,        pccga,    pc_state, empty_init,    "Sergey Kiselev",                  "Micro 8088",            MACHINE_NOT_WORKING )
+COMP( 2019, mononuxt,       ibm5150, 0,      micro88,        pccga,    pc_state, empty_init,    "Monotech",                        "NuXT",                  MACHINE_NOT_WORKING )
+COMP( 2020, mononuxt2,      ibm5150, 0,      micro88,        pccga,    pc_state, empty_init,    "Monotech",                        "NuXT v2",               MACHINE_NOT_WORKING )

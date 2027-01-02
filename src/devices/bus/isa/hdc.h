@@ -60,6 +60,7 @@ protected:
 	void execute_readsbuff();
 	void execute_write();
 	void execute_writesbuff();
+	void execute_format(bool whole_drive);
 	void get_drive();
 	void get_chsn();
 	bool test_ready();
@@ -196,9 +197,21 @@ protected:
 	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 };
 
+// on-board XTA interface whose WD IDE Superbios is part of the system BIOS
+class isa8_xta_onboard_device : public isa8_hdc_device
+{
+public:
+	isa8_xta_onboard_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
+
+protected:
+	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD { return nullptr; }
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
+};
+
 // device type definition
-DECLARE_DEVICE_TYPE(ISA8_HDC,        isa8_hdc_device)
-DECLARE_DEVICE_TYPE(ISA8_HDC_EC1841, isa8_hdc_ec1841_device)
-DECLARE_DEVICE_TYPE(ISA8_MC0109A,    isa8_mc0109a_device)
+DECLARE_DEVICE_TYPE(ISA8_HDC,          isa8_hdc_device)
+DECLARE_DEVICE_TYPE(ISA8_HDC_EC1841,   isa8_hdc_ec1841_device)
+DECLARE_DEVICE_TYPE(ISA8_MC0109A,      isa8_mc0109a_device)
+DECLARE_DEVICE_TYPE(ISA8_XTA_ONBOARD,  isa8_xta_onboard_device)
 
 #endif // MAME_BUS_ISA_HDC_H

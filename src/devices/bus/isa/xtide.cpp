@@ -168,12 +168,17 @@ static INPUT_PORTS_START( xtide_port )
 	PORT_DIPSETTING(    0x04, "IRQ 4" )
 	PORT_DIPSETTING(    0x05, "IRQ 5" )
 	PORT_DIPSETTING(    0x07, "IRQ 7" )
+
+	PORT_START("EEPROM_WE")
+	PORT_CONFNAME( 0x01, 0x01, "EEPROM write enable (JP2)")
+	PORT_CONFSETTING(    0x00, DEF_STR( Off ) )
+	PORT_CONFSETTING(    0x01, DEF_STR( On ) )
 INPUT_PORTS_END
 
 ROM_START( xtide )
 	ROM_REGION(0x02000,"eeprom", 0)
 
-	ROM_DEFAULT_BIOS("xub200b3xt")
+	ROM_DEFAULT_BIOS("xubr638xt")
 
 	ROM_SYSTEM_BIOS( 0, "xtide_010", "Hargle's BIOS v0.10" )
 	ROMX_LOAD( "oprom.bin,v0.10", 0x000000, 0x002000, CRC(56075ac2) SHA1(f55285a1ed8414c8ddf2364421552e0548cf548f), ROM_BIOS(0) )
@@ -249,6 +254,11 @@ ROM_START( xtide )
 
 	ROM_SYSTEM_BIOS( 24, "xub200b3at", "XTIDE_Universal_BIOS_v2.0.0_beta3 (AT)" )
 	ROMX_LOAD( "ide_at.bin,v2.0.0_beta3", 0x000000, 0x002000, CRC(fc228f41) SHA1(c0053710ebac15284e740889967d73a6657734c7), ROM_BIOS(24) )
+
+	// r638 (2026-06-09) from xtideuniversalbios.org, default configuration,
+	// padded to 8 KB with the checksum byte as XTIDECFG saves it
+	ROM_SYSTEM_BIOS( 25, "xubr638xt", "XTIDE_Universal_BIOS_r638 (XT)" )
+	ROMX_LOAD( "ide_xt.bin,r638", 0x000000, 0x002000, CRC(947f6df5) SHA1(2deb174100977e3300320acd4ed9baf0f8681107), ROM_BIOS(25) )
 ROM_END
 
 //**************************************************************************
@@ -316,13 +326,21 @@ void xtide_device::device_start()
 //  device_reset - device-specific reset
 //-------------------------------------------------
 
+void xtide_device::eeprom_protected_w(offs_t offset, uint8_t data)
+{
+}
+
 void xtide_device::device_reset()
 {
 	int base_address    = ((ioport("BIOS_BASE")->read() & 0x0F) * 16 * 1024) + 0xC0000;
 	int io_address      = ((ioport("IO_ADDRESS")->read() & 0x0F) * 0x20) + 0x200;
 	m_irq_number        = (ioport("IRQ")->read() & 0x07);
 
-	m_isa->install_memory(base_address, base_address + 0x1fff, read8m_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::read)), write8sm_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::write)));
+	// without JP2 the EEPROM can't be written (some BIOSes write into the option ROM area by mistake)
+	if (ioport("EEPROM_WE")->read())
+		m_isa->install_memory(base_address, base_address + 0x1fff, read8m_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::read)), write8sm_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::write)));
+	else
+		m_isa->install_memory(base_address, base_address + 0x1fff, read8m_delegate(*m_eeprom, FUNC(eeprom_parallel_28xx_device::read)), write8sm_delegate(*this, FUNC(xtide_device::eeprom_protected_w)));
 	m_isa->install_device(io_address, io_address + 0xf, read8sm_delegate(*this, FUNC(xtide_device::read)), write8sm_delegate(*this, FUNC(xtide_device::write)));
 
 	//logerror("xtide_device::device_reset(), bios_base=0x%5X to 0x%5X, I/O=0x%3X, IRQ=%d\n",base_address,base_address + (16*1024)  -1 ,io_address,irq);

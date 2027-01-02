@@ -84,6 +84,7 @@ msm6242_device::msm6242_device(const machine_config &mconfig, device_type type, 
 	: device_t(mconfig, type, tag, owner, clock)
 	, device_rtc_interface(mconfig, *this)
 	, m_default_24h(true)
+	, m_year0(0)
 	, m_out_int_handler(*this)
 {
 }
@@ -506,11 +507,11 @@ u8 msm6242_device::read(offs_t offset)
 			break;
 
 		case MSM6242_REG_Y1:
-			result = get_clock_nibble(RTC_YEAR, false);
+			result = ((get_clock_register(RTC_YEAR) + 100 - m_year0) % 100) % 10;
 			break;
 
 		case MSM6242_REG_Y10:
-			result = get_clock_nibble(RTC_YEAR, true);
+			result = ((get_clock_register(RTC_YEAR) + 100 - m_year0) % 100) / 10;
 			break;
 
 		case MSM6242_REG_W:
@@ -547,7 +548,7 @@ void msm6242_device::write(offs_t offset, u8 data)
 	int hour = get_clock_register(RTC_HOUR);
 	int day = get_clock_register(RTC_DAY);
 	int month = get_clock_register(RTC_MONTH);
-	int year = get_clock_register(RTC_YEAR);
+	int year = (get_clock_register(RTC_YEAR) + 100 - m_year0) % 100; // as counted by the chip
 	int day_of_week = get_clock_register(RTC_DAY_OF_WEEK);
 	bool time_changed = false;
 
@@ -685,7 +686,7 @@ void msm6242_device::write(offs_t offset, u8 data)
 
 	if (time_changed)
 	{
-		set_time(false, year, month, day, day_of_week, hour, minute, second);
+		set_time(false, (year + m_year0) % 100, month, day, day_of_week, hour, minute, second);
 		m_tick = 0; // Clear internal sub-second fraction ticks on host write
 		m_last_update_time = current_time();
 	}
