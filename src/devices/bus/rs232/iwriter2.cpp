@@ -13,6 +13,9 @@
     The EC-A041's printer logic is not documented; its model here is derived
     from the firmware (ROMREV 04).  Crystal frequency not verified.
 
+    ROM dump by Renée Harke (https://reneeharke.com/roms.html), from the
+    "new" logic board, the one that supports the optical paper sensor.
+
       0000-7fff   ROM
       8000-9fff   option card (AppleTalk, 32K buffer), not emulated
       a000-a0ff   RAM, dot column ring buffer read by the carriage engine
@@ -179,6 +182,7 @@ private:
 
 ROM_START( iwriter2 )
 	ROM_REGION(0x8000, "maincpu", 0)
+	// TEC 7247-A137 EC-A137 8706EB1 JAPAN (c) '85 Apple Computer, Inc., IC11, soldered
 	ROM_LOAD("iwriter2.bin", 0x0000, 0x8000, CRC(8f5d3363) SHA1(e7dee1661cd0fa72350b32a60abd4625a4f3ccff))
 ROM_END
 
