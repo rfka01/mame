@@ -104,6 +104,10 @@ void w83977tf_device::uart_unmap_installed()
 		m_uart_installed[i] = false;
 		m_uart_cached_address[i] = 0;
 	}
+	if (m_lpt_installed)
+		m_isa->unmap_device(m_lpt_cached_address, m_lpt_cached_address + 3);
+	m_lpt_installed = false;
+	m_lpt_cached_address = 0;
 }
 
 void w83977tf_device::device_reset()
@@ -234,15 +238,27 @@ void w83977tf_device::remap(int space_id, offs_t start, offs_t end)
 			}
 		}
 
+		// same for the parallel port: a deactivated or moved LPT must stop answering, the
+		// Award PnP BIOS probes the range with the port off and else reports a conflict
+		bool const lpt_install = (m_activate[1] & 1) && (m_lpt_address & 0xf00);
+		if (m_lpt_installed && (!lpt_install || (m_lpt_cached_address != m_lpt_address)))
+		{
+			m_isa->unmap_device(m_lpt_cached_address, m_lpt_cached_address + 3);
+			m_lpt_installed = false;
+			m_lpt_cached_address = 0;
+		}
+
 		if (m_activate[0] & 1)
 		{
 			m_isa->install_device(m_fdc_address, m_fdc_address + 7, *m_fdc, &n82077aa_device::map);
 		}
 
 		// can't map below 0x100
-		if (m_activate[1] & 1 && m_lpt_address & 0xf00)
+		if (lpt_install)
 		{
 			m_isa->install_device(m_lpt_address, m_lpt_address + 3, *m_lpt, &pc_lpt_device::isa_map);
+			m_lpt_installed = true;
+			m_lpt_cached_address = m_lpt_address;
 		}
 
 		// after the FDC, which the BIOS can map at 0x3f8 transiently while it writes the FDC base;

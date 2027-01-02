@@ -120,6 +120,8 @@ private:
 	bool m_uart_irq_driven[2]{};
 	u16 m_uart_cached_address[2]{};
 	bool m_uart_installed[2]{};
+	u16 m_lpt_cached_address = 0;
+	bool m_lpt_installed = false;
 	u16 m_gpio1_address;
 
 	void uart_reconcile_irq(int index);
