@@ -3379,6 +3379,8 @@ if BUSES["ISA"] then
 		MAME_DIR .. "src/devices/bus/isa/bt54x.h",
 		MAME_DIR .. "src/devices/bus/isa/cga.cpp",
 		MAME_DIR .. "src/devices/bus/isa/cga.h",
+		MAME_DIR .. "src/devices/bus/isa/cga_comp.cpp",
+		MAME_DIR .. "src/devices/bus/isa/cga_comp.h",
 		MAME_DIR .. "src/devices/bus/isa/chessmdr.cpp",
 		MAME_DIR .. "src/devices/bus/isa/chessmdr.h",
 		MAME_DIR .. "src/devices/bus/isa/chessmsr.cpp",

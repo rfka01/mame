@@ -6,6 +6,7 @@
 #pragma once
 
 #include "isa.h"
+#include "cga_comp.h"
 #include "video/mc6845.h"
 #include "emupal.h"
 #include "screen.h"
@@ -80,6 +81,55 @@ public:
 	uint8_t   *m_chr_gen;
 	uint8_t   m_vsync;
 	uint8_t   m_hsync;
+	int     m_de = 0;
+	static constexpr int VSYNC_TO_DISPLAY = 22;
+
+	// Raster beam renderer, used for the IBM CGA: the picture is built from
+	// the CRTC's display enable periods as they happen, at the 14.318 MHz dot
+	// clock, so changes of the CRTC, mode and colour registers in the middle of
+	// a scanline (8088 MPH, Area 5150) show where they would on a monitor.
+	// The composite output is decoded from the CGA's chroma and intensity
+	// signals like an NTSC monitor would.
+	static constexpr int LINE_HDOTS = 1024;      // dot clocks kept per scanline (912 in the BIOS modes)
+	static constexpr int HSYNC_TO_DISPLAY = 192; // dot clocks from HSYNC to the first displayed character in the BIOS modes
+	static constexpr int BORDER_W = 40;          // overscan shown left and right of the BIOS picture, in dot clocks
+	static constexpr int BORDER_H = 20;          // and above and below it, in lines
+	static constexpr int VISIBLE_W = 640 + 2 * BORDER_W;
+	static constexpr int VISIBLE_H = 200 + 2 * BORDER_H;
+	bool    m_beam = false;
+	attotime m_line_start;
+	int     m_h_done = 0;
+	int     m_line_phase = 0;
+	int     m_hsync_width = 160;   // dot clocks of the last HSYNC pulse  // carrier phase (dot clocks modulo 4) at the start of the line
+	int     m_seg_h0 = 0;
+	uint16_t m_seg_ma = 0;
+	uint8_t m_seg_ra = 0;
+	int     m_seg_cursor = -1;
+	int     m_char_index = -1;
+	uint8_t m_char_pixels[16];
+	std::vector<uint8_t> m_linebuf;
+	std::vector<uint32_t> m_composite_line;
+	cga_composite_filter m_composite;
+	bitmap_rgb32 m_bitmap;
+	bool beam_mode() const;
+	int beam_position() const;
+	int beam_position_at(const attotime &t) const;
+	void beam_catch_up();
+	void beam_catch_up_to(int h);
+	uint8_t beam_border() const;
+	device_execute_interface *m_cpu = nullptr;
+	int vram_wait();
+	void vram_flush();
+	// a CPU write the CGA carries out in its access slot, after the wait states
+	bool     m_vram_pending = false;
+	uint16_t m_vram_pending_addr = 0;
+	uint8_t  m_vram_pending_data = 0;
+	attotime m_vram_pending_time;
+	uint8_t vram_r(offs_t offset);
+	void vram_w(offs_t offset, uint8_t data);
+	void beam_char(int index, int char_hdots);
+	void beam_line_out(int y);
+	void de_changed(int state);
 	size_t  m_vram_size;
 	std::vector<uint8_t> m_vram;
 	bool    m_superimpose;

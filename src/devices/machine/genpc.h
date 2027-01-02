@@ -24,6 +24,8 @@
 #include "bus/isa/isa_cards.h"
 
 
+class i8088mc_device;
+
 class pc_noppi_mb_device : public device_t
 {
 public:
@@ -67,6 +69,7 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
+	virtual void device_reset_after_children() override ATTR_COLD;
 
 	void pic_int_w(int state);
 
@@ -77,6 +80,7 @@ protected:
 	void pc_ppi_portb_w(uint8_t data);
 
 	required_device<cpu_device>             m_maincpu;
+	i8088mc_device *m_cx = nullptr;   // a cycle exact 8088: the DMA logic runs with its bus clock
 public:
 	required_device<pic8259_device>         m_pic8259;
 	required_device<pit8253_device>         m_pit8253;
@@ -93,6 +97,8 @@ protected:
 
 	uint8_t m_pit_out1;
 	uint8_t m_pit_out2;
+
+	bool nmi_enabled() const { return m_nmi_enabled; }
 
 	uint8_t m_ppi_portc_switch_high;
 	uint8_t m_ppi_keyboard_clear;
@@ -128,6 +134,18 @@ private:
 	int8_t  m_dma_channel;
 	uint8_t m_dma_offset[4];
 	bool    m_cur_eop;
+
+	// With a cycle exact 8088, the 8237 and the logic that hands it the bus run with the
+	// clock of the 8088 (they share it on the board), from the 8088's bus clock callback.
+	int cx_bus_clock(uint8_t status);
+	void cx_u73_set();
+
+	bool    m_cx_hold;          // U98 Q3: hold request taken with the status lines passive
+	bool    m_cx_holda;         // U67: HLDA to the 8237
+	bool    m_cx_aen;           // U98 Q0: AEN
+	bool    m_cx_dma_wait;      // U98 Q1: -DMA WAIT active
+	bool    m_cx_hrq;           // HRQ of the 8237
+	bool    m_cx_dack0;         // DACK0 clears U73
 };
 
 DECLARE_DEVICE_TYPE(PCNOPPI_MOTHERBOARD, pc_noppi_mb_device)

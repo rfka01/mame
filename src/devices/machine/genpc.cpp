@@ -9,6 +9,8 @@
 #include "emu.h"
 #include "genpc.h"
 
+#include "cpu/i86/i86.h"
+#include "cpu/i86/i8088mc.h"
 #include "imagedev/cassette.h"
 #include "machine/i8255.h"
 #include "machine/pic8259.h"
@@ -70,6 +72,13 @@ void pc_noppi_mb_device::pc_page_w(offs_t offset, uint8_t data)
 
 void pc_noppi_mb_device::pc_dma_hrq_changed(int state)
 {
+	if (m_cx)
+	{
+		// the bus is handed over on the 8088's clock (cx_bus_clock)
+		m_cx_hrq = state != 0;
+		return;
+	}
+
 	m_maincpu->set_input_line(INPUT_LINE_HALT, state ? ASSERT_LINE : CLEAR_LINE);
 
 	// Assert HLDA
@@ -146,6 +155,17 @@ void pc_noppi_mb_device::pc_dma8237_out_eop(int state)
 template <unsigned Channel>
 void pc_noppi_mb_device::pc_dack_w(int state)
 {
+	if (Channel == 0 && m_cx)
+	{
+		// DACK0 clears U73
+		m_cx_dack0 = !state;
+		if (m_cx_dack0 && m_u73_q2)
+		{
+			m_u73_q2 = 0;
+			m_dma8237->dreq0_w(m_u73_q2);
+		}
+	}
+
 	m_isabus->dack_line_w(Channel, state);
 
 	if (!state)
@@ -189,6 +209,15 @@ void pc_noppi_mb_device::pic_int_w(int state)
 
 void pc_noppi_mb_device::pc_pit8253_out1_changed(int state)
 {
+	if (m_cx)
+	{
+		// the 8088 core can stop on any clock, so it is on the clock of the edge here
+		if (!m_pit_out1 && state)
+			cx_u73_set();
+		m_pit_out1 = state ? 1 : 0;
+		return;
+	}
+
 	// Trigger DMA channel #0
 	if (!m_pit_out1 && state && (m_u73_q2 == 0))
 	{
@@ -196,6 +225,45 @@ void pc_noppi_mb_device::pc_pit8253_out1_changed(int state)
 		m_dma8237->dreq0_w(m_u73_q2);
 	}
 	m_pit_out1 = state ? 1 : 0;
+}
+
+
+//-------------------------------------------------
+//  DMA logic with a cycle exact 8088
+//-------------------------------------------------
+
+void pc_noppi_mb_device::cx_u73_set()
+{
+	if (!m_cx_dack0 && !m_u73_q2)
+	{
+		m_u73_q2 = 1;
+		m_dma8237->dreq0_w(m_u73_q2);
+	}
+}
+
+int pc_noppi_mb_device::cx_bus_clock(uint8_t status)
+{
+	// Sheet 2 of the 5150 logic diagrams, called at the end of every 8088 clock.  U67
+	// latches HOLDA from U98 Q3 with the falling edge inside the clock (it is clocked by
+	// -CLK) and is cleared by HRQ going low.  The rising edge that ends the clock takes
+	// HOLDA into U98 Q0 (AEN), Q0 into Q1 (-DMA WAIT), and into Q3 the hold request from
+	// U5: HRQ with S2-S0 passive and LOCK not asserted.  The 8237 runs on DCLK, which is
+	// CLK in phase (U52, with a 7 ns delay line on its falling edge), so it takes HLDA
+	// with the same edge.  -DMA WAIT pulls READY of the 8284A low at once and lets it go
+	// a clock after it ends.
+	// A bus capture of a 5150 shows this for every refresh: READY goes low two clocks
+	// after the edge that took the request and stays low for six clocks (seven when it
+	// joins the wait state of an I/O cycle).
+	m_cx_holda = m_cx_hrq && (m_cx_holda || m_cx_hold);
+	bool const dma_wait_before = m_cx_dma_wait;
+	m_cx_dma_wait = m_cx_aen;
+	m_cx_aen = m_cx_holda;
+	m_cx_hold = m_cx_hrq && (status & i8088mc_device::BCS_HOLD_EDGE);
+
+	m_dma8237->hack_w(m_cx_holda ? 1 : 0);
+	m_dma8237->clock_tick();
+
+	return (m_cx_dma_wait || dma_wait_before) ? 1 : 0;
 }
 
 
@@ -609,6 +677,19 @@ void pc_noppi_mb_device::device_start()
 
 	m_maincpu->space(AS_PROGRAM).install_ram(0, m_ram->size() - 1, m_ram->pointer());
 
+	// the PC/XT motherboard adds one wait state to every I/O bus cycle
+	if (i8086_cpu_device *const cpu = dynamic_cast<i8086_cpu_device *>(m_maincpu.target()))
+		cpu->set_io_wait_states(1);
+	m_cx = dynamic_cast<i8088mc_device *>(m_maincpu.target());
+	m_cx_hold = m_cx_holda = m_cx_aen = m_cx_dma_wait = false;
+	m_cx_hrq = false;
+	m_cx_dack0 = false;
+	if (m_cx)
+	{
+		m_cx->set_io_wait_states(1);
+		m_cx->set_bus_clock(i8088mc_device::bus_clock_delegate([this] (uint8_t status) { return cx_bus_clock(status); }));
+	}
+
 	save_item(NAME(m_ppi_portc_switch_high));
 	save_item(NAME(m_ppi_keyboard_clear));
 	save_item(NAME(m_ppi_keyb_clock));
@@ -625,6 +706,12 @@ void pc_noppi_mb_device::device_start()
 	save_item(NAME(m_dma_channel));
 	save_item(NAME(m_dma_offset));
 	save_item(NAME(m_cur_eop));
+	save_item(NAME(m_cx_hold));
+	save_item(NAME(m_cx_holda));
+	save_item(NAME(m_cx_aen));
+	save_item(NAME(m_cx_dma_wait));
+	save_item(NAME(m_cx_hrq));
+	save_item(NAME(m_cx_dack0));
 }
 
 
@@ -654,7 +741,18 @@ void pc_noppi_mb_device::device_reset()
 	std::fill(std::begin(m_dma_offset), std::end(m_dma_offset), 0);
 	m_cur_eop = false;
 
+	m_cx_hold = m_cx_holda = m_cx_aen = m_cx_dma_wait = false;
+	m_cx_hrq = false;
+	m_cx_dack0 = false;
+
 	m_speaker->level_w(0);
+}
+
+void pc_noppi_mb_device::device_reset_after_children()
+{
+	// with a cycle exact 8088 the 8237 is clocked from its bus clock, not scheduled on its own
+	if (m_cx)
+		m_dma8237->suspend(SUSPEND_REASON_DISABLE, true);
 }
 
 
