@@ -62,6 +62,21 @@ void pic8259_device::set_irq_line(int irq, int state)
 {
 	uint8_t mask = (1 << irq);
 
+	// A CPU that runs whole instructions may acknowledge an interrupt some clocks
+	// after an edge on that line was due.  Such an edge came before the acknowledge,
+	// which has already taken the request: it does not make a new one.
+	// The input of a cascaded slave is not an edge of its own: the acknowledge
+	// leaves its request standing, and only the slave's INT clears it.
+	if (!m_level_trig_mode && (mask & m_ack_mask) && !(m_cascade && m_master && (m_slave & mask))
+			&& (machine().time() < m_ack_time))
+	{
+		if (state)
+			m_irq_lines |= mask;
+		else
+			m_irq_lines &= ~mask;
+		return;
+	}
+
 	if (state && !(m_irq_lines & mask))
 	{
 		/* setting IRQ line */
@@ -97,6 +112,8 @@ uint8_t pic8259_device::acknowledge()
 				LOG("pic8259_acknowledge(): PIC acknowledge IR%d\n", m_current_level);
 				if (!m_level_trig_mode && (!m_master || !(m_slave & mask)))
 					m_irr &= ~mask;
+				m_ack_mask = mask;
+				m_ack_time = machine().time();
 
 				if (!m_auto_eoi)
 					m_isr |= mask;
@@ -390,6 +407,8 @@ void pic8259_device::device_start()
 	// Register save state items
 	save_item(NAME(m_state));
 	save_item(NAME(m_isr));
+	save_item(NAME(m_ack_mask));
+	save_item(NAME(m_ack_time));
 	save_item(NAME(m_irr));
 	save_item(NAME(m_prio));
 	save_item(NAME(m_imr));

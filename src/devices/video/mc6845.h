@@ -68,6 +68,11 @@ public:
 
 	// HACK: show the full screen_device htotal/vtotal if true (regulate with UI slider controls)
 	void set_show_border_area(bool show) { m_show_border_area = show; }
+
+	// Writes to R0-R2 take effect in the character line being scanned, as on the
+	// real chip, which compares its horizontal counter with them at every character
+	// clock (software that reprograms them within a line, e.g. on the IBM CGA)
+	void set_live_horizontal(bool live) { m_live_horizontal = live; }
 	// HACK: a static alternative of above, potentially unsafe.
 	void set_visarea_adjust(int min_x, int max_x, int min_y, int max_y)
 	{
@@ -119,6 +124,23 @@ public:
 
 	/* return the current value on the RA0-RA4 pins */
 	uint8_t get_ra();
+
+	/* state of the character line being scanned: line start address, raster
+	   address, display enable and cursor column (-1 if none), for drivers that
+	   draw each line when it is scanned instead of the whole frame at once */
+	void get_line_state(uint16_t &ma, uint8_t &ra, bool &de, int &cursor_x);
+	uint8_t get_horiz_disp() const { return m_horiz_disp; }
+
+	/* when the signal change being handled happened: a timer the CPU has run past
+	   (it runs whole instructions) is caught up with at its own time */
+	attotime event_time() const { return m_event_time.is_never() ? machine().time() : m_event_time; }
+	void catch_up();
+
+	// dot clock the character clock is divided from: its edges stay on that grid
+	void set_char_grid(u32 dot_clock) { m_char_grid = dot_clock; }
+	// how far the chip's own character clock runs ahead of that grid, in half dots:
+	// a write sees the edges up to that much later as already compared
+	void set_write_lead(u32 half_dots) { m_write_lead = half_dots; }
 
 	/* simulates the LO->HI clocking of the light pen pin (pin 3) */
 	void assert_light_pen_input();
@@ -189,6 +211,9 @@ protected:
 	bool      m_interlace_fields;
 	bool      m_latch_row_end;
 	bool      m_row_end;
+	bool      m_last_line_latch = false; // last line of the frame decided at C0=0 (MC6845)
+	bool      m_last_line = false;
+	bool      m_last_line_mgmt = false;
 	uint8_t   m_raster_counter;
 	uint8_t   m_field;
 	uint8_t   m_adjust_counter;
@@ -202,6 +227,14 @@ protected:
 
 	/* timers */
 	emu_timer *m_line_timer;
+	attotime m_line_start_time;     /* when the character line being scanned started */
+	bool m_live_horizontal = false;
+	void live_horizontal_w(int reg);
+	attotime m_event_time = attotime::never;
+	u32 m_char_grid = 0;
+	u32 m_write_lead = 1;
+	void handle_line_body();
+	attotime from_event(const attotime &delay) const;
 	emu_timer *m_de_off_timer;
 	emu_timer *m_cursor_on_timer;
 	emu_timer *m_cursor_off_timer;

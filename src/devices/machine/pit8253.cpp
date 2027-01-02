@@ -1000,7 +1000,20 @@ TIMER_CALLBACK_MEMBER(pit_counter_device::control_w_deferred)
 {
 	update();
 	uint8_t data = (uint8_t)param;
-	if (CTRL_ACCESS(data) == 0)
+	if ((CTRL_ACCESS(data) == 0) && (m_index == 1) && downcast<pit8253_device *>(owner())->m_fe2010a_refresh_latch)
+	{
+		/* FE2010A: a latch command stops the refresh counter, which then reads back the
+		   count last written (Sergey Kiselev's Micro 8088 BIOS tells FE2010A and PT8010AF
+		   apart this way) */
+		LOG1("write(): FE2010 counter 1 stop\n");
+		m_control = (data & 0x0f) | (m_control & 0x30);
+		m_null_count = 1;
+		m_wmsb = m_rmsb = false;
+		m_phase = 0;
+		load_counter_value();
+		set_output(CTRL_MODE(m_control) ? 1 : 0);
+	}
+	else if (CTRL_ACCESS(data) == 0)
 	{
 		LOG1("write(): readback\n");
 
@@ -1025,7 +1038,13 @@ TIMER_CALLBACK_MEMBER(pit_counter_device::count_w_deferred)
 {
 	update();
 	uint8_t data = (uint8_t)param;
-	bool middle_of_a_cycle = (machine().time() > m_last_updated && m_clockin != 0);
+	// A count written in the middle of a clock cycle takes effect from the next clock
+	// edge.  A rate generator or square wave counter already counting goes on
+	// with its current period and takes the new count at the end of it, so its
+	// clock edges must not be shifted.
+	int const mode = CTRL_MODE(m_control);
+	bool middle_of_a_cycle = (machine().time() > m_last_updated && m_clockin != 0)
+			&& !((mode == 2 || mode == 3) && (m_phase >= 2));
 
 	switch (CTRL_ACCESS(m_control))
 	{

@@ -45,6 +45,7 @@ kbdc8042_device::kbdc8042_device(const machine_config &mconfig, const char *tag,
 	, m_input_buffer_full_mouse_cb(*this)
 	, m_output_buffer_empty_cb(*this)
 	, m_speaker_cb(*this)
+	, m_input_port_cb(*this, 0xa0)
 {
 	m_keybtype = KBDC8042_STANDARD;
 	m_interrupttype = KBDC8042_SINGLE;
@@ -68,6 +69,8 @@ void kbdc8042_device::device_start()
 	m_offset1 = 0;
 
 	m_update_timer = timer_alloc(FUNC(kbdc8042_device::update_timer), this);
+	m_rx_timer = timer_alloc(FUNC(kbdc8042_device::rx_timer), this);
+	m_rx_hold = false;
 }
 
 /*-------------------------------------------------
@@ -94,6 +97,13 @@ void kbdc8042_device::device_reset()
 	m_mouse_btn = 0;
 
 	m_update_timer->adjust(attotime::never);
+	m_rx_timer->adjust(attotime::never);
+	m_rx_hold = false;
+}
+
+uint8_t kbdc8042_device::input_port()
+{
+	return m_input_port_cb.isunset() ? m_inport : m_input_port_cb();
 }
 
 void kbdc8042_device::at_8042_set_outport(uint8_t data, int initial)
@@ -142,7 +152,7 @@ void kbdc8042_device::at_8042_receive(uint8_t data, bool mouse)
 
 void kbdc8042_device::at_8042_check_keyboard()
 {
-	if (!m_keyboard.received && !m_mouse.received && m_keyboard_dev.found())
+	if (!m_rx_hold && !m_keyboard.received && !m_mouse.received && m_keyboard_dev.found())
 	{
 		int data = m_keyboard_dev->read();
 		if (data)
@@ -152,7 +162,7 @@ void kbdc8042_device::at_8042_check_keyboard()
 
 void kbdc8042_device::at_8042_check_mouse()
 {
-	if ((m_keybtype == KBDC8042_PS2) && PS2_MOUSE_ON && !m_keyboard.received && !m_mouse.received)
+	if (!m_rx_hold && (m_keybtype == KBDC8042_PS2) && PS2_MOUSE_ON && !m_keyboard.received && !m_mouse.received)
 	{
 		if (m_mouse.reporting && (m_mouse.to_transmit == 0))
 		{
@@ -208,7 +218,16 @@ void kbdc8042_device::at_8042_clear_keyboard_received()
 	m_input_buffer_full_mouse_cb(0);
 	m_keyboard.received = 0;
 	m_mouse.received = 0;
-	m_data = 0;
+	// the output buffer keeps its byte: several handlers on the keyboard
+	// interrupt read port 60h in turn (KEYB, ScanDisk, Windows setup)
+}
+
+TIMER_CALLBACK_MEMBER(kbdc8042_device::rx_timer)
+{
+	m_rx_hold = false;
+	at_8042_check_keyboard();
+	if (m_mouse.on)
+		at_8042_check_mouse();
 }
 
 TIMER_CALLBACK_MEMBER(kbdc8042_device::update_timer)
@@ -257,10 +276,14 @@ uint8_t kbdc8042_device::data_r(offs_t offset)
 	switch (offset) {
 	case 0:
 		data = m_data;
-		at_8042_clear_keyboard_received();
-		at_8042_check_keyboard();
-		if (m_mouse.on)
-			at_8042_check_mouse();
+		if (!machine().side_effects_disabled() && (m_keyboard.received || m_mouse.received))
+		{
+			// the next byte comes after a serial transfer of about 1 ms, not
+			// at once, so a second read of the same interrupt sees this byte
+			at_8042_clear_keyboard_received();
+			m_rx_hold = true;
+			m_rx_timer->adjust(attotime::from_msec(1));
+		}
 		break;
 
 	case 1:
@@ -313,14 +336,15 @@ uint8_t kbdc8042_device::data_r(offs_t offset)
 
 		switch (m_status_read_mode) {
 		case 0:
-			if (!m_keyboard.on) data|=0x10;
+			// bit 4 is the keylock switch on input port bit 7 (1 = unlocked)
+			if (!m_keyboard.on || BIT(input_port(), 7)) data|=0x10;
 			if (m_mouse.received) data|=0x20;
 			break;
 		case 1:
-			data |= m_inport&0xf;
+			data |= input_port() & 0xf;
 			break;
 		case 2:
-			data |= m_inport<<4;
+			data |= input_port() << 4;
 			break;
 		}
 		break;
@@ -340,7 +364,8 @@ void kbdc8042_device::data_w(offs_t offset, uint8_t data)
 		m_status_read_mode = 0;
 		switch (m_operation_write_state) {
 		case -1:
-			break;
+			// not initialized yet: ignore the data, the controller only starts with command AAh or D1h
+			return;
 
 		case 0:
 			m_data = data;
@@ -375,6 +400,11 @@ void kbdc8042_device::data_w(offs_t offset, uint8_t data)
 
 		case 4:
 			/* preceded by writing 0xD4 to port 60h */
+			// writing to the auxiliary device enables its interface again (like
+			// a port 60h write does for the keyboard), else a mouse disabled with
+			// A7h answers a reset with FAh but never sends AAh 00h (Award INT 15h
+			// C201h then waits forever, Windows 98 setup)
+			m_mouse.on = true;
 			m_data = data;
 			if (m_mouse.receiving_sample_rate)
 			{
@@ -523,7 +553,7 @@ void kbdc8042_device::data_w(offs_t offset, uint8_t data)
 			 *   | `----------- 1=primary display is MDA, 0=CGA
 			 *   `------------ 1=keyboard not inhibited; 0=inhibited
 			 */
-			at_8042_receive(m_inport);
+			at_8042_receive(input_port());
 			break;
 		case 0xc1:  /* read input port 3..0 until write to 0x60 */
 			m_status_read_mode = 1;
