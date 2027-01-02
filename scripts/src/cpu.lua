@@ -1393,6 +1393,8 @@ if CPUS["I86"] then
 		MAME_DIR .. "src/devices/cpu/i86/i286.cpp",
 		MAME_DIR .. "src/devices/cpu/i86/i286.h",
 		MAME_DIR .. "src/devices/cpu/i86/i86inline.h",
+		MAME_DIR .. "src/devices/cpu/i86/i8088mc.cpp",
+		MAME_DIR .. "src/devices/cpu/i86/i8088mc.h",
 	}
 end
 
@@ -2471,6 +2473,8 @@ if CPUS["NEC"] then
 		MAME_DIR .. "src/devices/cpu/nec/v25sfr.cpp",
 		MAME_DIR .. "src/devices/cpu/nec/v5x.cpp",
 		MAME_DIR .. "src/devices/cpu/nec/v5x.h",
+		MAME_DIR .. "src/devices/cpu/nec/vx0mc.cpp",
+		MAME_DIR .. "src/devices/cpu/nec/vx0mc.h",
 	}
 end
 
